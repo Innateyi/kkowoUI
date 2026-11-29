@@ -1651,12 +1651,22 @@ function mod:OnEnable()
         UpdateUpperRightClassPower()
         SyncHiddenEUIFrames()
         UpdateIdleFade(false)
+        -- 姓名板在 TARGET_CHANGED 的同一帧可能还没建好，下一帧再压一次
+        C_Timer.After(0, function()
+            if mod._active and CH.SyncTargetPlateVisibility then
+                local hide = CH.GetTargetBarVisible and CH.GetTargetBarVisible("target")
+                    and CH.IsTargetPlateHidden and CH.IsTargetPlateHidden("target")
+                CH.SyncTargetPlateVisibility("target", hide == true)
+            end
+        end)
     end)
     self:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(_, unit)
-        if unit ~= "target" or not CH.SyncTargetPlateVisibility then return end
-        local hide = mod._active and CH.GetTargetBarVisible("target")
-            and CH.IsTargetPlateHidden and CH.IsTargetPlateHidden("target")
-        CH.SyncTargetPlateVisibility("target", hide == true)
+        if not CH.SyncTargetPlateVisibility then return end
+        if type(unit) == "string" and unit:match("^nameplate") then
+            local hide = mod._active and CH.GetTargetBarVisible("target")
+                and CH.IsTargetPlateHidden and CH.IsTargetPlateHidden("target")
+            CH.SyncTargetPlateVisibility("target", hide == true)
+        end
     end)
     self:RegisterUnitEvent("UNIT_TARGET", "target", UpdateTargetOfTarget)
 

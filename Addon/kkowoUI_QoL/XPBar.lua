@@ -142,6 +142,7 @@ local levelUpGlideGen = 0
 local activeQuestHex = "fcc87c"
 local activeQuestCol = { 0.99, 0.78, 0.48 }
 local activeFillCol = { 0.80, 0.66, 1.00 }
+local activeFillStart = { 0.46, 0.36, 0.82 }
 local activeRestedCol = { 0.45, 0.86, 1.00 }
 local levelHalo, ilvlHalo
 local fx = {}
@@ -678,9 +679,9 @@ local function UpdateBarGlow(cur, max, questXP, rested)
         if not tex then return end
         if not (x and x > 6 and x < w - 6) then tex:Hide(); return end
         tex:ClearAllPoints()
-        tex:SetPoint("TOPLEFT", xpFrame, "TOPLEFT", x - 9, 0)
-        tex:SetPoint("BOTTOMLEFT", xpFrame, "BOTTOMLEFT", x - 9, 0)
-        tex:SetWidth(18)
+        tex:SetPoint("TOPLEFT", xpFrame, "TOPLEFT", x - 13, 0)
+        tex:SetPoint("BOTTOMLEFT", xpFrame, "BOTTOMLEFT", x - 13, 0)
+        tex:SetWidth(26)
         local CC = _G.CreateColor
         local ok = false
         if CC then
@@ -693,17 +694,17 @@ local function UpdateBarGlow(cur, max, questXP, rested)
 
     local EMPTY = { 0.03, 0.04, 0.07 }
     if showQuest then
-        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeQuestCol, 0.82)
+        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeQuestCol, 1.0)
         if showRested and restedEndW > qEndW + 2 then
-            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 0.82, activeRestedCol, 0.26)
+            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 1.0, activeRestedCol, 0.55)
             PlaceBlend(fx.blendC, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
         else
-            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 0.82, EMPTY, 0)
+            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 1.0, EMPTY, 0)
             if fx.blendC then fx.blendC:Hide() end
         end
     elseif showRested and restedEndW > fillW + 2 then
-        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeRestedCol, 0.26)
-        PlaceBlend(fx.blendB, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
+        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeRestedCol, 0.55)
+        PlaceBlend(fx.blendB, restedEndW, activeRestedCol, 0.55, EMPTY, 0)
         if fx.blendC then fx.blendC:Hide() end
     else
         if fx.blendA then fx.blendA:Hide() end
@@ -727,6 +728,7 @@ local function ApplyVisuals()
     local themeKey = db.colorTheme or (db.useClassColor and "class" or "violet")
     local fillStart, fillEnd, questStart, questEnd, restedCol, questHex, ilvlHex = ResolveThemeColors(themeKey)
     activeFillCol = fillEnd
+    activeFillStart = fillStart
     activeQuestHex = questHex
     activeQuestCol = questEnd
     activeRestedCol = restedCol
@@ -739,7 +741,8 @@ local function ApplyVisuals()
         end
 
         -- 水平哑光平滑渐变三层填充（无塑料感垂直高光）
-        ApplyHorizBarColor(restedBar, nil,        restedCol, 0.30)
+        local restedDim = { restedCol[1] * 0.72, restedCol[2] * 0.72, restedCol[3] * 0.74 }
+        ApplyHorizBarColor(restedBar, restedDim, restedCol, 0.30)
         ApplyHorizBarColor(questBar,  questStart, questEnd,  0.86)
         ApplyHorizBarColor(xpBar,     fillStart,  fillEnd,   1.00)
         if xpFrame._flow and xpFrame._flow.SetEnabled then
@@ -1017,12 +1020,10 @@ local function UpdateXP()
                     local sc = ST.GetFXScale()
                     gainBar:SetMinMaxValues(0, max)
                     gainBar:SetValue(cur)
-                    gainBar:SetStatusBarColor(
-                        Clamp01(activeFillCol[1] * 0.55 + 0.45),
-                        Clamp01(activeFillCol[2] * 0.55 + 0.45),
-                        Clamp01(activeFillCol[3] * 0.55 + 0.45),
-                        0.68 * sc
-                    )
+                    ApplyHorizBarColor(gainBar,
+                        { Clamp01(activeFillStart[1] * 0.55 + 0.45), Clamp01(activeFillStart[2] * 0.55 + 0.45), Clamp01(activeFillStart[3] * 0.55 + 0.45) },
+                        { Clamp01(activeFillCol[1] * 0.55 + 0.45), Clamp01(activeFillCol[2] * 0.55 + 0.45), Clamp01(activeFillCol[3] * 0.55 + 0.45) },
+                        0.68 * sc)
                     gainBar:SetAlpha(1)
                     gainBar:Show()
                     if gainFadeAG then gainFadeAG:Stop(); gainFadeAG:Play() end
@@ -1041,12 +1042,10 @@ local function UpdateXP()
                 local sc = ST.GetFXScale()
                 gainBar:SetMinMaxValues(0, max)
                 gainBar:SetValue(cur)
-                gainBar:SetStatusBarColor(
-                    Clamp01(activeFillCol[1] * 0.55 + 0.45),
-                    Clamp01(activeFillCol[2] * 0.55 + 0.45),
-                    Clamp01(activeFillCol[3] * 0.55 + 0.45),
-                    0.68 * sc
-                )
+                ApplyHorizBarColor(gainBar,
+                    { Clamp01(activeFillStart[1] * 0.55 + 0.45), Clamp01(activeFillStart[2] * 0.55 + 0.45), Clamp01(activeFillStart[3] * 0.55 + 0.45) },
+                    { Clamp01(activeFillCol[1] * 0.55 + 0.45), Clamp01(activeFillCol[2] * 0.55 + 0.45), Clamp01(activeFillCol[3] * 0.55 + 0.45) },
+                    0.68 * sc)
                 gainBar:SetAlpha(1)
                 gainBar:Show()
                 if gainFadeAG then gainFadeAG:Stop(); gainFadeAG:Play() end

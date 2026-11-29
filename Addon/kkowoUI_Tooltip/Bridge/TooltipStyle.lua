@@ -1961,8 +1961,8 @@ local function StyleHealthBar(r, g, b)
     end
 end
 
-local function PaintFallbackTooltip(tip, forceR, forceG, forceB)
-    if HasPrettyTooltip() then return end
+local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
+    if HasPrettyTooltip() and not forceFallback then return end
     if not (mod._active and IsSafeTooltip(tip)) then return end
     local db = mod:GetDB()
 
@@ -2085,9 +2085,14 @@ local function SetupTooltipHooks()
         -- PrettyTooltip 接管主提示，仅保留可选的战斗中隐藏钩子，绝不干扰其面板绘制与锚点
         if GameTooltip and GameTooltip.HookScript then
             GameTooltip:HookScript("OnShow", function(self)
-                if mod._active and mod:GetDB().hideInCombat and _G.InCombatLockdown and _G.InCombatLockdown() then
+                if not mod._active then return end
+                if mod:GetDB().hideInCombat and _G.InCombatLockdown and _G.InCombatLockdown() then
                     self:Hide()
+                    return
                 end
+                -- 姓名板光环等 EUI 私有入口仍直接使用 GameTooltip，不会走 PrettyTooltip；
+                -- 这里强制套一层同源卡片，避免出现图1那种金色原生边框。
+                PaintFallbackTooltip(self, nil, nil, nil, true)
             end)
         end
         return

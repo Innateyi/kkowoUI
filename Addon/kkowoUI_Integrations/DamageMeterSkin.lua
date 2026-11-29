@@ -61,7 +61,7 @@ end
 
 local function GetBarRadius()
     local db = mod:GetDB()
-    return math_max(2, math_min(8, math_floor((F.PlainNumber(db.barRadius, 4) or 4) + 0.5)))
+    return math_max(6, math_min(12, math_floor((F.PlainNumber(db.barRadius, 4) or 4) + 0.5)))
 end
 
 local function GetTooltipRadius()
@@ -391,8 +391,26 @@ end
 -- ---------------------------------------------------------------------------
 -- 2) 主伤害统计条（rowPool / stickyPlayer）圆角美化
 -- ---------------------------------------------------------------------------
+-- 面板外壳圆角：行内圆角之外，窗口底/标题也会保留直角，实机看就是「没有圆角」。
+-- 对 surface.bg / header.bg 加同一套遮罩，并补细边。
+local shellSkinned = setmetatable({}, { __mode = "k" })
+local function SkinWindowShell(w)
+    local surf = type(w) == "table" and (w.surface or (w.bg and w)) or nil
+    local f = type(w) == "table" and (w.frame or (surf and surf.bg and w)) or nil
+    if not f or not surf then return end
+    if not mod._active or mod:GetDB().roundMainBars == false then return end
+    local rad = GetBarRadius()
+    if surf.bg and ST and ST.MaskTexture then ST.MaskTexture(f, surf.bg, rad) end
+    if surf.header and surf.header.bg and ST and ST.MaskTexture then ST.MaskTexture(f, surf.header.bg, rad) end
+    if ST and ST.ApplyRoundedBorder and not shellSkinned[f] then
+        shellSkinned[f] = true
+        ST.ApplyRoundedBorder(f, rad, 0.05, 0.06, 0.09, 0.86, 6)
+    end
+end
+
 local function SkinWindowBars(w)
     if type(w) ~= "table" then return end
+    SkinWindowShell(w)
     local active = mod._active and mod:GetDB().roundMainBars ~= false
     local rad = GetBarRadius()
 
@@ -475,6 +493,7 @@ local threatWindows = setmetatable({}, { __mode = "k" })
 
 local function SkinThreatWindowImpl(f)
     if not (mod._active and IsSafe(f) and type(f.rows) == "table") then return end
+    SkinWindowShell(f)
     local rad = GetBarRadius()
     local rec = threatWindows[f]
     if not rec then

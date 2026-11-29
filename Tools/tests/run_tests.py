@@ -938,7 +938,7 @@ def run_all():
             nm:SetEnabled(true)
             assert(prof.cornerRadiusAuras == nil, "NameplateMotion 不得强开 cornerRadiusAuras，且应还原旧版写入: " .. tostring(prof.cornerRadiusAuras))
             assert(nm:GetDB().savedEUICornerRadiusAuras == nil, "还原后应清理 savedEUICornerRadiusAuras")
-            assert(prof.cornerRadius == 6, "血条施法条圆角 cornerRadius 应保持生效")
+            assert(prof.cornerRadius == 7, "血条施法条圆角 cornerRadius 应保持生效（平滑下限提升到 7）")
             assert(reloaded > 0, "还原 cornerRadiusAuras 后应触发 NPC_ReloadAll")
         ''')
 
@@ -5901,10 +5901,49 @@ def run_all():
         assert float(res.alphaBar) == 0.0, f'仅目标条模式未压暗目标姓名板: {res.alphaBar}'
         assert res.shownBoth is True and abs(float(res.alphaBoth) - 0.8) < 0.01, \
             f'两者模式未还原姓名板: shown={res.shownBoth} alpha={res.alphaBoth}'
-        assert abs(float(res.bossScale) - 1.1) < 0.01, f'首领目标条大小预设错误: {res.bossScale}'
+        assert abs(float(res.bossScale) - 1.25) < 0.01, f'首领目标条大小预设错误: {res.bossScale}'
         return '6 类识别正确；仅姓名板隐藏条、仅目标条压暗板、两者还原 0.8；首领 1.1 倍'
 
     check('回归-24：按目标类型显示策略与目标条大小（#8/#9 扩展）', t_target_rules_by_category)
+
+    # 回归-25：本轮实机反馈（统一提示框/圆角/目标条流光/首领尺寸/经验材质/目标的目标/姓名板抑制/现场日志）
+    def t_live_feedback_round3():
+        tooltip_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipStyle.lua').read_text(encoding='utf-8')
+        xp_src = (ADDON_BASE / 'kkowoUI_QoL' / 'XPBar.lua').read_text(encoding='utf-8')
+        pt_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
+        rt_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Runtime.lua').read_text(encoding='utf-8')
+        style_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'StyleTokens.lua').read_text(encoding='utf-8')
+        dm_src = (ADDON_BASE / 'kkowoUI_Integrations' / 'DamageMeterSkin.lua').read_text(encoding='utf-8')
+        rec_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'LiveRecorder.lua').read_text(encoding='utf-8')
+
+        assert 'forceFallback' in tooltip_src and 'PaintFallbackTooltip(self, nil, nil, nil, true)' in tooltip_src, \
+            '姓名板/私有入口 GameTooltip 未强制套统一卡片'
+        assert 'restedDim' in xp_src and 'ApplyHorizBarColor(gainBar' in xp_src, \
+            '经验条双倍/增益段未统一渐变材质'
+        assert 'TOPRIGHT", 10, -20' in pt_src and 'for key, plate in pairs(tbl)' in pt_src, \
+            '目标的目标位置或 EUI 姓名板反查缺失'
+        assert 'unit:match("^nameplate")' in rt_src and 'C_Timer.After(0' in rt_src, \
+            '姓名板 UNIT_ADDED/TARGET_CHANGED 延迟抑制缺失'
+        assert 'math_max(7' in style_src and 'SkinWindowShell' in dm_src, \
+            '全局条体/面板圆角平滑下限未接入'
+        assert 'fieldLog' in rec_src and 'FieldLog.Note' in rec_src, \
+            '持续现场日志未接入 SavedVariables'
+
+        l_env, _, _ = _boot_fresh()
+        res = l_env.execute(r'''
+            local F = kkowoUI
+            assert(F and F.FieldLog and type(F.FieldLog.Note) == "function", "FieldLog 未导出")
+            F.FieldLog.Note("test", "hello", { k = "v", secret = nil })
+            local db = _G.kkowoUIRecordDB
+            assert(type(db) == "table" and type(db.fieldLog) == "table" and #db.fieldLog >= 1, "fieldLog 未落库")
+            local e = db.fieldLog[#db.fieldLog]
+            assert(e.k == "test" and e.m == "hello", "fieldLog 字段异常")
+            return { n = #db.fieldLog, zone = e.z or "", inst = e.i or "" }
+        ''')
+        assert int(res.n) >= 1, f'fieldLog 条数异常: {res.n}'
+        return '统一提示框/圆角/流光重绑/首领1.25/经验渐变/ToT右侧/姓名板延迟抑制/fieldLog 全部接入'
+
+    check('回归-25：第三轮实机反馈八项修复与现场日志（#1/#2/#3/#4/#5/#6/#7/#8）', t_live_feedback_round3)
 
     print(f'\n离线测试汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

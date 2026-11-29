@@ -219,6 +219,118 @@ local function EnsureDB()
 end
 
 -- O(1) 环形缓冲追加（战斗中零 table.remove 搬移、零字符串拼接）
+local FIELD_LOG_MAX = 1200
+local function FieldContext()
+    local zone, instType = "", ""
+    if _G.GetZoneText then
+        local ok, z = pcall(_G.GetZoneText)
+        if ok and type(z) == "string" and not F.IsSecret(z) then zone = z end
+    end
+    if _G.GetInstanceInfo then
+        local ok, _, it = pcall(_G.GetInstanceInfo)
+        if ok and type(it) == "string" and not F.IsSecret(it) then instType = it end
+    end
+    local combat = false
+    if _G.InCombatLockdown then
+        local ok, c = pcall(_G.InCombatLockdown)
+        if ok and c == true then combat = true end
+    end
+    return zone, instType, combat
+end
+
+local function CleanLogText(v, maxLen)
+    if v == nil then return nil end
+    if F.IsSecret(v) then return "<secret>" end
+    local t = type(v)
+    if t ~= "string" and t ~= "number" and t ~= "boolean" then return nil end
+    local s = tostring(v)
+    s = s:gsub("[\r\n\t]", " ")
+    if #s > (maxLen or 260) then s = s:sub(1, maxLen or 260) .. "…" end
+    return s
+end
+
+local FieldLog = {}
+F.FieldLog = FieldLog
+
+function FieldLog.Note(kind, msg, data)
+    local db = EnsureDB()
+    local list = db.fieldLog
+    if type(list) ~= "table" then list = {}; db.fieldLog = list end
+    local zone, instType, combat = FieldContext()
+    local e = {
+        t = NowStamp(),
+        k = CleanLogText(kind, 32) or "note",
+        m = CleanLogText(msg, 260) or "",
+        z = zone,
+        i = instType,
+        c = combat,
+    }
+    if type(data) == "table" then
+        local safe = {}
+        local n = 0
+        for k, v in pairs(data) do
+            if n >= 12 then break end
+            local cv = CleanLogText(v, 80)
+            if cv ~= nil then
+                safe[CleanLogText(k, 32) or "k"] = cv
+                n = n + 1
+            end
+        end
+        if n > 0 then e.d = safe end
+    end
+    list[#list + 1] = e
+    if #list > FIELD_LOG_MAX then
+        local out = {}
+        local start = #list - FIELD_LOG_MAX + 1
+        for i = start, #list do out[#out + 1] = list[i] end
+        db.fieldLog = out
+    end
+end
+
+function FieldLog.Mark(text)
+    FieldLog.Note("mark", text or "")
+end
+
+function FieldLog.Status()
+    local db = EnsureDB()
+    local n = type(db.fieldLog) == "table" and #db.fieldLog or 0
+    local zone, instType = FieldContext()
+    F.Print(string.format("现场日志：%d 条 · 区域 %s · 实例 %s（/reload 或下线后写入 kkowoUIRecordDB.fieldLog）",
+        n, zone ~= "" and zone or "?", instType ~= "" and instType or "none"))
+end
+
+function FieldLog.Dump(count)
+    local db = EnsureDB()
+    local list = db.fieldLog
+    if type(list) ~= "table" or #list == 0 then
+        F.Print("现场日志为空。")
+        return
+    end
+    local n = math_min(count or 20, #list)
+    F.Print("—— 最近 " .. n .. " 条现场日志 ——")
+    for i = #list - n + 1, #list do
+        local e = list[i]
+        F.Print(string.format("%s [%s] %s", e.t or "?", e.k or "?", e.m or ""))
+    end
+end
+
+local function FieldEvent(_, event, ...)
+    if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+        local a1, a2 = ...
+        FieldLog.Note("blocked", tostring(event == "ADDON_ACTION_FORBIDDEN" and "FORBIDDEN" or "BLOCKED") .. " " .. (CleanLogText(a1, 80) or "?") .. ":" .. (CleanLogText(a2, 120) or "?"))
+    elseif event == "LUA_WARNING" then
+        local a1 = ...
+        FieldLog.Note("lua_warning", CleanLogText(a1, 240) or "")
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        FieldLog.Note("combat", "enter")
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        FieldLog.Note("combat", "leave")
+    elseif event == "PLAYER_LOGOUT" then
+        FieldLog.Note("session", "logout")
+    end
+end
+
+-- O(1) 环形缓冲追加（战斗中零 table.remove 搬移、零字符串拼接）
 local function PushEntry(entry)
     local db = EnsureDB()
     local sess = db.currentSession
@@ -1249,10 +1361,20 @@ function REC.HandleSlash(rest)
         REC.Clear()
     elseif sub == "mark" or sub == "m" then
         REC.Mark(arg)
+        if arg and arg ~= "" then FieldLog.Mark(arg) end
+    elseif sub == "log" or sub == "fieldlog" then
+        if arg == "dump" or arg == "tail" then
+            FieldLog.Dump(30)
+        elseif arg and arg ~= "" then
+            FieldLog.Mark(arg)
+            F.Print("已记录现场日志标记。")
+        else
+            FieldLog.Status()
+        end
     elseif sub == "status" or sub == "" then
         REC.PrintStatus()
     else
-        F.Print("用法：/kk rec [on|off|status|clear|mark <备注>]")
+        F.Print("用法：/kk rec [on|off|status|clear|mark <备注>|log [dump|<备注>]]")
     end
 end
 
@@ -1262,8 +1384,15 @@ end
 watchFrame:RegisterEvent("PLAYER_LOGIN")
 watchFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 watchFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+watchFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+watchFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+watchFrame:RegisterEvent("PLAYER_LOGOUT")
+watchFrame:RegisterEvent("ADDON_ACTION_BLOCKED")
+watchFrame:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+watchFrame:RegisterEvent("LUA_WARNING")
 watchFrame:SetScript("OnEvent", function(_, event, a1, a2)
     if event == "PLAYER_LOGIN" then
+        FieldLog.Note("session", "login")
         REC.EnsureAutoArm(AUTO_ARM_KEY)
         REC.EnsureAutoArm(AUTO_ARM_KEY_V2)
         if type(REC._pendingAutoArmKeys) == "table" then
@@ -1277,8 +1406,14 @@ watchFrame:SetScript("OnEvent", function(_, event, a1, a2)
             SyncRecordEventRegistration(true)
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
+        local zone, instType = FieldContext()
+        FieldLog.Note("zone", "enter", { zone = zone, instanceType = instType })
         EvaluateInstanceTransition("PLAYER_ENTERING_WORLD", a1, a2)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
+        local zone, instType = FieldContext()
+        FieldLog.Note("zone", "change", { zone = zone, instanceType = instType })
         EvaluateInstanceTransition("ZONE_CHANGED_NEW_AREA", nil, nil)
+    else
+        FieldEvent(event, event, a1, a2)
     end
 end)

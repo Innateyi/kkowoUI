@@ -1054,6 +1054,20 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
             if ctrl._active then LayoutFlow(ctrl._maskedRad >= 0 and ctrl._maskedRad or nil) end
         end)
     end
+    -- SetStatusBarTexture 会替换填充纹理；旧 clip 仍挂在已废弃的纹理上，
+    -- 表现就是「出现时流一下，随后变回普通条」。替换后立即重新绑定 clip。
+    if (not ctrl._noHooks) and statusBar.SetStatusBarTexture and _G.hooksecurefunc then
+        pcall(_G.hooksecurefunc, statusBar, "SetStatusBarTexture", function()
+            if ctrl._active then
+                local target = ctrl._bar:GetStatusBarTexture()
+                if target then
+                    ctrl._clip:ClearAllPoints()
+                    ctrl._clip:SetAllPoints(target)
+                end
+                ctrl:Refresh(ctrl._maskedRad >= 0 and ctrl._maskedRad or nil)
+            end
+        end)
+    end
     ctrl:Refresh()
     return ctrl
 end

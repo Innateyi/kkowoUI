@@ -146,7 +146,11 @@ end
 
 function ModuleProto:SetEnabled(val)
     local db = self:GetDB()
+    local was = db.enabled == true
     db.enabled = val == true
+    if was ~= db.enabled and _G.kkowoUI and _G.kkowoUI.FieldLog then
+        _G.kkowoUI.FieldLog.Note("module", tostring(self.key or "?"), { enabled = db.enabled })
+    end
     if db.enabled then
         self:Enable()
     else

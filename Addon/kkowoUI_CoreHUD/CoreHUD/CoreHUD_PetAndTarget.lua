@@ -101,10 +101,10 @@ function CH.GetTargetBarScale(unit)
     local key = "targetSize" .. (TARGET_DB_SUFFIX[cat] or "Other")
     local raw = db[key]
     local n = F.PlainNumber(raw, nil)
-    if n then return math_max(0.8, math_min(1.2, n)) end
+    if n then return math_max(0.8, math_min(1.4, n)) end
     local preset = F.PlainString(raw, "std")
     if preset == "small" then return 0.9 end
-    if preset == "large" then return 1.1 end
+    if preset == "large" then return 1.25 end
     return 1.0
 end
 
@@ -123,17 +123,36 @@ local targetPlateState = nil
 local function GetEUIUnitPlate(unit)
     local EUI = _G.EllesmereUI
     local ns = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUINameplates
+    local token = unit
+    local np = nil
+    if _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit then
+        local ok, v = pcall(_G.C_NamePlate.GetNamePlateForUnit, unit)
+        if ok and v then
+            np = v
+            token = F.PlainString(v.namePlateUnitToken, unit) or unit
+        end
+    end
     if ns then
-        local p = ns.plates and ns.plates[unit]
+        -- EUI 的敌方/友方表通常按 nameplate1..N 存，而不是 "target"
+        local p = ns.plates and (ns.plates[unit] or ns.plates[token])
         if p then return p end
-        p = ns.friendlyPlates and ns.friendlyPlates[unit]
+        p = ns.friendlyPlates and (ns.friendlyPlates[unit] or ns.friendlyPlates[token])
         if p then return p end
+        -- 兜底按 token 反查：C_NamePlate 拿到 nameplateN，再找持有该 token 的 EUI 框
+        if token and token ~= unit then
+            for _, tbl in pairs({ ns.plates, ns.friendlyPlates }) do
+                if type(tbl) == "table" then
+                    for key, plate in pairs(tbl) do
+                        if key == token or plate.unit == token or plate.namePlateUnitToken == token then
+                            return plate
+                        end
+                    end
+                end
+            end
+        end
     end
     -- EUI 未接管的 NPC/玩家：回退到暴雪姓名板容器（仅透明度，不碰受保护方法）
-    if _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit then
-        local ok, np = pcall(_G.C_NamePlate.GetNamePlateForUnit, unit)
-        if ok and np then return np.UnitFrame or np end
-    end
+    if np then return np.UnitFrame or np end
     return nil
 end
 
@@ -143,8 +162,8 @@ local function RestoreTargetPlate()
     if not st or not st.plate then return end
     local p = st.plate
     local belongs = true
-    if p.unit and p.unit ~= st.unit then belongs = false end
-    if p.namePlateUnitToken and p.namePlateUnitToken ~= st.unit then belongs = false end
+    if st.token and p.unit and p.unit ~= st.token then belongs = false end
+    if st.token and p.namePlateUnitToken and p.namePlateUnitToken ~= st.token then belongs = false end
     if belongs and p.SetAlpha then pcall(p.SetAlpha, p, st.alpha) end
 end
 
@@ -161,7 +180,12 @@ function CH.SyncTargetPlateVisibility(unit, hide)
             local ok, a = pcall(p.GetAlpha, p)
             if ok and not F.IsSecret(a) then alpha = F.PlainNumber(a, 1) or 1 end
         end
-        targetPlateState = { unit = unit, plate = p, alpha = alpha }
+        targetPlateState = {
+            unit = unit,
+            token = p.unit or p.namePlateUnitToken,
+            plate = p,
+            alpha = alpha,
+        }
         pcall(p.SetAlpha, p, 0)
         return
     end
@@ -746,9 +770,9 @@ local function BuildTopTargetHUD()
     port._tex = pTex
     f._portrait = port
 
-    -- 目标的目标微条（作为附属浮标挂在圆形头像右侧外，不撑偏目标条主居中盒）
+    -- 目标的目标：贴主体右下角、悬在右侧空白区（不与下方 BUFF 网格同列，BUFF 再多也不会被压住）
     local totBar = CreateWingBar(f, 84, 10, false)
-    totBar:SetPoint("LEFT", port, "RIGHT", 8, -4)
+    totBar:SetPoint("TOPLEFT", f, "TOPRIGHT", 10, -20)
     totBar._flow = M.AttachBarLivingFlow(totBar, totBar._bar, {
         reverse = false, period = 3.2, peakAlpha = 0.26, softAlpha = 0.14, depthAlpha = 0.20, depthSoftAlpha = 0.11,
     })
@@ -770,6 +794,13 @@ local function BuildTopTargetHUD()
     auraHost:SetFrameLevel(hpBar:GetFrameLevel() + 2)
     auraHost:EnableMouse(false)
     f._auraHost = auraHost
+
+    -- 目标条每次重新出现都把流层重新绑到当前填充纹理，避免「出现时流一下、随后静止」
+    f:HookScript("OnShow", function()
+        for _, holder in ipairs({ f._hpBar, f._ppBar }) do
+            if holder and holder._flow and holder._flow.Refresh then holder._flow:Refresh() end
+        end
+    end)
 
     F.Mover.Register({
         key = "TopTargetHUD",

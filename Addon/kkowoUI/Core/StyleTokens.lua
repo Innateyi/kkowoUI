@@ -316,8 +316,10 @@ end
 function ST.GetCornerRadius(fallback)
     local db = ST.GetMotionDB()
     local r = db and F.PlainNumber(db.cornerRadius, nil) or nil
-    if r == nil then return fallback or 6 end
-    return math_max(0, math_min(12, math_floor(r + 0.5)))
+    if r == nil then return fallback or 7 end
+    if r <= 0 then return 0 end
+    -- 低于 7 的圆角在 1px 实机下几乎看不出来，统一抬到 7 起，边缘更顺。
+    return math_max(7, math_min(12, math_floor(r + 0.5)))
 end
 
 function ST.GetClassGradient(classToken, mode)
