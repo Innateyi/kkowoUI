@@ -2178,7 +2178,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "仅术士角色生效",
+        text = "仅术士生效",
         tooltip = "默认仅术士生效；非术士关闭本项后自动监控全队灵魂石。",
         getValue = function() return db.warlockOnly ~= false end,
         setValue = function(v)
@@ -2211,7 +2211,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     }, {
         type = "slider",
-        text = "提前预警 (秒)",
+        text = "提前预警",
         tooltip = "剩余时间低于该值时高亮预警并触发语音，默认 180 秒。",
         min = 30, max = 300, step = 30,
         getValue = function() return db.warnSeconds or 180 end,
@@ -2233,7 +2233,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "dropdown",
-        text = "灵魂石监控范围",
+        text = "监控范围",
         tooltip = "可只追踪自己施放的灵魂石，或同时监控全队多位术士。",
         values = {
             mine = "仅我绑定的灵魂石（推荐）",
@@ -2260,7 +2260,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     }, {
         type = "toggle",
-        text = "追踪自身灵魂石",
+        text = "追踪自身",
         tooltip = "关闭后仅追踪队友，开启后绑给自己也会计时与预警。",
         getValue = function() return db.includeSelf ~= false end,
         setValue = function(v)
@@ -2343,7 +2343,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "语音音量 (%)",
+            text = "语音音量",
             min = 20, max = 100, step = 10,
             getValue = function() return db.voiceVolume or 100 end,
             setValue = function(v) db.voiceVolume = v end,
@@ -2365,7 +2365,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             setValue = function(v) db.voiceIncludeName = v == true end,
         }, {
             type = "toggle",
-            text = "剩30秒二次催促",
+            text = "30秒再催",
             tooltip = "剩余不足 30 秒时再播报一次，需提前预警至少 60 秒。",
             getValue = function() return db.voiceSecondAlert == true end,
             setValue = function(v) db.voiceSecondAlert = v == true end,
@@ -2374,13 +2374,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "显示已过期提醒",
+            text = "过期提醒",
             tooltip = "倒计时归零后显示 8 秒补绑提示，队友阵亡消耗时不误报。",
             getValue = function() return db.alertOnExpire ~= false end,
             setValue = function(v) db.alertOnExpire = v == true end,
         }, {
             type = "toggle",
-            text = "过期时语音播报",
+            text = "过期语音",
             tooltip = "自然过期消失瞬间额外播报重新绑定提醒。",
             getValue = function() return db.voiceOnExpire == true end,
             setValue = function(v) db.voiceOnExpire = v == true end,
@@ -2389,13 +2389,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "聊天框文字提醒",
+            text = "聊天提醒",
             tooltip = "快到期或过期时仅在自己聊天框输出一条本地提示。",
             getValue = function() return db.chatAlert == true end,
             setValue = function(v) db.chatAlert = v == true end,
         }, {
             type = "slider",
-            text = "卡片宽度 (px)",
+            text = "卡片宽度",
             min = 210, max = 320, step = 10,
             getValue = function() return db.cardWidth or 248 end,
             setValue = function(v)

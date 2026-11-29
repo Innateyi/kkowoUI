@@ -305,8 +305,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "slider",
-        text = "触发阈值 (%)",
-        tooltip = "玩家生命值低于该百分比时触发全屏红暗角预警（默认 30%）。",
+        text = "触发阈值",
+        tooltip = "生命值低于该百分比时触发红暗角预警（默认 30%）。",
         min = 10, max = 60, step = 5,
         getValue = function() return F.PlainNumber(db.threshold, 30) or 30 end,
         setValue = function(v)
@@ -324,8 +324,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.combatOnly = v == true; EvaluateHealth() end,
     }, {
         type = "toggle",
-        text = "低血量音效提醒",
-        tooltip = "低于血量阈值时播放警报音效，支持在存档中指定音效路径。",
+        text = "低血量音效",
+        tooltip = "低于血量阈值时播放警报提示音。",
         getValue = function() return db.playSound == true end,
         setValue = function(v) db.playSound = v == true end,
     })
@@ -333,10 +333,10 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "labeledButton",
-        text = "预览低血量红暗角",
+        text = "预览红暗角",
         buttonText = "预览 3 秒",
         width = 110,
-        tooltip = "立即预览 3 秒屏幕四周红暗角与血条脉冲效果。",
+        tooltip = "预览 3 秒屏幕四周红暗角与血条脉冲效果。",
         onClick = function() mod:PreviewVignette() end,
     }, blank)
     y = y - h
@@ -345,13 +345,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         local _, rh
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "暗角最大透明度",
+            text = "暗角透明度",
             min = 0.25, max = 1.0, step = 0.05,
             getValue = function() return F.PlainNumber(db.maxAlpha, 0.78) or 0.78 end,
             setValue = function(v) db.maxAlpha = v; ApplyVignetteGeom() end,
         }, {
             type = "slider",
-            text = "暗角宽度 (px)",
+            text = "暗角宽度",
             min = 80, max = 260, step = 10,
             getValue = function() return F.PlainNumber(db.edgeDepth, 150) or 150 end,
             setValue = function(v) db.edgeDepth = v; ApplyVignetteGeom() end,

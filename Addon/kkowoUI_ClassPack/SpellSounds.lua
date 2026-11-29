@@ -278,7 +278,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
-        text = "远程武器音效模式",
+        text = "远程音效",
         tooltip = "自动按远程装备切换弓弩与枪械音效，也可手动锁定。",
         values = {
             auto = "自动识别装备（枪械 / 弓弩）",
@@ -309,8 +309,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.channel = v end,
     }, {
         type = "toggle",
-        text = "仅猎人角色生效",
-        tooltip = "关闭后其他职业扔工程手雷也会触发音效；建议保持开启以免小号或朋友误触。",
+        text = "仅猎人生效",
+        tooltip = "关闭后其他职业扔手雷也会响，建议开启防小号误触。",
         getValue = function() return db.hunterOnly ~= false end,
         setValue = function(v) db.hunterOnly = v == true end,
     })
@@ -318,7 +318,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "脱战停急速战歌",
+        text = "脱战停战歌",
         tooltip = "战斗提前结束时淡出停止 15 秒战歌音效。",
         getValue = function() return db.stopLongOnOOC ~= false end,
         setValue = function(v) db.stopLongOnOOC = v == true end,

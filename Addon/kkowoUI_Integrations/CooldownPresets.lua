@@ -311,7 +311,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     end
     local _, h = W:DualRow(parent, y, enableSlot, {
         type = "labeledButton",
-        text = "恢复预设冷却条",
+        text = "恢复预设条",
         buttonText = "重新添加",
         width = 110,
         disabled = function() return not hasCDM end,

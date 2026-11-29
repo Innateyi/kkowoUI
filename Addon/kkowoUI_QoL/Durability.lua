@@ -1488,8 +1488,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "一体化属性耐久",
-        tooltip = "将次要属性与耐久整合成对齐卡片，关闭则退回附在原属性下方。",
+        text = "属性耐久合一",
+        tooltip = "将次要属性与耐久合为对齐卡片，关闭则退回原属性下方。",
         getValue = function() return db.unifiedPanel ~= false end,
         setValue = function(v) db.unifiedPanel = v == true; UpdateAll() end,
     })
@@ -1615,7 +1615,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "显示平均耐久",
-        tooltip = "默认显示损耗最严重单件的百分比，便于及时修理；开启后显示全身平均耐久。",
+        tooltip = "默认显示损耗最重单件耐久，开启后改为全身平均耐久。",
         getValue = function() return db.useAverage == true end,
         setValue = function(v) db.useAverage = v == true; durDirty = true; UpdateAll() end,
     }, {

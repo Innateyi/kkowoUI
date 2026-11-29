@@ -1053,19 +1053,19 @@ do
 
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "副本内禁用淡隐",
+            text = "副本不淡隐",
             tooltip = "进入地下城、团队副本或战场时保持全部界面清晰显示。",
             getValue = function() return db.disableInInstance ~= false end,
             setValue = function(v) db.disableInInstance = v == true; RefreshAlphas(false) end,
-        }, Toggle("fadeCoreHUD", "淡隐双翼与宠物",
+        }, Toggle("fadeCoreHUD", "淡隐双翼宠物",
             "按统一透明度与条件淡化核心双翼与宠物条。"))
         y = y - h
 
         _, h = W:DualRow(parent, y,
-            Toggle("chatQuickFade", "聊天框快速淡隐",
-                "鼠标移开聊天框且未输入时快速淡出，需开启 EUI 聊天闲置淡隐。"), {
+            Toggle("chatQuickFade", "聊天快速淡隐",
+                "移开聊天框且未输入时快速淡出，需开启 EUI 聊天淡隐。"), {
             type = "slider",
-            text = "移开延迟 (秒)",
+            text = "移开延迟",
             min = 0.5, max = 5, step = 0.5,
             disabled = function() return not mod:IsEnabled() or db.chatQuickFade == false end,
             getValue = function() return F.PlainNumber(db.chatLeaveDelay, 1.5) or 1.5 end,
@@ -1077,8 +1077,8 @@ do
             local _, rh
             _, rh = w:DualRow(p, curY,
                 Toggle("fadeActionBars", "淡隐动作条",
-                    "包含主动作条、姿态条与宠物条，尊重 EUI 自身的悬停设置。"),
-                Toggle("fadeCooldowns", "淡隐冷却管理器"))
+                    "包含主动作条、姿态条与宠物条，保留 EUI 悬停显隐。"),
+                Toggle("fadeCooldowns", "淡隐冷却条"))
             curY = curY - rh
 
             _, rh = w:DualRow(p, curY,
@@ -1087,15 +1087,15 @@ do
             curY = curY - rh
 
             _, rh = w:DualRow(p, curY,
-                Toggle("fadeTimers", "淡隐武器计时条"),
-                Toggle("fadeQuestTracker", "淡隐任务追踪栏"))
+                Toggle("fadeTimers", "淡隐武器计时"),
+                Toggle("fadeQuestTracker", "淡隐任务追踪"))
             curY = curY - rh
 
             _, rh = w:DualRow(p, curY,
                 Toggle("fadeSystemBar", "淡隐系统栏"),
                 {
                     type = "toggle",
-                    text = "淡化经验与小图",
+                    text = "淡隐经验小图",
                     getValue = function() return db.fadeXPBar == true end,
                     setValue = function(v) db.fadeXPBar = v == true; db.fadeMinimap = v == true; RefreshAlphas(false) end,
                 })
@@ -1349,8 +1349,8 @@ do
         local _, h
         _, h = W:DualRow(parent, y, enableSlot, {
             type = "toggle",
-            text = "副本战屏蔽公屏",
-            tooltip = "副本战斗中临时隐藏综合与交易频道，不影响小队与团队聊天。",
+            text = "副本战蔽公屏",
+            tooltip = "副本战斗中临时隐藏综合与交易频道，不影响小队与团队。",
             getValue = function() return db.quietInstanceChat ~= false end,
             setValue = function(v) db.quietInstanceChat = v == true end,
         })

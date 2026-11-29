@@ -176,7 +176,7 @@ local function IsDurabilityTakingOverStats()
     return not (db and db.unifiedPanel == false)
 end
 
-local CORE_HUD_TIP = "已由 kkowoUI「核心双翼与目标 HUD」接管，关闭该项或开启「保留 EUI 原生框体」后恢复。"
+local CORE_HUD_TIP = "已由 kkowoUI「核心双翼」接管，关闭或开启「保留原头像」后恢复。"
 
 local EUI_TAKEOVER_RULES = {
     ["Enable Pet Frame"] = {
@@ -189,39 +189,39 @@ local EUI_TAKEOVER_RULES = {
     },
     ["Reskin Tooltip"] = {
         isActive = function() return IsModActive("tooltipStyle") end,
-        tip = "已由 kkowoUI「提示框美化」接管，关闭该项后恢复。",
+        tip = "已由 kkowoUI「提示框样式」接管，关闭后恢复。",
     },
     ["Reskin Timer Bars"] = {
         isActive = function() return IsModActive("modernChrome") end,
-        tip = "已由 kkowoUI「外观与界面统一（呼吸/计时条）」接管，关闭该项后恢复。",
+        tip = "已由 kkowoUI「外观与界面统一」接管，关闭后恢复。",
     },
     ["Enable Chat Bubbles Customization"] = {
         isActive = function() return IsModActive("chatBubbles") end,
-        tip = "已由 kkowoUI「聊天气泡美化」接管，关闭该项后恢复。",
+        tip = "已由 kkowoUI「聊天气泡」接管，关闭后恢复。",
     },
     ["Hide Chat Bubbles in Instances"] = {
         isActive = function() return IsModActive("chatBubbles") end,
-        tip = "已由 kkowoUI「聊天气泡美化」接管，关闭该项后恢复。",
+        tip = "已由 kkowoUI「聊天气泡」接管，关闭后恢复。",
     },
     ["Secondary Stat Display"] = {
         isActive = IsDurabilityTakingOverStats,
-        tip = "已由 kkowoUI「耐久与属性面板」接管，关闭该项后恢复。",
+        tip = "已由 kkowoUI「属性与耐久」接管，关闭后恢复。",
     },
     ["XP Bar Style"] = {
         isActive = function() return IsModActive("xpBar") end,
-        tip = "已由 kkowoUI「经验与声望条」接管，关闭该项后恢复。",
+        tip = "已由 kkowoUI「经验与声望条」接管，关闭后恢复。",
     },
     ["Use Blizzard's Rep Bars"] = {
         isActive = function() return IsModActive("xpBar") end,
-        tip = "已由 kkowoUI「经验与声望条」接管，关闭该项后恢复。",
+        tip = "已由 kkowoUI「经验与声望条」接管，关闭后恢复。",
     },
     ["Double-Click to Cast"] = {
         isActive = function() return F.IsAddOnLoaded and F.IsAddOnLoaded("ForeverFishing") == true end,
-        tip = "已由独立插件「ForeverFishing」接管，停用该插件后恢复。",
+        tip = "已由 ForeverFishing 接管，停用该插件后恢复。",
     },
     ["Fishing Sounds"] = {
         isActive = function() return F.IsAddOnLoaded and F.IsAddOnLoaded("ForeverFishing") == true end,
-        tip = "已由独立插件「ForeverFishing」接管，停用该插件后恢复。",
+        tip = "已由 ForeverFishing 接管，停用该插件后恢复。",
     },
 }
 

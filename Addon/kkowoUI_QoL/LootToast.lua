@@ -935,7 +935,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
         text = "重复播报策略",
-        tooltip = "默认由本插件流光卡片接管拾取播报，也可切换让位给 EUI。",
+        tooltip = "默认由本插件卡片接管拾取播报，也可让位给 EUI。",
         values = {
             takeover   = "本插件流光卡片接管（推荐）",
             auto_yield = "自动让位给 EUI 拾取播报",
@@ -953,7 +953,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "dropdown",
-        text = "物品最低播报品质",
+        text = "最低播报品质",
         tooltip = "任务物品不受品质过滤限制，始终会播报提醒。",
         values = { [0] = "全部物品（含灰装）", [1] = "白色普通起（推荐）", [2] = "绿色优秀起" },
         order = { 0, 1, 2 },

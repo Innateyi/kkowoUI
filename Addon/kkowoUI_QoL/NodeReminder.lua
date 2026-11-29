@@ -937,8 +937,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.professionOnly = v == true; UpdateAll() end,
     }, {
         type = "toggle",
-        text = "发现播放提示音",
-        tooltip = "带 5 秒同节点去重与 3 秒全局冷却。",
+        text = "发现提示音",
+        tooltip = "发现采集点时播放提示音（5 秒同点去重、3 秒冷却）。",
         getValue = function() return db.soundAlert ~= false end,
         setValue = function(v) db.soundAlert = v == true end,
     })
@@ -952,7 +952,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.iconSize = v; UpdateAll() end,
     }, {
         type = "toggle",
-        text = "采集时淡化标记",
+        text = "采集时淡化",
         getValue = function() return db.gatherDim ~= false end,
         setValue = function(v) db.gatherDim = v == true end,
     })

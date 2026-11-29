@@ -1269,7 +1269,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "dropdown",
-        text = "多件装备堆叠方向",
+        text = "堆叠方向",
         tooltip = "多件装备同时掷点时的展开方向，默认向上避免压到双翼。",
         values = {
             UP   = "向上堆叠（推荐）",

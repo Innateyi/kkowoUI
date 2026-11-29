@@ -673,7 +673,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
     y = y - h
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "任务计数防压字",
+        text = "计数防压字",
         tooltip = "按任务计数与稀有图标宽度平移怪物名字并同步字号。",
         getValue = function() return db.fixNameplateQuestOverlap ~= false end,
         setValue = function(v)
@@ -682,7 +682,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         end,
     }, {
         type = "toggle",
-        text = "下拉菜单防重叠",
+        text = "菜单防重叠",
         tooltip = "提高小地图等下拉菜单底板不透明度，贴边子菜单自动左翻。",
         getValue = function() return db.fixMenuOverlap ~= false end,
         setValue = function(v) db.fixMenuOverlap = v == true end,

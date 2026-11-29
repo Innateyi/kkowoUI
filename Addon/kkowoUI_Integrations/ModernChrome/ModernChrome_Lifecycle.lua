@@ -258,8 +258,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
     if slice == "theme" then
         _, h = W:DualRow(parent, y, enableSlot, {
             type = "dropdown",
-            text = "全局主题色模式",
-            tooltip = "默认使用当前职业颜色作为主题色，也可改为跟随 EUI 主色。",
+            text = "主题色模式",
+            tooltip = "默认跟随当前职业色，也可改为跟随 EUI 主色。",
             values = { class = "职业主题色（默认）", eui = "跟随 EUI 主色" },
             order = { "class", "eui" },
             getValue = function() return themeDB.accentMode or "class" end,
@@ -273,7 +273,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
         _, h = W:DualRow(parent, y, {
             type = "dropdown",
             text = "战斗伤害字体",
-            tooltip = "仅更换头顶伤害与治疗数字字体，重登角色或重启游戏生效。",
+            tooltip = "只更换头顶伤害与治疗数字字体（需重登或重启）。",
             values = {
                 youshe  = "优设标题黑（推荐）",
                 smiley  = "得意黑 SmileySans",
@@ -358,8 +358,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
 
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "鸿蒙字体防顶切",
-            tooltip = "为角色、任务、邮件与商人等界面文字补充顶部留白防裁切。",
+            text = "文字防顶切",
+            tooltip = "为角色、任务、邮件与商人界面文字留出顶部空隙防裁切。",
             getValue = function() return db.harmonyFontGuard ~= false end,
             setValue = function(v)
                 db.harmonyFontGuard = v == true
@@ -367,8 +367,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             end,
         }, {
             type = "toggle",
-            text = "世界刷新提示条",
-            tooltip = "美化并下移世界刷新倒计时条，支持 Shift+左键自由拖动。",
+            text = "世界刷新条",
+            tooltip = "美化并下移世界刷新倒计时条，可按住 Shift+左键拖动。",
             getValue = function() return db.skinWorldRefresh ~= false end,
             setValue = function(v)
                 db.skinWorldRefresh = v == true
@@ -379,8 +379,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
 
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "系统弹窗暗玻璃美化",
-            tooltip = "将摧毁/绑定确认、就位确认等暴雪残留弹窗统一为 0.80 暗玻璃与 1px 像素圆角。",
+            text = "弹窗暗玻璃",
+            tooltip = "将摧毁、绑定与就位确认等系统弹窗统一为暗玻璃圆角。",
             getValue = function() return db.skinPopups ~= false end,
             setValue = function(v)
                 db.skinPopups = v == true
@@ -393,8 +393,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             local _, rh
             _, rh = w:DualRow(p, curY, {
                 type = "slider",
-                text = "战斗淡出透明度",
-                tooltip = "开启战斗自动淡出的模块在进入战斗后的目标透明度。",
+                text = "淡出透明度",
+                tooltip = "开启战斗淡出的模块在进入战斗后的透明度。",
                 min = 0.0, max = 0.6, step = 0.05,
                 getValue = function() return themeDB.combatFadeAlpha or 0.18 end,
                 setValue = function(v)
@@ -403,8 +403,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
                 end,
             }, {
                 type = "toggle",
-                text = "美化报错与弹窗",
-                tooltip = "美化报错口袋界面，并在检测到插件功能重叠时弹出提示。",
+                text = "美化报错窗",
+                tooltip = "美化报错口袋窗口，并在发现插件功能重叠时提示。",
                 getValue = function() return db.conflictCheck ~= false end,
                 setValue = function(v) db.conflictCheck = v == true; db.skinBugSack = v == true; SkinBugSackIfReady() end,
             })
@@ -412,14 +412,14 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
 
             _, rh = w:DualRow(p, curY, {
                 type = "toggle",
-                text = "重做旧暴雪按钮",
-                tooltip = "美化退出载具、返回墓地按钮以及额外技能钮与疲劳计时条。",
+                text = "美化原生按钮",
+                tooltip = "美化退出载具、返回墓地、额外技能钮与呼吸条。",
                 getValue = function() return db.modernBlizzHUD ~= false end,
                 setValue = function(v) db.modernBlizzHUD = v == true; RefreshAllModernHUD() end,
             }, {
                 type = "toggle",
-                text = "隐藏耐久度小人",
-                tooltip = "隐藏屏幕右侧原版耐久度小人图标，保留属性区耐久显示。",
+                text = "藏耐久小人",
+                tooltip = "隐藏屏幕右侧原版耐久小人，保留属性区耐久显示。",
                 getValue = function() return db.hideBlizzDurability ~= false end,
                 setValue = function(v) db.hideBlizzDurability = v == true; ApplyBlizzDurabilityVisibility() end,
             })
@@ -427,8 +427,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
 
             _, rh = w:DualRow(p, curY, {
                 type = "toggle",
-                text = "统一资源施法条",
-                tooltip = "将 EUI 资源、挥砍与施法条统一为等宽与职业色，关闭即还原。",
+                text = "统一资源条",
+                tooltip = "将 EUI 资源、挥砍与施法条统一宽度和职业色，关闭即还原。",
                 getValue = function() return db.unifyResourceBars ~= false end,
                 setValue = function(v)
                     db.unifyResourceBars = v == true
@@ -436,8 +436,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
                 end,
             }, {
                 type = "toggle",
-                text = "增益计时防重叠",
-                tooltip = "按图标宽度微调增益与减益剩余时间字号，避免文字重叠。",
+                text = "计时防重叠",
+                tooltip = "按图标宽度微调增益与减益倒计时字号，防止压字。",
                 getValue = function() return db.fitBuffTimers ~= false end,
                 setValue = function(v) db.fitBuffTimers = v == true; QueueAuraFit() end,
             })
@@ -445,8 +445,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
 
             _, rh = w:DualRow(p, curY, {
                 type = "toggle",
-                text = "高清宠物快乐度",
-                tooltip = "替换模糊的老版宠物快乐度图标，保留点击喂食菜单。",
+                text = "高清快乐度",
+                tooltip = "替换模糊的宠物快乐度图标，保留点击喂食菜单。",
                 getValue = function() return db.hdPetHappy ~= false end,
                 setValue = function(v) db.hdPetHappy = v == true; RefreshHDPetHappiness() end,
             }, blk)
@@ -464,8 +464,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
     if slice == "character" then
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "重排人物属性页",
-            tooltip = "去除遮挡模型的长绿字，装等收入格角并优化右侧属性排版。",
+            text = "重排属性页",
+            tooltip = "隐藏遮挡模型的长绿字，把装等收入格角并优化属性排版。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,
             getValue = function() return db.cleanCharSheet ~= false end,
@@ -475,8 +475,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             end,
         }, {
             type = "slider",
-            text = "属性栏字号 (px)",
-            tooltip = "调整人物面板右侧属性列表字号，推荐 13px。",
+            text = "属性字号",
+            tooltip = "调整人物面板右侧属性列表字号（推荐 13）。",
             min = 11, max = 16, step = 1,
             disabled = disabledWhenOff,
             getValue = function() return math_max(11, math_min(16, F.PlainNumber(db.charStatFontSize, 13))) end,
@@ -490,16 +490,16 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
 
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "训练师藏已学会",
-            tooltip = "打开职业或野兽训练师时自动取消勾选已学会的技能。",
+            text = "藏已学技能",
+            tooltip = "打开训练师时自动取消勾选已学会的技能。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,
             getValue = function() return db.trainerHideUsed ~= false end,
             setValue = function(v) db.trainerHideUsed = v == true end,
         }, {
             type = "toggle",
-            text = "训练师藏不可学",
-            tooltip = "打开训练师时隐藏等级未到的技能，只显示当前可学项。",
+            text = "藏不可学",
+            tooltip = "打开训练师时隐藏等级未到的技能，只留当前可学项。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,
             getValue = function() return db.trainerHideUnavailable ~= false end,
@@ -511,15 +511,15 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             local _, rh
             _, rh = w:DualRow(p, curY, {
                 type = "toggle",
-                text = "面板进度条扁平",
-                tooltip = "将声望、技能与宠物经验进度条统一为简洁扁平风格。",
+                text = "进度条扁平",
+                tooltip = "将声望、技能与宠物经验条统一为简洁扁平样式。",
                 disabled = disabledWhenOff,
                 getValue = function() return db.flatCharBars ~= false end,
                 setValue = function(v) db.flatCharBars = v == true; RefreshAllCharacterBars() end,
             }, {
                 type = "toggle",
-                text = "模型按钮防误触",
-                tooltip = "仅鼠标移至中间 3D 人物区域时显示旋转与缩放按钮。",
+                text = "模型钮防误触",
+                tooltip = "仅鼠标移到 3D 人物区时显示旋转与缩放按钮。",
                 disabled = disabledWhenOff,
                 getValue = function() return db.centerModelControls ~= false end,
                 setValue = function(v)
@@ -532,14 +532,14 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             _, rh = w:DualRow(p, curY, {
                 type = "toggle",
                 text = "人物面板细节",
-                tooltip = "增加声望与技能列表层级缩进，统一复选框与 PvP 框样式。",
+                tooltip = "增加声望与技能列表缩进，统一复选框与 PvP 框样式。",
                 disabled = disabledWhenOff,
                 getValue = function() return db.charFramePolish ~= false end,
                 setValue = function(v) db.charFramePolish = v == true; RefreshAllCharacterBars() end,
             }, {
                 type = "toggle",
-                text = "加高好友列表窗口",
-                tooltip = "打开好友面板时适度增高，减少翻页滚动。",
+                text = "加高好友窗",
+                tooltip = "打开好友面板时适当增高，减少翻页滚动。",
                 disabled = disabledWhenOff,
                 getValue = function() return db.expandFriends ~= false end,
                 setValue = function(v) db.expandFriends = v == true; ExpandFriendsIfEnabled() end,
@@ -558,8 +558,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
     if slice == "map" then
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "小地图图标去重",
-            tooltip = "关闭任务助手重复的城镇服务图标，统一由北极星指南显示。",
+            text = "小地图去重",
+            tooltip = "关闭任务助手重复的城镇图标，统一由北极星显示。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,
             getValue = function() return db.dedupMinimapNPC ~= false end,
@@ -573,8 +573,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             end,
         }, {
             type = "toggle",
-            text = "大地图坐标去重",
-            tooltip = "隐藏大地图底部重叠坐标，仅保留北极星指南单套坐标。",
+            text = "地图坐标去重",
+            tooltip = "隐藏大地图底部重叠坐标，只保留北极星单套坐标。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,
             getValue = function() return db.dedupWorldMapCoords ~= false end,
@@ -587,8 +587,8 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
 
         _, h = W:DualRow(parent, y, {
             type = "dropdown",
-            text = "飞行计时器去重",
-            tooltip = "解决北极星指南与 EUI 飞行计时条重叠，推荐保留 EUI。",
+            text = "飞行条去重",
+            tooltip = "解决北极星与 EUI 飞行计时条重叠，推荐保留 EUI。",
             disabled = disabledWhenOff,
             values = {
                 keep_eui      = "保留 EUI 细线条（推荐）",
@@ -606,7 +606,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
     if slice == "audio" then
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "静音角色攻击喊",
+            text = "静音攻击喊",
             tooltip = "屏蔽角色射箭与挥砍时的喊声，不影响技能与首领语音。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,
@@ -617,7 +617,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             end,
         }, {
             type = "toggle",
-            text = "静音拉弓吱嘎声",
+            text = "静音拉弓声",
             tooltip = "额外屏蔽拉弓时的重复吱嘎声，保留离弦与命中音效。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,

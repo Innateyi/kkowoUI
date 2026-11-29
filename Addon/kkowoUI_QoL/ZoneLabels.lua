@@ -315,8 +315,12 @@ local function UpdateBottomHoverBar()
     lastHoverMap, lastHoverX, lastHoverY = mapID, cx, cy
     local info = nil
     local om = _G.OpenMapAPI
-    if type(om) == "table" and om.major == 1 and om.IsStitched and om.IsStitched()
-        and om.CursorPosition and om.MapAt then
+    local omStitched = false
+    if type(om) == "table" and om.major == 1 and om.IsStitched then
+        local okSt, st = pcall(om.IsStitched)
+        omStitched = okSt and st == true
+    end
+    if omStitched and om.CursorPosition and om.MapAt then
         local okC, u, v = pcall(om.CursorPosition)
         if okC and type(u) == "number" and type(v) == "number" then
             local okAt, stitchedMap = pcall(om.MapAt, u, v)
@@ -456,11 +460,17 @@ local function RedrawMapLabels()
 
     -- 与 OpenMap 无缝地图直接兼容：拼接态下提升层级并在无缝画布下交由 OpenMap 原生区域等级避免叠字，底部悬停条照常工作
     local om = _G.OpenMapAPI
-    local omStitched = type(om) == "table" and om.major == 1 and om.IsStitched and om.IsStitched() == true
+    local omStitched = false
+    if type(om) == "table" and om.major == 1 and om.IsStitched then
+        local okSt, st = pcall(om.IsStitched)
+        omStitched = okSt and st == true
+    end
     if omStitched and overlayLayer and om.ArtTopLevel then
-        local artTop = F.PlainNumber(om.ArtTopLevel(), 0) or 0
+        local okTop, rawTop = pcall(om.ArtTopLevel)
+        local artTop = okTop and F.PlainNumber(rawTop, 0) or 0
         if artTop > 0 then
-            overlayLayer:SetFrameLevel(math_max(overlayLayer:GetFrameLevel(), artTop + 12))
+            local curLvl = F.PlainNumber(overlayLayer.GetFrameLevel and overlayLayer:GetFrameLevel(), 10) or 10
+            overlayLayer:SetFrameLevel(math_max(curLvl, artTop + 12))
         end
         UpdateBottomHoverBar()
         return
@@ -987,8 +997,8 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         setValue = function(v) db.showTransportNameplates = v == true; SweepTransportNameplates() end,
     }, {
         type = "toggle",
-        text = "底部等级提示条",
-        tooltip = "鼠标滑过世界地图任意区域时，在地图底部显示该区域名称与等级区间。",
+        text = "底部等级条",
+        tooltip = "鼠标滑过世界地图区域时，在底部显示名称与等级。",
         getValue = function() return db.showBottomBar ~= false end,
         setValue = function(v) db.showBottomBar = v == true; ScheduleRedraw() end,
     })
@@ -996,7 +1006,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "含区域名与着色",
+        text = "含区域名色",
         getValue = function() return db.showName ~= false end,
         setValue = function(v) db.showName = v == true; db.colorByDifficulty = v == true; ScheduleRedraw() end,
     }, {

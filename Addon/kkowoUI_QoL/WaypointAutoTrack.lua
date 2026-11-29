@@ -1820,8 +1820,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "仅手动与任务光柱",
-        tooltip = "仅手动插旗或点任务追踪时亮光柱，屏蔽北极星常规与附近导航。",
+        text = "仅手动任务",
+        tooltip = "仅手动插旗或点任务追踪时亮光柱，屏蔽北极星常规导航。",
         getValue = function() return db.onlyManualOrQuestBeam ~= false end,
         setValue = function(v)
             db.onlyManualOrQuestBeam = v == true
@@ -1835,7 +1835,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     }, {
         type = "toggle",
         text = "快捷插旗",
-        tooltip = "大地图空地及小地图支持 Ctrl/Shift+左键直接插旗并升起光柱。",
+        tooltip = "大地图空地与小地图支持 Ctrl/Shift+左键直接插旗。",
         getValue = function() return db.shiftClickPlacePin ~= false end,
         setValue = function(v) db.shiftClickPlacePin = v == true end,
     })
@@ -1915,7 +1915,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "北极星同步光柱",
+            text = "北极星光柱",
             tooltip = "关闭仅手动限制时，允许北极星常规步骤同步到世界光柱。",
             disabled = function() return db.onlyManualOrQuestBeam ~= false end,
             getValue = function() return db.syncPolestarBeam ~= false end,

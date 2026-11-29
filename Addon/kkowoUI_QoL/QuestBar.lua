@@ -1034,7 +1034,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.showZoneBtn = v == true; RefreshButtons() end,
     }, {
         type = "toggle",
-        text = "战斗中自动淡出",
+        text = "战斗淡出",
         tooltip = "进入战斗后自动淡出任务快捷按钮，鼠标移上去立刻清晰。",
         getValue = function() return db.combatFade == true end,
         setValue = function(v) db.combatFade = v == true; RefreshButtons() end,

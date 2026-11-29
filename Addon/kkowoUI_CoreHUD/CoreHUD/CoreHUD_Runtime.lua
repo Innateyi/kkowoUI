@@ -1546,7 +1546,9 @@ CH.UpdateRangeFade = UpdateRangeFade
 
 local function SyncRangeFadeTicker()
     local unlockOn = M.IsUnlockQuiet()
-    local hasUnit = UnitExistsSafe("target") or UnitExistsSafe("pet")
+    local hasTarget = UnitExistsSafe("target") and CH.topTargetFrame and CH.topTargetFrame:IsShown()
+    local hasPet = UnitExistsSafe("pet") and CH.petFrame and CH.petFrame:IsShown()
+    local hasUnit = hasTarget or hasPet
     local want = mod._active and (mod:GetDB().rangeFade ~= false) and hasUnit and not unlockOn
     if want and M.RegisterTextTick then
         M.RegisterTextTick(RANGE_TICK_KEY, 0.20, UpdateRangeFade)
@@ -1965,18 +1967,23 @@ function mod:OnEnable()
     end
     AttachEUITrails()
 
+    local function OnUnlockStateChanged()
+        if mod._active then
+            UpdateIdleFade(false)
+            UpdateOrbAmbientGlow()
+            if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(true) end
+            if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
+            UpdatePetHUD(true)
+            SyncRangeFadeTicker()
+            CH.SyncClickLayers() -- 解锁模式拖动 HUD 后，点击层跟随新位置
+        end
+    end
     local EUI = _G.EllesmereUI
     if EUI and EUI.RegisterUnlockModeListener then
-        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_CoreHUD_Idle", function()
-            if mod._active then
-                UpdateIdleFade(false)
-                UpdateOrbAmbientGlow()
-                if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(true) end
-                if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
-                SyncRangeFadeTicker()
-                CH.SyncClickLayers() -- 解锁模式拖动 HUD 后，点击层跟随新位置
-            end
-        end)
+        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_CoreHUD_Idle", OnUnlockStateChanged)
+    end
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_CoreHUD_Unlock", OnUnlockStateChanged)
     end
     self:RegisterEvent("UI_SCALE_CHANGED", function() CH.SyncClickLayers() end)
     self:RegisterEvent("DISPLAY_SIZE_CHANGED", function() CH.SyncClickLayers() end)
@@ -2324,6 +2331,9 @@ function mod:OnDisable()
         end
         CH.coreFrame:Hide()
     end
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_CoreHUD_Unlock", nil)
+    end
     if M.UnregisterTextTick then
         M.UnregisterTextTick("kkowoUI_CoreHUD_AuraExpire")
         M.UnregisterTextTick(RANGE_TICK_KEY)
@@ -2331,11 +2341,19 @@ function mod:OnDisable()
     HidePetFeedMenu()
     if CH.ReleaseTargetAuras then CH.ReleaseTargetAuras() end
     if CH.petFrame then
+        if CH.petFrame._iconBox and CH.petFrame._iconBox._unhappyAG then
+            CH.petFrame._iconBox._unhappyAG:Stop()
+            if CH.petFrame._iconBox._unhappyGlow then CH.petFrame._iconBox._unhappyGlow:Hide() end
+        end
+        if CH.petFrame._rangeBadge then CH.petFrame._rangeBadge:Hide() end
+        CH.petFrame._kkOutOfRange = false
         if CH.petFrame._hpBar and CH.petFrame._hpBar._flow then CH.petFrame._hpBar._flow:SetEnabled(false) end
         if CH.petFrame._ppBar and CH.petFrame._ppBar._flow then CH.petFrame._ppBar._flow:SetEnabled(false) end
         CH.petFrame:Hide()
     end
     if CH.topTargetFrame then
+        if CH.topTargetFrame._rangeBadge then CH.topTargetFrame._rangeBadge:Hide() end
+        CH.topTargetFrame._kkOutOfRange = false
         if CH.topTargetFrame._hpBar and CH.topTargetFrame._hpBar._flow then CH.topTargetFrame._hpBar._flow:SetEnabled(false) end
         if CH.topTargetFrame._ppBar and CH.topTargetFrame._ppBar._flow then CH.topTargetFrame._ppBar._flow:SetEnabled(false) end
         if CH.topTargetFrame._totBar and CH.topTargetFrame._totBar._flow then CH.topTargetFrame._totBar._flow:SetEnabled(false) end
@@ -2415,7 +2433,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "显示双翼血蓝条",
+        text = "双翼血蓝条",
         tooltip = "显示双翼血蓝条并隐藏 EUI 玩家头像，关闭即还原。",
         getValue = function() return db.showCoreHUD ~= false end,
         setValue = function(v) db.showCoreHUD = v == true; ApplyLayoutAndTheme() end,
@@ -2424,13 +2442,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "显示独立宠物条",
+        text = "独立宠物条",
         tooltip = "显示圆角宠物条并隐藏 EUI 宠物头像，关闭即还原。",
         getValue = function() return db.showPetFrame ~= false end,
         setValue = function(v) db.showPetFrame = v == true; ApplyLayoutAndTheme() end,
     }, {
         type = "toggle",
-        text = "显示顶部目标条",
+        text = "顶部目标条",
         tooltip = "显示顶部目标与目标的目标条，并隐藏 EUI 原目标头像。",
         getValue = function() return db.enableTopTarget ~= false end,
         setValue = function(v) db.enableTopTarget = v == true; ApplyLayoutAndTheme() end,
@@ -2439,16 +2457,16 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "双翼条缩放 (无损)",
-        tooltip = "真·无损几何等比缩放核心双翼血蓝条、圆球与字体，1px 边框始终锐利不发虚。",
+        text = "双翼缩放",
+        tooltip = "等比缩放双翼血蓝条、中球与字体。",
         min = 0.70, max = 1.60, step = 0.05,
         disabled = function() return db.showCoreHUD == false end,
         getValue = function() return ResolveGroupScale(db, "wingsScale") end,
         setValue = function(v) db.wingsScale = v; ApplyLayoutAndTheme() end,
     }, {
         type = "slider",
-        text = "目标条缩放 (无损)",
-        tooltip = "真·无损几何等比缩放顶部目标条、头像、目标的目标与字号（Boss 相对倍率自动叠加）。",
+        text = "目标条缩放",
+        tooltip = "等比缩放顶部目标条、头像与字号（首领自动叠大）。",
         min = 0.70, max = 1.60, step = 0.05,
         disabled = function() return db.enableTopTarget == false end,
         getValue = function() return ResolveGroupScale(db, "targetScale") end,
@@ -2458,16 +2476,16 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "宠物条缩放 (无损)",
-        tooltip = "真·无损几何等比缩放独立宠物血蓝条、快乐度徽章与字体。",
+        text = "宠物条缩放",
+        tooltip = "等比缩放宠物条、快乐度图标与字体。",
         min = 0.70, max = 1.60, step = 0.05,
         disabled = function() return db.showPetFrame == false end,
         getValue = function() return ResolveGroupScale(db, "petScale") end,
         setValue = function(v) db.petScale = v; ApplyLayoutAndTheme() end,
     }, {
         type = "toggle",
-        text = "数值内嵌至条内",
-        tooltip = "将血蓝、宠物名与目标信息放入条内，减少上方遮挡。",
+        text = "数值内嵌",
+        tooltip = "把血蓝、宠物名与目标信息放在条内，减少遮挡。",
         getValue = function() return db.textInsideBars ~= false end,
         setValue = function(v) db.textInsideBars = v == true; ApplyLayoutAndTheme() end,
     })
@@ -2476,14 +2494,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "中央技能球",
-        tooltip = "常显职业矢量徽标，施法/瞬发切换技能图标与学派外环（零过爆白圈）。",
+        tooltip = "平时显职业图标，施法或放技能时切为技能图标与学派外环。",
         disabled = function() return db.showCoreHUD == false end,
         getValue = function() return db.showOrb ~= false end,
         setValue = function(v) db.showOrb = v == true; ApplyLayoutAndTheme() end,
     }, {
         type = "toggle",
-        text = "解锁隐藏冗余 EUI 框",
-        tooltip = "进入 EUI 解锁模式时自动隐藏已被 kkowoUI 接管或未启用的多余占位框，关闭即全部恢复显示。",
+        text = "解锁藏冗余框",
+        tooltip = "解锁界面时隐藏已被接管的 EUI 占位框，关闭即恢复。",
         getValue = function() return db.suppressExtraUnlockFrames ~= false end,
         setValue = function(v) db.suppressExtraUnlockFrames = v == true; InstallEUIUnlockSuppression() end,
     })
@@ -2509,14 +2527,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "双翼显示自身增益/减益",
-        tooltip = "开启：自身常驻/限时增益与减益统一在双翼上下显示，自动收起小地图左侧原生栏。\n关闭：双翼隐藏自身光环，自动恢复小地图左侧增益/减益栏（圆角统一风格）。",
+        text = "双翼自身光环",
+        tooltip = "在双翼上下显示自身增益和减益，自动收起右上原栏。",
         getValue = function() return db.wingOwnAuras ~= false end,
         setValue = SetWingOwnAuras,
     }, {
         type = "dropdown",
-        text = "蓝条回蓝节拍提示",
-        tooltip = "在右翼蓝条上显示无限服 5 秒回蓝规则与每 2 秒精神/喝水回蓝脉冲火花。",
+        text = "回蓝节拍",
+        tooltip = "在右翼蓝条上显示 5 秒回蓝规则与每 2 秒回蓝脉冲。",
         values = {
             ticks = "5秒规则 + 2秒回蓝（推荐）",
             fsr   = "仅5秒回蓝规则",
@@ -2587,8 +2605,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             end,
         }, {
             type = "dropdown",
-            text = rule.label .. "目标条大小",
-            tooltip = "紧凑 90% / 标准 100% / 醒目 110%，最终仍受屏幕与暴雪 UI 尺寸上限约束。",
+            text = rule.label .. "大小",
+            tooltip = "设置该类目标条大小：紧凑 90%、标准 100%、醒目 110%。",
             values = { small = "紧凑 (90%)", std = "标准 (100%)", large = "醒目 (110%)" },
             order = { "small", "std", "large" },
             disabled = function() return (db[modeKey] or "both") == "plate" end,
@@ -2603,14 +2621,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "左翼挥砍射击条",
-        tooltip = "在左翼上方显示挥砍条，猎人自动射击区分可移动与读瞄段。",
+        text = "左翼挥砍条",
+        tooltip = "左翼上方显示挥砍条，猎人自动射击区分移动与读瞄段。",
         getValue = function() return db.showUpperSwing ~= false end,
         setValue = function(v) db.showUpperSwing = v == true; ApplyLayoutAndTheme() end,
     }, {
         type = "toggle",
-        text = "右翼资源副手条",
-        tooltip = "在右翼上方显示连击点或双持副手挥砍条。",
+        text = "右翼副手条",
+        tooltip = "右翼上方显示连击点或双持副手挥砍条。",
         getValue = function() return db.showUpperClassPower ~= false end,
         setValue = function(v) db.showUpperClassPower = v == true; ApplyLayoutAndTheme() end,
     })
@@ -2618,15 +2636,15 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "中球职业光效与旋转环",
-        tooltip = "中央技能球平时展现饱和职业色呼吸外晕与受控旋转流光弧，解锁时自动静默。",
+        text = "中球光效",
+        tooltip = "中球常显职业色呼吸光晕与旋转弧，解锁时自动静止。",
         disabled = function() return db.showOrb == false end,
         getValue = function() return db.orbGlow ~= false end,
         setValue = function(v) db.orbGlow = v == true; UpdateOrbAmbientGlow() end,
     }, {
         type = "toggle",
-        text = "中球炫光环形施法条",
-        tooltip = "施法/引导时在中球外环展开带光效、延迟安全弧、引导刻度与打断抖动的环形进度条。",
+        text = "中球施法环",
+        tooltip = "施法或引导时在中球外环显示进度、延迟弧与打断抖动。",
         disabled = function() return db.showOrb == false end,
         getValue = function() return db.orbCastRing ~= false end,
         setValue = function(v)
@@ -2640,15 +2658,15 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "主城休息指示器 (Zzz)",
-        tooltip = "在主城或旅店脱战时，中球外缘亮起星蓝呼吸微光环并显示右下极简 Zzz 徽标。",
+        text = "休息指示器",
+        tooltip = "在主城或旅店脱战时，中球亮起星蓝光环与 Zzz 图标。",
         disabled = function() return db.showOrb == false end,
         getValue = function() return db.restedIndicator ~= false end,
         setValue = function(v) db.restedIndicator = v == true; if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end end,
     }, {
         type = "toggle",
-        text = "目标 / 宠物超距淡出",
-        tooltip = "目标或宠物超出施法/交互距离时平滑淡至 55% 透明度并显示角落「超距」微标。",
+        text = "超距淡出",
+        tooltip = "目标或宠物超出距离时淡至半透明，并显示「超距」标记。",
         getValue = function() return db.rangeFade ~= false end,
         setValue = function(v) db.rangeFade = v == true; SyncRangeFadeTicker() end,
     })
@@ -2656,8 +2674,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "OT 仇恨与 ToT 锁头预警",
-        tooltip = "副本高仇恨/敌对目标指向自己时，ToT 红框与左翼血条外缘同步亮起呼吸红光（坦克反向预警）。",
+        text = "仇恨锁头预警",
+        tooltip = "高仇恨或敌对目标转向自己时，左翼与目标的目标亮红光。",
         getValue = function() return db.threatEdgeGlow ~= false end,
         setValue = function(v)
             db.threatEdgeGlow = v == true
@@ -2667,8 +2685,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     }, {
         type = "toggle",
-        text = "低蓝脉动与宠物喂食提醒",
-        tooltip = "有蓝职业法力 ≤25% 时右翼温和青紫脉动；猎人宠物不开心时快乐度圆徽琥珀呼吸提醒。",
+        text = "低蓝喂宠提醒",
+        tooltip = "法力低于 25% 时右翼蓝光脉动，宠物不开心时图标闪烁。",
         getValue = function() return db.lowManaPulse ~= false end,
         setValue = function(v)
             db.lowManaPulse = v == true
@@ -2727,8 +2745,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             setValue = function(v) db.buffFilter = v; UpdateCombatAuras() end,
         }, {
             type = "dropdown",
-            text = "小地图左侧原生栏行为",
-            tooltip = "双翼显示自身光环开启时，控制小地图左侧收起方式或 [B] 临时展开钮。",
+            text = "原光环栏行为",
+            tooltip = "双翼显示光环开启时，设置小地图左侧原栏的收起方式。",
             values = {
                 hide_with_toggle = "收起并保留 [B] 开关",
                 hide_all         = "完全收起",
@@ -2745,12 +2763,12 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
             text = "掉血延迟残影",
-            tooltip = "受击掉血时在底层留出半透明残影并平滑追赶，不遮挡护盾。",
+            tooltip = "受击掉血时留出半透明残影并平滑追赶，不遮挡护盾。",
             getValue = function() return db.showTrail ~= false end,
             setValue = function(v) db.showTrail = v == true; ApplyLayoutAndTheme() end,
         }, {
             type = "slider",
-            text = "残影延迟 (秒)",
+            text = "残影延迟",
             min = 0.08, max = 0.35, step = 0.02,
             disabled = function() return db.showTrail == false end,
             getValue = function() return F.PlainNumber(db.trailDelay, 0.16) or 0.16 end,
@@ -2760,14 +2778,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "单翼基准宽度 (px)",
+            text = "单翼宽度",
             min = 100, max = 180, step = 4,
             disabled = function() return db.showCoreHUD == false end,
             getValue = function() return F.PlainNumber(db.wingWidth, 136) or 136 end,
             setValue = function(v) db.wingWidth = math_floor(v + 0.5); ApplyLayoutAndTheme() end,
         }, {
             type = "slider",
-            text = "血蓝条基准高度 (px)",
+            text = "血蓝条高度",
             min = 12, max = 26, step = 1,
             disabled = function() return db.showCoreHUD == false end,
             getValue = function() return F.PlainNumber(db.barHeight, 18) or 18 end,
@@ -2777,14 +2795,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "双翼与目标可点击",
-            tooltip = "开启后支持左键选中与右键单位菜单，关闭后完全鼠标穿透。",
+            text = "框体可点击",
+            tooltip = "允许左键选中与右键开菜单，关闭后鼠标直接穿透。",
             getValue = function() return db.clickableHUD ~= false end,
             setValue = function(v) db.clickableHUD = v == true; CH.SyncClickLayers() end,
         }, {
             type = "toggle",
-            text = "保留原版头像对比",
-            tooltip = "开启新版双翼时同时保留 EUI 原头像，仅用于布局对比。",
+            text = "保留原头像",
+            tooltip = "同时保留 EUI 原生头像，方便对比布局。",
             getValue = function() return db.keepOriginalEUI == true end,
             setValue = function(v) db.keepOriginalEUI = v == true; SyncHiddenEUIFrames() end,
         })

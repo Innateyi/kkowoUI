@@ -897,8 +897,8 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
-        text = "挥砍条运行模式",
-        tooltip = "原地增强避免双条重叠，也可切为 4px 独立条支持双持与平射。",
+        text = "运行模式",
+        tooltip = "原地增强避免双条重叠，也可切为独立细条支持双持与平射。",
         values = {
             enhance_eui = "原地增强 EUI 挥砍条（推荐·防重复）",
             standalone  = "独立 4px 极细圆角挥砍条（支持双持）",
@@ -911,14 +911,14 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "独立细条高度（px）",
+        text = "细条高度",
         min = 3, max = 8, step = 1,
         disabled = function() return db.mode ~= "standalone" end,
         getValue = function() return F.PlainNumber(db.height, 4) or 4 end,
         setValue = function(v) db.height = math_floor(v + 0.5); ApplyModeLayout() end,
     }, {
         type = "slider",
-        text = "独立细条宽度（px）",
+        text = "细条宽度",
         min = 140, max = 340, step = 5,
         disabled = function() return db.mode ~= "standalone" end,
         getValue = function() return F.PlainNumber(db.width, 249) or 249 end,
@@ -928,12 +928,12 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "临界前沿提亮",
+        text = "临界提亮",
         getValue = function() return db.criticalBoost ~= false end,
         setValue = function(v) db.criticalBoost = v == true end,
     }, {
         type = "toggle",
-        text = "出手瞬间轻闪重置",
+        text = "出手轻闪",
         getValue = function() return db.flashOnSwing ~= false end,
         setValue = function(v) db.flashOnSwing = v == true end,
     })

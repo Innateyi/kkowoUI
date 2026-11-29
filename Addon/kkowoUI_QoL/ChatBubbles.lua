@@ -17,8 +17,8 @@ local CreateFrame = CreateFrame
 local C_Timer = C_Timer
 
 local mod = F.RegisterModule("chatBubbles", {
-    title = "头顶聊天气泡统一",
-    desc = "野外气泡采用圆角卡片与淡隐，副本内受暴雪限制仅按比例缩小。",
+    title = "聊天气泡",
+    desc = "野外气泡改为圆角卡片与淡隐，副本内受限制仅按比例缩小。",
     group = "social",
     order = 15,
     defaults = {
@@ -803,15 +803,15 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "气泡字号 (px)",
+        text = "气泡字号",
         tooltip = "默认 14，副本内原生气泡也会随此字号联动缩放。",
         min = 11, max = 20, step = 1,
         getValue = function() return Clamp(db.fontSize, 10, 22, 14) end,
         setValue = function(v) db.fontSize = math_floor(v + 0.5); RestyleAll(); ApplyInstanceBubbleFont() end,
     }, {
         type = "slider",
-        text = "最大宽度 (px)",
-        tooltip = "超过此宽度自动换行，避免长喊话横穿半个屏幕。",
+        text = "最大宽度",
+        tooltip = "超过此宽度自动换行，避免长喊话横穿屏幕。",
         min = 180, max = 420, step = 10,
         getValue = function() return Clamp(db.maxWidth, 160, 480, 300) end,
         setValue = function(v) db.maxWidth = math_floor(v + 0.5); RestyleAll() end,
@@ -821,13 +821,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "强制队伍气泡",
-        tooltip = "开启后强制显示队伍头顶气泡，关闭则沿用游戏社交设置。",
+        tooltip = "开启后强制显示队伍头顶气泡，关闭则沿用游戏设置。",
         getValue = function() return db.partyBubbles ~= false end,
         setValue = function(v) db.partyBubbles = v == true; ApplyCVars() end,
     }, {
         type = "toggle",
         text = "副本缩小气泡",
-        tooltip = "副本内气泡受暴雪保护无法换肤，开启后按界面缩放自动调小字号。",
+        tooltip = "副本内受系统限制无法换肤，开启后自动按比例调小字号。",
         getValue = function() return db.scaleInstanceBubble ~= false end,
         setValue = function(v) db.scaleInstanceBubble = v == true; ApplyInstanceBubbleFont() end,
     })
@@ -844,7 +844,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             setValue = function(v) db.bgAlpha = v; RestyleAll() end,
         }, {
             type = "slider",
-            text = "圆角半径 (px)",
+            text = "圆角半径",
             tooltip = "调整野外气泡圆角弧度，默认 8px，拖动立即生效。",
             min = 4, max = 12, step = 1,
             getValue = function() return Clamp(db.cornerRadius, 4, 12, 8) end,
@@ -854,15 +854,15 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "渐隐时长 (秒)",
-            tooltip = "气泡到达停留时间后慢慢淡出所需时长。",
+            text = "渐隐时长",
+            tooltip = "气泡停留结束后慢慢淡出所需的秒数。",
             min = 0.2, max = 2.0, step = 0.1,
             getValue = function() return Clamp(db.fadeOut, 0, 3, 0.8) end,
             setValue = function(v) db.fadeOut = v end,
         }, {
             type = "slider",
-            text = "副本缩放 (倍)",
-            tooltip = "在自动适配界面缩放的基础上微调副本内原生气泡大小。",
+            text = "副本缩放",
+            tooltip = "在自动适配的基础上微调副本内原生气泡大小。",
             min = 0.60, max = 1.30, step = 0.05,
             disabled = function() return db.scaleInstanceBubble == false end,
             getValue = function() return Clamp(db.instanceBubbleScale, 0.60, 1.30, 0.90) end,

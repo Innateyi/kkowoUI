@@ -2310,22 +2310,22 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     y = y - h
 
     _, h = W:DualRow(parent, y, {
-        type = "slider", text = "条宽度 (px)", min = 120, max = 340, step = 5,
+        type = "slider", text = "条宽度", min = 120, max = 340, step = 5,
         getValue = function() return F.PlainNumber(db.width, 190) or 190 end,
         setValue = function(v) db.width = math_floor(v + 0.5); Structural() end,
     }, {
-        type = "slider", text = "条高度 (px)", min = 10, max = 28, step = 1,
+        type = "slider", text = "条高度", min = 10, max = 28, step = 1,
         getValue = function() return F.PlainNumber(db.height, 16) or 16 end,
         setValue = function(v) db.height = math_floor(v + 0.5); Structural() end,
     })
     y = y - h
 
     _, h = W:DualRow(parent, y, {
-        type = "slider", text = "条间距 (px)", min = 0, max = 10, step = 1,
+        type = "slider", text = "条间距", min = 0, max = 10, step = 1,
         getValue = function() return F.PlainNumber(db.spacing, 3) or 3 end,
         setValue = function(v) db.spacing = math_floor(v + 0.5); Structural() end,
     }, {
-        type = "dropdown", text = "特效条叠加方向",
+        type = "dropdown", text = "堆叠方向",
         values = { up = "向上叠加", down = "向下叠加" },
         order = { "up", "down" },
         getValue = function() return db.procGrow == "down" and "down" or "up" end,
@@ -2346,14 +2346,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     -- 武器附魔
     _, h = W:DualRow(parent, y, {
-        type = "dropdown", text = "武器附魔计时条",
-        tooltip = "显示毒药、磨刀石、武器油与职业武器灌注的剩余时间。",
+        type = "dropdown", text = "武器附魔条",
+        tooltip = "显示毒药、磨刀石、武器油与职业灌注的剩余时间。",
         values = { always = "有附魔时始终显示", combat = "仅战斗中显示", low = "剩余不足时才显示", off = "不显示" },
         order = { "always", "combat", "low", "off" },
         getValue = function() return db.enchantMode or "always" end,
         setValue = function(v) db.enchantMode = v; if mod._active then Wake() end end,
     }, {
-        type = "slider", text = "不足阈值 (分钟)", min = 1, max = 30, step = 1,
+        type = "slider", text = "到期预警", min = 1, max = 30, step = 1,
         disabled = function() return db.enchantMode ~= "low" end,
         getValue = function() return F.PlainNumber(db.enchantLowMinutes, 5) or 5 end,
         setValue = function(v) db.enchantLowMinutes = math_floor(v + 0.5); if mod._active then Wake() end end,
@@ -2377,21 +2377,21 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     -- 特效飘字与灼热武器战报（方案 2）
     _, h = W:DualRow(parent, y, {
-        type = "toggle", text = "醒目学派色特效飘字",
-        tooltip = "触发带光环/减益/技能亮灯的武器与职业特效时，在 HUD 上方弹出醒目学派色文字（含特效名，副本与野外均 0 误报）。",
+        type = "toggle", text = "触发特效飘字",
+        tooltip = "触发武器或职业特效时，在人物上方弹出学派色提示文字。",
         getValue = function() return db.procTextEnabled ~= false end,
         setValue = function(v) db.procTextEnabled = v == true end,
     }, {
-        type = "toggle", text = "灼热武器脱战精准战报",
-        tooltip = "脱战瞬间利用 C_DamageMeter 解秘数据精准统计「灼热武器 / 生命偷取」本场总伤（副本完全可用，零误报）。",
+        type = "toggle", text = "灼热脱战战报",
+        tooltip = "脱战时在聊天框汇总灼热武器与生命偷取的本场总伤。",
         getValue = function() return db.fieryCombatSummary ~= false end,
         setValue = function(v) db.fieryCombatSummary = v == true end,
     })
     y = y - h
 
     _, h = W:DualRow(parent, y, {
-        type = "toggle", text = "单人野外灼热近似飘字(实验)",
-        tooltip = "仅在单人野外 + 非火系职业 + 武器已附魔灼热武器时，实时弹出橙红「灼热武器 <伤害>」。进组或进副本自动静默防队友火伤误报。",
+        type = "toggle", text = "野外灼热飘字",
+        tooltip = "单人野外附魔灼热时实时弹出伤害字，组队或进本自动静默。",
         disabled = function() return db.procTextEnabled == false end,
         getValue = function() return db.fierySoloApprox == true end,
         setValue = function(v) db.fierySoloApprox = v == true end,
@@ -2479,7 +2479,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             end
         end
         _, rh = w:DualRow(p, curY, {
-            type = "input", text = "添加自定义特效",
+            type = "input", text = "添加特效",
             inputWidth = 140, inputStyle = "popup", placeholder = "例如 20007",
             getValue = function() return "" end,
             setValue = function(text)
@@ -2488,7 +2488,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                 if ok then RebuildPage() end
             end,
         }, {
-            type = "dropdown", text = "从近期增益添加",
+            type = "dropdown", text = "近期增益添加",
             tooltip = "列出本次登录后脱战时记录的 3 分钟以内自身增益。",
             values = recentValues,
             order = recentKeys,

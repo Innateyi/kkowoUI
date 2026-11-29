@@ -26,7 +26,7 @@ local RAIL_WIDTH = 26
 
 local mod = F.RegisterModule("chatBar", {
     title = "聊天条",
-    desc = "将频道切换与复制、设置、回底按钮融为一体，默认贴合左侧。",
+    desc = "集成频道切换、复制与回底工具，默认合为一体卡片。",
     group = "social",
     order = 10,
     defaults = {
@@ -1797,7 +1797,7 @@ local function ApplyVisuals()
     local vert = IsVerticalMode()
 
     if barFrame._unifiedBg then
-        if unifiedOn and (db.dockMode or "left") ~= "free" then
+        if unifiedOn and (db.dockMode or "card") ~= "free" then
             barFrame._unifiedBg:Hide()
         elseif vert then
             local railA = math_max(0.46, math_min(0.78, bgA))
@@ -1913,8 +1913,8 @@ local function ApplyVisuals()
         UpdateButtonState(btn)
     end
 
-    LayoutButtons()
     SyncUnifiedChatPanel(true)
+    LayoutButtons()
     SyncAlpha(true)
 end
 
@@ -1957,7 +1957,7 @@ MeasureTabRightExtension = function(bg1)
     if bgS <= 0 then bgS = 1 end
     local maxR = bgR
     local function consider(f)
-        if not f or (f.IsForbidden and f:IsForbidden()) then return end
+        if F.IsForbiddenFrame(f) then return end
         if f.IsShown and not f:IsShown() then return end
         if not f.GetRight then return end
         local r = F.PlainNumber(f:GetRight(), nil)
@@ -2801,8 +2801,8 @@ function mod:OnEnable()
             tabSyncQueued = false
             if not mod._active then return end
             ApplyAnchor(false)
-            LayoutButtons()
             SyncUnifiedChatPanel(false)
+            LayoutButtons()
         end)
     end
     local function HookEUIChatTabSyncOnce()
@@ -2931,8 +2931,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
-        text = "与聊天框融合方式",
-        tooltip = "现代一体卡片将标签、正文、右上微工具与底部频道栏融为一整块暗玻璃；也可切回左侧竖栏、横栏或自由拖动。",
+        text = "融合方式",
+        tooltip = "将标签、正文与频道栏合为一体卡片，或改竖栏、横栏、自由拖动。",
         values = {
             card   = "现代一体卡片（推荐）",
             left   = "左侧融合竖栏",
@@ -2955,8 +2955,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "一体化圆角底板",
-        tooltip = "将聊天条、顶部标签栏与正文融为统一圆角底板，消除色差。",
+        text = "一体圆角底板",
+        tooltip = "将聊天条、标签栏与正文合为统一圆角底板，消除色差。",
         getValue = function() return db.unifiedRoundedPanel ~= false end,
         setValue = function(v)
             db.unifiedRoundedPanel = v == true
@@ -2967,7 +2967,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     }, {
         type = "slider",
         text = "底板透明度",
-        tooltip = "调节整块聊天底板的不透明度，推荐 0.20 至 0.28。",
+        tooltip = "调节聊天底板不透明度，推荐 0.20 至 0.28。",
         min = 0.12, max = 0.85, step = 0.04,
         disabled = function() return db.unifiedRoundedPanel == false end,
         getValue = function() return F.PlainNumber(db.panelAlpha, 0.24) or 0.24 end,
@@ -2978,13 +2978,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "高亮当前频道",
-        tooltip = "竖栏以左侧色线、横栏以底线标出当前激活的发言频道。",
+        tooltip = "用色线标出当前激活的发言频道。",
         getValue = function() return db.showActiveChannel ~= false end,
         setValue = function(v) db.showActiveChannel = v == true; RefreshActiveChannel() end,
     }, {
         type = "toggle",
         text = "频道专属淡色",
-        tooltip = "开启后文字按频道着色，关闭后使用统一浅灰文字。",
+        tooltip = "开启后按频道着色，关闭后使用统一浅灰文字。",
         getValue = function() return db.tintChannelText ~= false end,
         setValue = function(v) db.tintChannelText = v == true; ApplyVisuals() end,
     })
@@ -2998,8 +2998,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.whisperSound = v == true end,
     }, {
         type = "toggle",
-        text = "战斗中自动淡出",
-        tooltip = "默认关闭以减少频繁淡入淡出，需要时可手动开启。",
+        text = "战斗淡出",
+        tooltip = "进入战斗后自动淡出聊天条，默认关闭。",
         getValue = function() return db.combatFade == true end,
         setValue = function(v) db.combatFade = v == true; SyncAlpha(false) end,
     })
@@ -3009,15 +3009,15 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         local _, rh
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "常规整体透明度",
-            tooltip = "保持 1.00 时底板透明度与聊天框协调一致。",
+            text = "整体透明度",
+            tooltip = "调节聊天条整体可见度，保持 1.00 时与聊天框一致。",
             min = 0.25, max = 1.0, step = 0.05,
             getValue = function() return db.idleAlpha or 1.0 end,
             setValue = function(v) db.idleAlpha = v; SyncAlpha(true) end,
         }, {
             type = "toggle",
             text = "美化溢出菜单",
-            tooltip = "将标签过多时的窗口列表改为暗色圆角卡片并向上弹出。",
+            tooltip = "标签过多时的窗口列表改为圆角卡片并向上弹出。",
             getValue = function() return db.skinOverflow ~= false end,
             setValue = function(v) db.skinOverflow = v == true; SkinChatOverflow() end,
         })
@@ -3026,7 +3026,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         _, rh = w:DualRow(p, curY, {
             type = "dropdown",
             text = "选择排序频道",
-            tooltip = "选好频道后点按钮移动，也可在聊天条上按住 Alt 点击微调。",
+            tooltip = "选中频道后点按钮移动，也可按住 Alt 点击聊天条调整。",
             values = {
                 WORLD   = "世（世界频道）",
                 GENERAL = "综（综合/交易）",
@@ -3046,7 +3046,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             type = "button",
             text = "上移或左移",
             noCapture = true,
-            tooltip = "将当前选中频道按钮向上或向左移动一格。",
+            tooltip = "将选中频道向上或向左移动一格。",
             onClick = function() MoveChannelOrder(selectedOrderKey or "WORLD", -1) end,
         })
         curY = curY - rh
@@ -3055,7 +3055,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             type = "button",
             text = "下移或右移",
             noCapture = true,
-            tooltip = "将当前选中频道按钮向下或向右移动一格。",
+            tooltip = "将选中频道向下或向右移动一格。",
             onClick = function() MoveChannelOrder(selectedOrderKey or "WORLD", 1) end,
         }, {
             type = "button",
@@ -3069,7 +3069,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
             text = "隐藏登录刷屏",
-            tooltip = "登录 12 秒内隐藏第三方欢迎提示，保留报错（/kk loginlog）。",
+            tooltip = "登录 30 秒内隐藏欢迎刷屏，保留报错（/kk loginlog）。",
             getValue = function() return db.loginQuiet ~= false end,
             setValue = function(v)
                 db.loginQuiet = v == true
@@ -3082,7 +3082,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             text = "查看隐藏提示",
             buttonText = "查看",
             noCapture = true,
-            tooltip = "在聊天框输出本次登录被隐藏的第三方提示（/kk loginlog）。",
+            tooltip = "输出本次登录被隐藏的插件提示（/kk loginlog）。",
             onClick = function()
                 if F.DumpSuppressedLoginMsgs then F.DumpSuppressedLoginMsgs() end
             end,
@@ -3092,13 +3092,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
             text = "关键词提醒",
-            tooltip = "在聊天框输入 /kk kw 关键词1,关键词2 设置监控词（5 秒冷却）。",
+            tooltip = "聊天出现监控词时提醒，用 /kk kw 词1,词2 设置。",
             getValue = function() return db.keywordAlert == true end,
             setValue = function(v) db.keywordAlert = v == true; mod:RefreshKeywordWatch() end,
         }, {
             type = "input",
             text = "世界频道名称",
-            tooltip = "右键「世」一键加入的频道名，留空默认大脚世界频道（/kk world）。",
+            tooltip = "右键「世」加入的频道名，留空默认大脚世界频道。",
             inputWidth = 140,
             inputStyle = "popup",
             placeholder = DEFAULT_WORLD_CHANNEL,

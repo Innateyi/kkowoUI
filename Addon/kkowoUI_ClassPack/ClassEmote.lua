@@ -18,7 +18,7 @@ local CreateFrame = CreateFrame
 local C_Timer = C_Timer
 
 local mod = F.RegisterModule("classEmote", {
-    title = "趣味职业表情喊话",
+    title = "职业表情喊话",
     desc = "按职业发送坐下喝水、复活、传送门与招牌技能表情喊话。",
     group = "social",
     order = 30,
@@ -799,7 +799,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
-        text = "频道与触发策略",
+        text = "发送频道",
         tooltip = "副本内发自定义表情，野外组队自动切小队或团队频道。",
         values = {
             smart          = "组队/副本智能切换（推荐）",
@@ -820,7 +820,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.enableDrink = v == true end,
     }, {
         type = "slider",
-        text = "喝水法力上限 (%)",
+        text = "喝水蓝量上限",
         tooltip = "当前法力不高于此值时，坐下喝水才会触发喊话。",
         min = 20, max = 95, step = 5,
         getValue = function() return db.drinkManaMax or 85 end,
@@ -830,7 +830,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "复活与功能喊话",
+        text = "复活功能喊话",
         tooltip = "施放复活、灵魂石、召唤仪式、传送门或造餐时发出职业表情。",
         getValue = function() return db.enableUtility ~= false end,
         setValue = function(v) db.enableUtility = v == true end,
@@ -845,7 +845,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "防刷屏冷却 (秒)",
+        text = "刷屏冷却",
         min = 5, max = 60, step = 5,
         getValue = function() return db.cooldown or 20 end,
         setValue = function(v) db.cooldown = v end,
@@ -867,7 +867,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end
         _, rh = w:DualRow(p, curY, {
             type = "dropdown",
-            text = "自定义文案分类",
+            text = "文案分类",
             tooltip = "按当前职业独立保存，每行一条随机轮换并支持占位符。",
             values = catVals,
             order = catOrd,

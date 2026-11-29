@@ -264,21 +264,21 @@ ST.FX_DEFAULTS = {
 }
 
 ST.FX_ITEMS = {
-    { key = "fx_smoothMain",   label = "主条平滑过渡",     tip = "血条与能量条使用客户端原生平滑，脱战/换目标/死亡瞬切。" },
-    { key = "fx_trailTune",    label = "掉血拖尾调校",     tip = "调整掉血残影停顿与追赶节奏，和平滑主条配合更柔和。" },
-    { key = "fx_hitFlash",     label = "受击闪光与治疗扫光", tip = "受伤瞬闪冲击，受治疗时柔绿光波横扫整条，不改条体尺寸。" },
-    { key = "fx_castTimer",    label = "施法条客户端计时", tip = "施法条改用引擎计时，省去逐帧计算且机密值下保留样式。" },
-    { key = "fx_castFinish",   label = "施法收尾打磨",     tip = "打磨施法成功、打断、失败与引导结束时的残影收尾动画。" },
-    { key = "fx_healPredict",  label = "治疗预估与护盾",   tip = "玩家与目标血条叠加即将到账的治疗预估、吸收盾与超量标记。" },
-    { key = "fx_targetArrive", label = "换目标入场滑动",   tip = "切换目标时目标框轻滑到位、血条从 55% 顺滑推至当前血量。" },
-    { key = "fx_xpSmooth",     label = "经验与声望平滑",   tip = "经验条、声望条平滑推进并在获得经验时提示浅亮增益段。" },
-    { key = "fx_timerBars",    label = "计时条客户端驱动", tip = "掷点条、武器特效条、灵魂石条改用客户端计时，空闲零轮询。" },
-    { key = "fx_buttonPress",  label = "动作条按键下沉",   tip = "按键按下时图标下沉 2px 叠柔光并 0.10s 弹性回弹，战斗 100% 安全。" },
-    { key = "fx_auraFeel",     label = "增益滑入与到期脉动", tip = "右上角与双翼/目标光环出现时轻柔滑入，剩余不足 5 秒时琥珀脉动。" },
-    { key = "fx_fadeCurve",    label = "脱战淡隐平滑曲线", tip = "将脱战淡隐动画升级为距离缩放的 smoothstep 缓动曲线。" },
-    { key = "fx_plateOutline", label = "目标姓名板描边绘制", tip = "切换目标时当前目标姓名板细描边从左到右流畅绘出。" },
-    { key = "fx_barTexture",   label = "条体立体明暗与光晕", tip = "启用自制液态玻璃立体明暗条体与前沿柔和光晕（需冷重启客户端）。" },
-    { key = "fx_barFlow",      label = "条内持续液态流动", tip = "血条、蓝条、目标条、施法条、挥砍条与冷却条内叠加双层视差液态涌流，纯 C 端连续无缝滚动零额外占用。" },
+    { key = "fx_smoothMain",   label = "主条平滑",     tip = "血蓝条变化时平滑过渡，换目标或死亡时瞬切。" },
+    { key = "fx_trailTune",    label = "掉血拖尾",     tip = "受击掉血后留出柔和残影并平滑追赶。" },
+    { key = "fx_hitFlash",     label = "受击治疗闪",   tip = "掉血时血条短闪，受治疗时扫过柔绿光波。" },
+    { key = "fx_castTimer",    label = "施法原生计时", tip = "施法条走客户端计时，省性能且副本内保样式。" },
+    { key = "fx_castFinish",   label = "施法收尾",     tip = "施法完成、打断或失败时播放简短收尾动效。" },
+    { key = "fx_healPredict",  label = "治疗护盾预估", tip = "血条上叠加即将到账的治疗、吸收盾与溢出标。" },
+    { key = "fx_targetArrive", label = "换目标滑入",   tip = "切换目标时目标框轻滑到位，血条顺滑推进。" },
+    { key = "fx_xpSmooth",     label = "经验条平滑",   tip = "经验与声望条平滑推进，涨经验时亮起增益段。" },
+    { key = "fx_timerBars",    label = "计时原生驱动", tip = "掷点、武器特效和灵魂石条走原生计时，更省性能。" },
+    { key = "fx_buttonPress",  label = "按键下沉",     tip = "按下技能时图标微沉并弹性回弹。" },
+    { key = "fx_auraFeel",     label = "光环动效",     tip = "光环出现时轻柔滑入，剩余不足 5 秒时闪烁提醒。" },
+    { key = "fx_fadeCurve",    label = "淡隐缓动",     tip = "让脱战淡隐的淡入淡出过渡更自然顺滑。" },
+    { key = "fx_plateOutline", label = "目标板描边",   tip = "切目标时为当前目标姓名板顺滑画出细边框。" },
+    { key = "fx_barTexture",   label = "条体立体感",   tip = "血蓝条使用立体明暗材质与边缘光晕（需重启游戏）。" },
+    { key = "fx_barFlow",      label = "条内流光",     tip = "血蓝、目标、施法等进度条内持续流动光纹。" },
 }
 
 local SMOOTH_GATED_KEYS = {

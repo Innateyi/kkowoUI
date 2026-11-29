@@ -1190,6 +1190,8 @@ local function CreateBar()
                 else
                     GameTooltip:AddLine("左键点击直接使用炉石", 0.37, 0.83, 0.65)
                 end
+            elseif def.resetInstances then
+                GameTooltip:AddLine("左键：重置所有副本（副本内自动防误触）", 0.78, 0.80, 0.84)
             elseif def.rightFUI then
                 GameTooltip:AddLine("左键：打开游戏系统菜单", 0.78, 0.80, 0.84)
                 GameTooltip:AddLine("右键：打开 kkowoUI 设置 (/kk)", ar, ag, ab)
@@ -1653,13 +1655,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "显示时钟与延迟",
+        text = "时钟与延迟",
         tooltip = "在系统栏右侧显示当前时间、帧率与网络延迟。",
         getValue = function() return db.showTelemetry ~= false end,
         setValue = function(v) db.showTelemetry = v == true; ApplyVisuals() end,
     }, {
         type = "toggle",
-        text = "显示一键炉石按钮",
+        text = "一键炉石",
         tooltip = "在系统栏显示快捷炉石按钮及冷却时间。",
         getValue = function() return db.showHearthstone ~= false end,
         setValue = function(v) db.showHearthstone = v == true; ApplyVisuals() end,
@@ -1679,7 +1681,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     }, {
         type = "toggle",
-        text = "底栏显示公会按钮",
+        text = "底栏公会",
         tooltip = "在底栏显示公会与社区按钮及在线人数角标。",
         getValue = function() return db.showSocialGuild == true end,
         setValue = function(v) db.showSocialGuild = v == true; ApplyVisuals(); UpdateBadges(false) end,
@@ -1688,13 +1690,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "显示一键重置副本按钮",
-        tooltip = "在系统栏添加一键重置所有副本快捷图标（副本内自动防误触）。",
+        text = "一键重本",
+        tooltip = "系统栏显示重置所有副本按钮，副本内自动防误触。",
         getValue = function() return db.quickResetInstances ~= false end,
         setValue = function(v) db.quickResetInstances = v == true; ApplyVisuals() end,
     }, {
         type = "toggle",
-        text = "战斗中自动淡出",
+        text = "战斗淡出",
         getValue = function() return db.combatFade == true end,
         setValue = function(v) db.combatFade = v == true; ApplyVisuals() end,
     })
@@ -1702,7 +1704,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "点数角标与冷却",
+        text = "角标与冷却",
         tooltip = "在天赋与成就图标显示未分配点数，并在炉石图标显示冷却。",
         getValue = function() return db.showBadges ~= false end,
         setValue = function(v) db.showBadges = v == true; UpdateBadges(false) end,
@@ -1713,13 +1715,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         local _, rh
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "显示暗色玻璃托底",
+            text = "显示托底",
             tooltip = "关闭时完全透明悬浮，开启后添加淡暗色底板与细边框。",
             getValue = function() return db.showBackdrop == true end,
             setValue = function(v) db.showBackdrop = v == true; ApplyVisuals() end,
         }, {
             type = "toggle",
-            text = "替换黄色提醒泡",
+            text = "替换黄气泡",
             tooltip = "隐藏遮挡动作条的黄色提醒气泡，改为中上方单次轻提示。",
             getValue = function() return db.replaceMicroAlerts ~= false end,
             setValue = function(v)
@@ -1731,13 +1733,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "图标尺寸 (px)",
+            text = "图标尺寸",
             min = 14, max = 28, step = 1,
             getValue = function() return db.iconSize or 20 end,
             setValue = function(v) db.iconSize = v; ApplyVisuals() end,
         }, {
             type = "slider",
-            text = "图标间距 (px)",
+            text = "图标间距",
             min = 2, max = 16, step = 1,
             getValue = function() return db.iconSpacing or 8 end,
             setValue = function(v) db.iconSpacing = v; ApplyVisuals() end,

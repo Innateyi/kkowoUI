@@ -728,8 +728,8 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "列出衬衣与战袍",
-        tooltip = "默认只列出影响属性的装备；开启后衬衣与战袍也会出现在装备一览里。",
+        text = "含衬衣战袍",
+        tooltip = "默认只列出带属性的装备，开启后同时显示衬衣与战袍。",
         getValue = function() return db.showCosmetic == true end,
         setValue = function(v) db.showCosmetic = v == true; mod:OnRefresh() end,
     })

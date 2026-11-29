@@ -1661,7 +1661,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
-        text = "经验条配色主题",
+        text = "经验条配色",
         tooltip = "选择经验条与可交任务段的配色方案，可跟随当前职业色。",
         values = THEME_VALUES,
         order = THEME_ORDER,
@@ -1711,7 +1711,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "显示独立声望条",
+        text = "独立声望条",
         getValue = function() return db.showRepBar == true end,
         setValue = function(v) db.showRepBar = v == true; self:Refresh() end,
     }, {
@@ -1724,7 +1724,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "战斗中自动淡出",
+        text = "战斗淡出",
         getValue = function() return db.combatFade == true end,
         setValue = function(v) db.combatFade = v == true; self:Refresh() end,
     }, {
@@ -1743,13 +1743,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         local _, rh
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "经验条宽度 (px)",
+            text = "经验条宽度",
             min = 260, max = 680, step = 10,
             getValue = function() return db.width or 430 end,
             setValue = function(v) db.width = v; self:Refresh() end,
         }, {
             type = "slider",
-            text = "经验条高度 (px)",
+            text = "经验条高度",
             min = 5, max = 18, step = 1,
             getValue = function() return db.height or 7 end,
             setValue = function(v) db.height = v; self:Refresh() end,
@@ -1758,7 +1758,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "文字大小 (px)",
+            text = "文字大小",
             min = 10, max = 16, step = 1,
             getValue = function() return db.fontSize or 11 end,
             setValue = function(v) db.fontSize = v; self:Refresh() end,

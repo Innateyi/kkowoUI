@@ -544,7 +544,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
-        text = "进/脱战提醒风格",
+        text = "提醒风格",
         tooltip = "选择现代粗斜体、经典剑盾动画或两者叠加样式。",
         values = {
             modern  = "现代粗斜体（推荐）",
@@ -617,13 +617,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "动画缩放 (倍)",
+            text = "动画缩放",
             min = 0.3, max = 1.0, step = 0.05,
             getValue = function() return db.animationSize or 0.55 end,
             setValue = function(v) db.animationSize = v; ApplySizes() end,
         }, {
             type = "slider",
-            text = "文字字号 (px)",
+            text = "文字字号",
             min = 14, max = 32, step = 1,
             getValue = function() return db.fontSize or 24 end,
             setValue = function(v) db.fontSize = v; ApplySizes() end,

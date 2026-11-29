@@ -726,7 +726,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "slider",
-        text = "增益图标圆角半径（px）",
+        text = "图标圆角",
         min = 0, max = 10, step = 1,
         getValue = function() return F.PlainNumber(db.radius, 5) or 5 end,
         setValue = function(v) db.radius = math_floor(v + 0.5); RefreshAllAuras() end,

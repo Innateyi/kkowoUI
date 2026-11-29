@@ -162,9 +162,7 @@ local function UnitExistsSafeLocal(unit)
 end
 
 local ORB_STATE_STYLE = {
-    melee  = { 1.00, 0.74, 0.32, 0.94 }, -- 挥砍/近战平砍：暖金
-    ranged = { 0.34, 0.80, 1.00, 0.94 }, -- 射箭/远程平A：冰青
-    cast   = { 0.76, 0.58, 1.00, 0.98 }, -- 施法回退色：柔紫
+    cast = { 0.76, 0.58, 1.00, 0.98 }, -- 施法回退色：柔紫
 }
 
 -- PrettyTooltip 学派色的本地回退（工具提示插件未加载时也能分色）
@@ -342,9 +340,9 @@ local function UpdateRestedIndicator(instant)
     if show then
         orb._restRing:Show()
         orb._restBadge:Show()
+        F.Theme.FadeTo(orb._restRing, unlockOn and 0.40 or 0.56, 0, false)
         if instant then
-            orb._restRing:SetAlpha(unlockOn and 0.40 or 0.56)
-            orb._restBadge:SetAlpha(1)
+            F.Theme.FadeTo(orb._restBadge, 1, 0, false)
         else
             F.Theme.FadeTo(orb._restBadge, 1, 0.25, false)
         end
@@ -357,8 +355,8 @@ local function UpdateRestedIndicator(instant)
     else
         if orb._restRingAG and orb._restRingAG:IsPlaying() then orb._restRingAG:Stop() end
         if instant then
-            orb._restRing:Hide()
-            orb._restBadge:Hide()
+            F.Theme.FadeTo(orb._restRing, 0, 0, true)
+            F.Theme.FadeTo(orb._restBadge, 0, 0, true)
         else
             if orb._restRing:IsShown() then F.Theme.FadeTo(orb._restRing, 0, 0.25, true) end
             if orb._restBadge:IsShown() then F.Theme.FadeTo(orb._restBadge, 0, 0.25, true) end
@@ -404,8 +402,13 @@ local function UpdateThreatAndManaGlow()
             local isTank = IsPlayerTankRoleSafe()
             if isTank then
                 local inGroup = (_G.IsInGroup and _G.IsInGroup()) or (_G.IsInRaid and _G.IsInRaid())
-                local hasHostile = _G.UnitExists and _G.UnitExists("target")
-                    and _G.UnitCanAttack and _G.UnitCanAttack("player", "target")
+                local hasHostile = false
+                if UnitExistsSafeLocal("target") and _G.UnitCanAttack then
+                    local okA, canAtk = pcall(_G.UnitCanAttack, "player", "target")
+                    if okA and not F.IsSecret(canAtk) and canAtk == true then
+                        hasHostile = true
+                    end
+                end
                 if inGroup and hasHostile and sit ~= nil and sit <= 1 then
                     level = 1
                 end
@@ -2218,6 +2221,9 @@ local function BuildCoreHUD()
     hpOtGlow:Hide()
     hpWing._otGlow = hpOtGlow
     hpWing._otGlowAG = M.EnsurePulseAlpha(hpOtGlow, 0.24, 0.72, 1.15)
+    M.RegisterLoopAnim(hpWing._otGlowAG, function()
+        return mod._active == true and not M.IsUnlockQuiet() and hpOtGlow:IsVisible()
+    end)
     f._hpWing = hpWing
 
     -- 2) 右翼正向主资源条
@@ -2246,6 +2252,9 @@ local function BuildCoreHUD()
     ppLowGlow:Hide()
     ppWing._lowManaGlow = ppLowGlow
     ppWing._lowManaAG = M.EnsurePulseAlpha(ppLowGlow, 0.18, 0.56, 1.65)
+    M.RegisterLoopAnim(ppWing._lowManaAG, function()
+        return mod._active == true and not M.IsUnlockQuiet() and ppLowGlow:IsVisible()
+    end)
     f._ppWing = ppWing
 
     -- 3) 上方左翼极细挥砍/自动射击条（仅平砍/平射激活时显示，闲置自动收起不留空灰槽）
@@ -2352,6 +2361,9 @@ local function BuildCoreHUD()
     orbHalo._kkMoverIgnore = true
     orb._halo = orbHalo
     orb._haloAG = M.EnsurePulseAlpha(orbHalo, 0.18, 0.34, 2.4)
+    M.RegisterLoopAnim(orb._haloAG, function()
+        return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false and orbHalo:IsVisible()
+    end)
 
     -- 提案 #1：休息指示器外环（主城/旅店星蓝呼吸微光环）
     local restRing = orb:CreateTexture(nil, "BACKGROUND", nil, -4)
@@ -2364,6 +2376,9 @@ local function BuildCoreHUD()
     restRing:Hide()
     orb._restRing = restRing
     orb._restRingAG = M.EnsurePulseAlpha(restRing, 0.22, 0.62, 2.8)
+    M.RegisterLoopAnim(orb._restRingAG, function()
+        return mod._active == true and not M.IsUnlockQuiet() and restRing:IsVisible()
+    end)
 
     local orbBg = orb:CreateTexture(nil, "BACKGROUND", nil, -2)
     orbBg:SetAllPoints()
@@ -2461,7 +2476,7 @@ local function BuildCoreHUD()
     sh4:SetOrder(4); sh4:SetOffset(2, 0); sh4:SetDuration(0.04)
     orb._shakeAG = shakeAG
 
-    -- 保留兼容性字段（默认停播隐藏，彻底去除双层 ADD 纯白过爆环）
+    -- 受控单层彩色旋转流光弧（BLEND 着色，解锁静默）与施法反向副环
     local spinArc = orb:CreateTexture(nil, "OVERLAY", nil, 4)
     spinArc:SetPoint("TOPLEFT", orb, "TOPLEFT", -3, 3)
     spinArc:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 3, -3)
@@ -2471,6 +2486,9 @@ local function BuildCoreHUD()
     spinArc:Hide()
     orb._spinArc = spinArc
     orb._spinAG = M.EnsureSpinRing(spinArc, 2.4, false)
+    M.RegisterLoopAnim(orb._spinAG, function()
+        return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false and spinArc:IsVisible()
+    end)
 
     local spinArc2 = orb:CreateTexture(nil, "OVERLAY", nil, 3)
     spinArc2:SetPoint("TOPLEFT", orb, "TOPLEFT", -5, 5)
@@ -2481,6 +2499,10 @@ local function BuildCoreHUD()
     spinArc2:Hide()
     orb._spinArc2 = spinArc2
     orb._spinAG2 = M.EnsureSpinRing(spinArc2, 4.6, true)
+    M.RegisterLoopAnim(orb._spinAG2, function()
+        return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false
+            and orbState.castActive == true and spinArc2:IsVisible()
+    end)
 
     -- 切技能外扩光波环（克制技能色淡出）
     local burstRing = orb:CreateTexture(nil, "OVERLAY", nil, 6)
@@ -2533,6 +2555,9 @@ local function BuildCoreHUD()
     bGlow:SetBlendMode("ADD")
     bGlow:SetVertexColor(cIn[1], cIn[2], cIn[3], 1)
     badge._glowAG = M.EnsurePulseAlpha(bGlow, 0.18, 0.55, 1.6)
+    M.RegisterLoopAnim(badge._glowAG, function()
+        return mod._active == true and not M.IsUnlockQuiet() and badge:IsVisible()
+    end)
     local bDisc = badge:CreateTexture(nil, "ARTWORK", nil, 1)
     bDisc:SetAllPoints(badge)
     bDisc:SetTexture(ST.TEX.CIRCLE_MASK)

@@ -503,7 +503,7 @@ do
         _, h = W:DualRow(parent, y, enableSlot, {
             type = "dropdown",
             text = "友方名字策略",
-            tooltip = "控制友方玩家名字显示时机以缓解卡顿，可用 /kk friendly 切换。",
+            tooltip = "控制友方玩家名字显示时机以减卡（/kk friendly 切换）。",
             values = {
                 city_hide     = "主城/休整区自动隐藏（推荐）",
                 instance_only = "仅副本内显示（主城+野外隐藏）",
@@ -518,13 +518,13 @@ do
 
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "隐藏公会与头衔",
-            tooltip = "隐藏友方玩家 ID 时一并关闭公会与头衔渲染，主城帧数提升更明显。",
+            text = "藏公会头衔",
+            tooltip = "隐藏友方名字时一并隐藏公会与头衔，主城帧数更高。",
             getValue = function() return db.hideGuildTitle ~= false end,
             setValue = function(v) db.hideGuildTitle = v == true; ClearManualOverrides(); ApplyAll() end,
         }, {
             type = "toggle",
-            text = "主城藏友方NPC",
+            text = "主城藏NPC",
             tooltip = "在主城隐藏卫兵与商人姓名板提升帧率，离开主城自动恢复。",
             getValue = function() return db.hideCityNpcPlates == true end,
             setValue = function(v) db.hideCityNpcPlates = v == true; ClearManualOverrides(); ApplyAll() end,
@@ -533,7 +533,7 @@ do
 
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "全局藏公会头衔",
+            text = "全局藏头衔",
             tooltip = "在野外与副本也隐藏公会和头衔，需先开启隐藏公会与头衔。",
             getValue = function() return db.guildTitleAlways == true end,
             setValue = function(v) db.guildTitleAlways = v == true; ClearManualOverrides(); ApplyAll() end,

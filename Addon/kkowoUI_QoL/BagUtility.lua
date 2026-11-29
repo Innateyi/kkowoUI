@@ -777,6 +777,14 @@ local function ShowVendorGlassToast(soldCount, totalGain, repairCost, repairFail
         f._text = txt
         f:Hide()
         vendorToastFrame = f
+        if F.Mover and F.Mover.RegisterUnlockCallback then
+            F.Mover.RegisterUnlockCallback("kkowoUI_VendorToast", function(active)
+                if active and vendorToastFrame then
+                    vendorToastHideGen = vendorToastHideGen + 1
+                    vendorToastFrame:Hide()
+                end
+            end)
+        end
     end
     local parts = {}
     if soldCount > 0 then
@@ -2001,6 +2009,11 @@ function mod:OnDisable()
         emptyToastFrame:Hide()
         emptyToastCount = 0
     end
+    vendorToastHideGen = vendorToastHideGen + 1
+    if vendorToastFrame then vendorToastFrame:Hide() end
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_VendorToast", nil)
+    end
 end
 
 function mod:OnThemeChanged()
@@ -2028,14 +2041,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "自动卖灰色垃圾",
-        tooltip = "打开商人自动卖灰，按住 Shift 跳过，EUI 开启同类时自动让位。",
+        text = "自动卖灰",
+        tooltip = "打开商人自动卖灰，按住 Shift 跳过（EUI 同类开启时让位）。",
         getValue = function() return db.autoSellJunk ~= false end,
         setValue = function(v) db.autoSellJunk = v == true end,
     }, {
         type = "toggle",
         text = "自动修理装备",
-        tooltip = "打开可修理商人自动修装，按住 Shift 跳过，EUI 开启同类时让位。",
+        tooltip = "打开商人自动修装，按住 Shift 跳过（EUI 同类开启让位）。",
         getValue = function() return db.autoRepair ~= false end,
         setValue = function(v) db.autoRepair = v == true end,
     })
@@ -2043,15 +2056,15 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "卖灰修装暗玻璃轻提示",
-        tooltip = "自动卖灰或修装完成后在屏幕中上方显示 2.8s 暗玻璃收支胶囊并静默聊天栏刷字。",
+        text = "卖灰修装提示",
+        tooltip = "卖灰或修装后在屏幕上方弹出收支提示，不再刷聊天框。",
         disabled = function() return db.autoSellJunk == false and db.autoRepair == false end,
         getValue = function() return db.vendorGlassToast ~= false end,
         setValue = function(v) db.vendorGlassToast = v == true end,
     }, {
         type = "toggle",
-        text = "包满低价值清单（拍卖价）",
-        tooltip = "默认关闭（北极星已内置常规满包清理）；需要结合 Auctionator 拍卖价排序防误删时可开启。",
+        text = "包满清包清单",
+        tooltip = "默认关闭；开启后包满时按拍卖价列出低价物品防误删。",
         getValue = function() return db.lowValueHelper == true end,
         setValue = function(v) db.lowValueHelper = v == true end,
     })
@@ -2059,7 +2072,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "labeledButton",
-        text = "低价值物品清单",
+        text = "低价值清单",
         buttonText = "立即查看",
         width = 110,
         tooltip = "立即打开当前背包低价值物品清单。",
@@ -2071,8 +2084,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         local _, rh
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "左键开窗右键全拾",
-            tooltip = "默认关闭以保留原版自动拾取；习惯左键挑物品、右键全拾可开启。",
+            text = "左挑右全拾",
+            tooltip = "默认关闭保持原版自动拾取；开启后左键挑物、右键全拾。",
             getValue = function() return db.clickLoot == true end,
             setValue = function(v)
                 db.clickLoot = v == true
@@ -2081,8 +2094,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             end,
         }, {
             type = "toggle",
-            text = "空包裹轻提示",
-            tooltip = "掉落空包裹时直接关闭防闪窗，并在拾取信息区提示空包裹。",
+            text = "空包裹提示",
+            tooltip = "空包裹直接关闭防闪窗，并弹出简短提示。",
             getValue = function() return db.showEmptyLoot ~= false end,
             setValue = function(v)
                 db.showEmptyLoot = v == true
@@ -2099,7 +2112,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
             text = "对齐金币图标",
-            tooltip = "自动将背包、邮箱、商人界面的金币数字与图标垂直居中对齐。",
+            tooltip = "将背包、邮箱和商人界面的金币数字与图标居中对齐。",
             getValue = function() return db.alignBagMoney ~= false end,
             setValue = function(v)
                 db.alignBagMoney = v == true
@@ -2107,8 +2120,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             end,
         }, {
             type = "toggle",
-            text = "放大宏编辑窗口",
-            tooltip = "放大 /macro 窗口方便编辑长宏，关闭后重载界面恢复原样。",
+            text = "放大宏窗口",
+            tooltip = "放大 /macro 窗口方便写长宏（关闭需重载）。",
             getValue = function() return db.enlargeMacro ~= false end,
             setValue = function(v) db.enlargeMacro = v == true; if v then EnlargeMacroFrame() end end,
         })
@@ -2116,8 +2129,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "参考拍卖行价格",
-            tooltip = "低价值排序同时参考拍卖行市价，避免误删高价材料或白装。",
+            text = "参考拍卖价",
+            tooltip = "低价值排序同时参考拍卖行市价，避免误删高价材料。",
             getValue = function() return db.useAuctionPrice ~= false end,
             setValue = function(v) db.useAuctionPrice = v == true end,
         }, blk)

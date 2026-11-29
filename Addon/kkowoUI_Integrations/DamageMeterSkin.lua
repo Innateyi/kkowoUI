@@ -737,7 +737,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "明细卡统一样式",
+        text = "明细卡样式",
         tooltip = "为伤害统计悬停明细卡应用圆角暗色底板与统一技能图标。",
         getValue = function() return db.skinTooltip ~= false end,
         setValue = function(v) db.skinTooltip = v == true; RefreshAll() end,
@@ -752,7 +752,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         setValue = function(v) db.roundMainBars = v == true; RefreshAll() end,
     }, {
         type = "slider",
-        text = "进度条圆角半径（px）",
+        text = "进度条圆角",
         min = 2, max = 8, step = 1,
         getValue = function() return GetBarRadius() end,
         setValue = function(v) db.barRadius = math_floor(v + 0.5); RefreshAll() end,

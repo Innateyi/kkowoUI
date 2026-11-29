@@ -2629,8 +2629,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     }, {
         type = "slider",
-        text = "圆角半径 (px)",
-        tooltip = "调节提示框与悬浮卡片的圆角弧度，推荐 6 至 8px。",
+        text = "圆角半径",
+        tooltip = "调节提示框与悬浮卡片的圆角弧度，推荐 6~8。",
         min = 3, max = 12, step = 1,
         disabled = function() return db.roundedPrettyTips == false end,
         getValue = function() return GetPrettyRoundRadius() end,
@@ -2647,8 +2647,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "字号倍率 (倍)",
-        tooltip = "同步调节所有提示框文字大小（默认 0.96），重新悬停生效。",
+        text = "字号倍率",
+        tooltip = "同步调节提示框文字大小（默认 0.96），重新悬停生效。",
         min = 0.80, max = 1.40, step = 0.02,
         getValue = function() return GetFontScale() end,
         setValue = function(v)
@@ -2658,8 +2658,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     }, {
         type = "slider",
-        text = "整体缩放 (倍)",
-        tooltip = "调节提示框整体缩放比例（默认 0.92，1.00 为原比例）。",
+        text = "整体缩放",
+        tooltip = "调节提示框整体大小（默认 0.92，1.00 为原尺寸）。",
         min = 0.70, max = 1.30, step = 0.02,
         getValue = function() return GetCardScale() end,
         setValue = function(v)
@@ -2673,7 +2673,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "战斗中隐藏提示",
-        tooltip = "进入战斗后自动隐藏提示框（含 PrettyTooltip 卡片），脱战恢复。",
+        tooltip = "进入战斗后自动隐藏提示框，脱战后自动恢复。",
         getValue = function() return db.hideInCombat == true end,
         setValue = function(v)
             db.hideInCombat = v == true
@@ -2681,8 +2681,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     }, {
         type = "slider",
-        text = "全局提示框浓度",
-        tooltip = "统一调节所有提示框（含 PrettyTooltip、EUI 卡片、伤害/掷点提示）的半透明暗玻璃浓度（默认 0.80，杜绝黑底）。",
+        text = "背景不透明度",
+        tooltip = "统一调节全界面提示框背景浓度（默认 0.80）。",
         min = 0.50, max = 0.92, step = 0.02,
         getValue = function() return math_max(0.50, math_min(0.92, F.PlainNumber(db.glassOpacity, 0.80) or 0.80)) end,
         setValue = function(v)
@@ -2702,7 +2702,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     if HasPrettyTooltip() then
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = "均衡标题与正文",
+            text = "均衡字号",
             tooltip = "适当放大信息正文、微收大标题，让卡片更易阅读。",
             getValue = function() return db.balancePrettyBody ~= false end,
             setValue = function(v)
@@ -2726,7 +2726,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             setValue = function(v) db.showItemIcon = v == true; PaintFallbackTooltip(GameTooltip) end,
         }, {
             type = "toggle",
-            text = "显示目标的目标",
+            text = "目标的目标",
             getValue = function() return db.showTargetOfTarget ~= false end,
             setValue = function(v) db.showTargetOfTarget = v == true end,
         })
@@ -2753,8 +2753,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         if HasPrettyTooltip() then
             _, rh = w:DualRow(p, curY, {
                 type = "slider",
-                text = "内边距 (px)",
-                tooltip = "调节卡片四周留白宽度，推荐 10 至 13px 更紧凑。",
+                text = "内边距",
+                tooltip = "调节卡片四周留白宽度，推荐 10~13 更紧凑。",
                 min = 8, max = 22, step = 1,
                 getValue = function() return GetPrettyPadding() end,
                 setValue = function(v)
@@ -2763,8 +2763,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                 end,
             }, {
                 type = "slider",
-                text = "最小宽度 (px)",
-                tooltip = "调节短内容提示框的最小宽度，默认收紧至 188px。",
+                text = "最小宽度",
+                tooltip = "调节短内容提示框的最小宽度，默认 188。",
                 min = 150, max = 280, step = 4,
                 getValue = function() return GetPrettyMinWidth() end,
                 setValue = function(v)
@@ -2776,8 +2776,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
             _, rh = w:DualRow(p, curY, {
                 type = "dropdown",
-                text = "切回原版快捷键",
-                tooltip = "设置按住哪个键临时切回原版提示，关闭可防按 Alt 误切。",
+                text = "切原版按键",
+                tooltip = "按住指定键临时切回原版提示，关闭防按 Alt 误切。",
                 values = {
                     NONE = "关闭（推荐）",
                     ALT  = "按住 Alt 切回",
@@ -2791,8 +2791,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                 end,
             }, {
                 type = "dropdown",
-                text = "扩展信息显示",
-                tooltip = "改为按住 Shift 展开可让平时卡片更短，查编号或分解时按住即可。",
+                text = "扩展信息",
+                tooltip = "设为按住 Shift 展开，平时卡片更短，查编号时按住即可。",
                 values = {
                     SHIFT  = "按住 Shift 展开（推荐）",
                     ALWAYS = "始终展开",
@@ -2808,7 +2808,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
             _, rh = w:DualRow(p, curY, {
                 type = "toggle",
-                text = "世界提示用磨砂",
+                text = "世界提示框",
                 tooltip = "开启后将路牌、采集点、小地图图钉与鸟点改为纯文字磨砂框。",
                 getValue = function() return db.plainWorldTipsFrosted == true end,
                 setValue = function(v)

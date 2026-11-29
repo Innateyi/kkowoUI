@@ -832,7 +832,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "labeledButton",
-        text = "打开键盘绑键器",
+        text = "打开键位图",
         buttonText = "打开键位图",
         width = 130,
         tooltip = "弹出实体键盘绑键面板，支持拖放技能/宏/动作槽与右键一键解绑。",
@@ -848,7 +848,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "dropdown",
-        text = "默认实体键盘尺寸",
+        text = "键盘尺寸",
         values = {
             ["60"]   = "60% 紧凑布局",
             ["75"]   = "75% 含功能区（推荐）",
@@ -863,7 +863,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         end,
     }, {
         type = "dropdown",
-        text = "默认映射动作条",
+        text = "映射动作条",
         values = { [1] = "主动作条", [2] = "左下动作条", [3] = "右下动作条", [4] = "右侧1", [5] = "右侧2", [6] = "动作条6" },
         order = { 1, 2, 3, 4, 5, 6 },
         getValue = function() return db.actionBar or 1 end,

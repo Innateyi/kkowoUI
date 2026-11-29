@@ -18,7 +18,7 @@ local GameTooltip = _G.GameTooltip
 
 local mod = F.RegisterModule("markBar", {
     title = "快捷标记条",
-    desc = "提供快捷标记条、高清放大团队标记（头顶与目标自动 1:1 同步）与可调标记条按钮大小。",
+    desc = "提供团队快捷标记条，并同步放大目标与头顶图标。",
     group = "combat",
     order = 40,
     defaults = {
@@ -909,7 +909,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
         text = "标记图标风格",
-        tooltip = "可选高清放大矢量重绘标记（目标与人物头顶自动 1:1 清晰对齐），或切回暴雪原版。",
+        tooltip = "切换高清重绘图标（目标与头顶自动同步）或暴雪原版。",
         values = {
             modern   = "现代扁平矢量重绘（推荐）",
             blizzard = "经典暴雪原版标记",
@@ -922,14 +922,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "按钮图标大小 (px)",
-        tooltip = "调节快捷标记条本身的按钮图标大小（16~32px）；头顶与目标标记已自动锁定 1:1 清晰大图标。",
+        text = "按钮图标大小",
+        tooltip = "调节标记条按钮大小（16~32px）；目标与头顶图标自动放大。",
         min = 16, max = 32, step = 1,
         getValue = function() return F.PlainNumber(db.iconSize, 20) or 20 end,
         setValue = function(v) mod:ApplyBarIconSize(v) end,
     }, {
         type = "slider",
-        text = "开怪倒数 (秒)",
+        text = "开怪倒数",
         min = 3, max = 20, step = 1,
         getValue = function() return db.pullSeconds or 10 end,
         setValue = function(v) db.pullSeconds = v; RefreshActionMacros() end,
@@ -955,13 +955,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "无权限自动隐藏",
+            text = "无权限隐藏",
             tooltip = "单人和小队始终显示，团队中非团长或助理时自动隐藏。",
             getValue = function() return db.hideWithoutPermission ~= false end,
             setValue = function(v) db.hideWithoutPermission = v == true; UpdateVisibility() end,
         }, {
             type = "toggle",
-            text = "战斗中自动淡出",
+            text = "战斗淡出",
             getValue = function() return db.combatFade == true end,
             setValue = function(v) db.combatFade = v == true; SyncAlpha(false) end,
         })

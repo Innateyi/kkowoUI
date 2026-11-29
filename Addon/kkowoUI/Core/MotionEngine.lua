@@ -197,7 +197,7 @@ function M.SetUnlockQuiet(active)
     else
         for flow in pairs(livingFlowRegistry) do
             if flow and type(flow.Refresh) == "function" then
-                pcall(flow.Refresh, flow)
+                pcall(flow.Refresh, flow, (flow._maskedRad and flow._maskedRad >= 0) and flow._maskedRad or nil)
             end
         end
         for ag, checkFn in pairs(loopAnimRegistry) do
@@ -1052,7 +1052,12 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
     end
 
     function ctrl:Refresh(rad)
-        local want = self._enabled and (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_barFlow", self._fxOverride)) == true
+        if rad ~= nil then
+            self._maskedRad = rad
+        end
+        local want = (not M.IsUnlockQuiet())
+            and self._enabled
+            and (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_barFlow", self._fxOverride)) == true
         if not want then
             self._active = false
             if self._ag:IsPlaying() then self._ag:Stop() end

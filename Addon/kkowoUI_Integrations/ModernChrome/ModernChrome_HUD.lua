@@ -1442,9 +1442,10 @@ end
 local popupSkins = setmetatable({}, { __mode = "k" })
 local popupHooked = setmetatable({}, { __mode = "k" })
 local popupBtnHooked = setmetatable({}, { __mode = "k" })
+local popupMutedRegs = setmetatable({}, { __mode = "k" })
 
 local function SkinPopupButton(btn, active)
-    if not btn or (btn.IsForbidden and btn:IsForbidden()) then return end
+    if F.IsForbiddenFrame(btn) then return end
     local ST = F.StyleTokens
     if not ST then return end
     local sk = popupSkins[btn]
@@ -1453,6 +1454,10 @@ local function SkinPopupButton(btn, active)
         for _, k in ipairs({ "Left", "Middle", "Right" }) do
             if btn[k] and btn[k].SetAlpha then pcall(btn[k].SetAlpha, btn[k], 1) end
         end
+        if btn.GetNormalTexture then
+            local nt = btn:GetNormalTexture()
+            if nt and not F.IsForbiddenFrame(nt) and nt.SetAlpha then pcall(nt.SetAlpha, nt, 1) end
+        end
         return
     end
     for _, k in ipairs({ "Left", "Middle", "Right" }) do
@@ -1460,13 +1465,14 @@ local function SkinPopupButton(btn, active)
     end
     if btn.GetNormalTexture then
         local nt = btn:GetNormalTexture()
-        if nt and nt.SetAlpha then pcall(nt.SetAlpha, nt, 0) end
+        if nt and not F.IsForbiddenFrame(nt) and nt.SetAlpha then pcall(nt.SetAlpha, nt, 0) end
     end
     if not sk then
         sk = CreateFrame("Frame", nil, btn)
         sk:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
         sk:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
-        sk:SetFrameLevel(math_max(0, btn:GetFrameLevel() - 1))
+        local btnLvl = F.PlainNumber(btn.GetFrameLevel and btn:GetFrameLevel(), 1) or 1
+        sk:SetFrameLevel(math_max(0, btnLvl - 1))
         sk:EnableMouse(false)
         local bg = sk:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
@@ -1494,7 +1500,7 @@ local function SkinPopupButton(btn, active)
 end
 
 local function ApplyPopupGlass(frame, active, btns)
-    if not frame or (frame.IsForbidden and frame:IsForbidden()) then return end
+    if F.IsForbiddenFrame(frame) then return end
     local ST = F.StyleTokens
     if not ST then return end
     local ov = popupSkins[frame]
@@ -1504,8 +1510,8 @@ local function ApplyPopupGlass(frame, active, btns)
         if frame.BG and frame.BG.SetAlpha then pcall(frame.BG.SetAlpha, frame.BG, 1) end
         if frame.NineSlice and frame.NineSlice.SetAlpha then pcall(frame.NineSlice.SetAlpha, frame.NineSlice, 1) end
         for _, reg in ipairs({ frame:GetRegions() }) do
-            if reg and reg._kkPopupMuted and reg.SetAlpha then
-                reg._kkPopupMuted = nil
+            if reg and not F.IsForbiddenFrame(reg) and popupMutedRegs[reg] and reg.SetAlpha then
+                popupMutedRegs[reg] = nil
                 pcall(reg.SetAlpha, reg, 1)
             end
         end
@@ -1518,11 +1524,11 @@ local function ApplyPopupGlass(frame, active, btns)
     if frame.BG and frame.BG.SetAlpha then pcall(frame.BG.SetAlpha, frame.BG, 0) end
     if frame.NineSlice and frame.NineSlice.SetAlpha then pcall(frame.NineSlice.SetAlpha, frame.NineSlice, 0) end
     for _, reg in ipairs({ frame:GetRegions() }) do
-        if reg and reg.IsObjectType and reg:IsObjectType("Texture") and reg.SetAlpha then
+        if reg and not F.IsForbiddenFrame(reg) and reg.IsObjectType and reg:IsObjectType("Texture") and reg.SetAlpha then
             local nm = reg.GetName and F.PlainString(reg:GetName(), "") or ""
             local isIcon = nm:find("AlertIcon", 1, true) or nm:find("Portrait", 1, true)
             if not isIcon then
-                reg._kkPopupMuted = true
+                popupMutedRegs[reg] = true
                 pcall(reg.SetAlpha, reg, 0)
             end
         end
@@ -1531,7 +1537,8 @@ local function ApplyPopupGlass(frame, active, btns)
         ov = CreateFrame("Frame", nil, frame)
         ov:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -2)
         ov:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
-        ov:SetFrameLevel(math_max(0, frame:GetFrameLevel() - 1))
+        local frLvl = F.PlainNumber(frame.GetFrameLevel and frame:GetFrameLevel(), 1) or 1
+        ov:SetFrameLevel(math_max(0, frLvl - 1))
         ov:EnableMouse(false)
         local bg = ov:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()

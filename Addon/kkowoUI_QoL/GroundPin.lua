@@ -21,7 +21,7 @@ local InCombatLockdown = InCombatLockdown
 
 local mod = F.RegisterModule("groundPin", {
     title = "鼠标点地插旗",
-    desc = "按快捷键在鼠标指向的 3D 地面放置导航点并亮 3D 光柱，需先在按键设置中自行绑定快捷键。",
+    desc = "按快捷键在鼠标指向的地面插旗升起光柱（需先绑键）。",
     group = "quest",
     order = 67,
     defaults = {
@@ -1214,7 +1214,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
         text = "交互方式",
-        tooltip = "即时：按下时直接按鼠标当前位置放置；按住：松开放置；点击：进入瞄准后左键点地面放置。",
+        tooltip = "选择插旗触发方式：按下即放、松开放置或左键点击放置。",
         values = {
             instant = "即时（按下即放，推荐）",
             hold    = "按住瞄准（松开放置）",
@@ -1228,8 +1228,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "最大放置距离 (码)",
-        tooltip = "超过该距离或指向天空时自动放弃并恢复原导航点，默认 400 码。",
+        text = "最大距离",
+        tooltip = "超过该码数或指向天空时自动取消，默认 400 码。",
         min = 100, max = 600, step = 20,
         getValue = function() return F.PlainNumber(db.maxRange, 400) or 400 end,
         setValue = function(v) db.maxRange = math_max(100, math_min(600, math_floor((v or 400) + 0.5))) end,
@@ -1238,23 +1238,23 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         text = "快捷键设置",
         buttonText = "打开按键设置",
         width = 120,
-        tooltip = "请到 Esc → 选项 → 快捷键 → 插件（kkowoUI 导航）中为『在鼠标指向的地面放置导航点』绑定按键（切勿绑定到『选中焦点』）。",
+        tooltip = "在按键设置 → 插件（kkowoUI 导航）中绑定点地插旗按键。",
         onClick = OpenKeybindingsUI,
     })
     y = y - h
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "输出求解调试日志",
-        tooltip = "每次放置时在聊天框打印迭代残差、采样次数与耗时（/kk groundpin debug on|off）。",
+        text = "调试日志",
+        tooltip = "插旗时输出定位耗时与结果（/kk groundpin debug）。",
         getValue = function() return db.debug == true end,
         setValue = function(v) db.debug = v == true end,
     }, {
         type = "labeledButton",
-        text = "定位诊断探针",
+        text = "定位诊断",
         buttonText = "运行 /kk navprobe",
         width = 132,
-        tooltip = "脱战站在野外运行：自动测帧延迟、四向高差与试解，并将结果写入存档。",
+        tooltip = "脱战在野外测一次点地定位并保存结果。",
         onClick = function() mod:RunNavProbe() end,
     })
     y = y - h

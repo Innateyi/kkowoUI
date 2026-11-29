@@ -1916,7 +1916,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "slider",
-        text = "图标圆角半径（px）",
+        text = "图标圆角",
         min = 0, max = 10, step = 1,
         getValue = function() return F.PlainNumber(db.iconRadius, 6) or 6 end,
         setValue = function(v) db.iconRadius = math_floor(v + 0.5); ScanButtons() end,
@@ -1925,13 +1925,13 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "动作条圆角描边",
-        tooltip = "为主动作条、宠物条、姿态条与空格应用圆角与细描边。",
+        text = "动作条圆角",
+        tooltip = "为主动作条、宠物条、姿态条与空格加上圆角细边。",
         getValue = function() return db.roundActionBars ~= false end,
         setValue = function(v) db.roundActionBars = v == true; ScanButtons() end,
     }, {
         type = "toggle",
-        text = "冷却与统计圆角",
+        text = "冷却统计圆角",
         getValue = function() return db.roundCooldownManager ~= false end,
         setValue = function(v)
             db.roundCooldownManager = v == true

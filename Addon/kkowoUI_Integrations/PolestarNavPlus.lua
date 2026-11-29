@@ -23,7 +23,7 @@ local ST = F.StyleTokens
 
 local mod = F.RegisterModule("polestarNav", {
     title = "北极星导航优化",
-    desc = "启用北极星地图怪点图钉与远处任务物品高亮，支持任务怪就近锁定与本图副本提醒。",
+    desc = "优化北极星地图怪点图钉、任务怪就近锁定与本图副本提醒。",
     group = "quest",
     order = 65,
     defaults = {
@@ -1055,21 +1055,29 @@ local function GetOpenMapAPI()
 end
 
 local function ResolvePinWorldPos(owner, wmf)
+    if F.IsForbiddenFrame(owner) then return nil, nil, nil end
     local mapID = nil
     local nx, ny = nil, nil
-    if owner then
+    if type(owner) == "table" and not F.IsSecret(owner) then
+        local odata = (not F.IsSecret(owner.data) and type(owner.data) == "table") and owner.data or nil
         nx = F.PlainNumber(owner.normalizedX, nil) or F.PlainNumber(owner.x, nil)
-            or (type(owner.data) == "table" and F.PlainNumber(owner.data.x, nil))
+            or (odata and F.PlainNumber(odata.x, nil))
         ny = F.PlainNumber(owner.normalizedY, nil) or F.PlainNumber(owner.y, nil)
-            or (type(owner.data) == "table" and F.PlainNumber(owner.data.y, nil))
+            or (odata and F.PlainNumber(odata.y, nil))
         mapID = F.PlainNumber(owner.mapID, nil) or F.PlainNumber(owner.uiMapID, nil)
-            or (type(owner.data) == "table" and (F.PlainNumber(owner.data.mapID, nil) or F.PlainNumber(owner.data.uiMapID, nil)))
+            or (odata and (F.PlainNumber(odata.mapID, nil) or F.PlainNumber(odata.uiMapID, nil)))
         if nx and ny and (nx > 1 or ny > 1) then
             nx, ny = nx / 100, ny / 100
         end
     end
+    local overMap = (wmf and wmf.IsMouseOver) and (select(2, pcall(wmf.IsMouseOver, wmf)) == true) or false
     local om = GetOpenMapAPI()
-    if (not nx or not ny) and om and om.IsStitched and om.IsStitched() and om.CursorPosition and om.MapAt then
+    local omStitched = false
+    if om and om.IsStitched then
+        local okSt, st = pcall(om.IsStitched)
+        omStitched = okSt and st == true
+    end
+    if (not nx or not ny) and overMap and omStitched and om.CursorPosition and om.MapAt then
         local okC, u, v = pcall(om.CursorPosition)
         if okC and type(u) == "number" and type(v) == "number" then
             local okM, mAt = pcall(om.MapAt, u, v)
@@ -1085,9 +1093,9 @@ local function ResolvePinWorldPos(owner, wmf)
         local okM, mid = pcall(wmf.GetMapID, wmf)
         mapID = okM and F.PlainNumber(mid, nil) or nil
     end
-    if (not nx or not ny) and owner and wmf and wmf.GetCanvas then
+    if (not nx or not ny) and overMap and owner and wmf and wmf.GetCanvas then
         local canvas = wmf:GetCanvas()
-        if canvas and canvas.GetLeft and owner.GetCenter then
+        if canvas and not F.IsForbiddenFrame(canvas) and canvas.GetLeft and owner.GetCenter then
             local okL, cl = pcall(canvas.GetLeft, canvas)
             local okT, ct = pcall(canvas.GetTop, canvas)
             local okW, cw = pcall(canvas.GetWidth, canvas)
@@ -1107,7 +1115,7 @@ local function ResolvePinWorldPos(owner, wmf)
     end
     if _G.C_Map and _G.C_Map.GetWorldPosFromMapPos and _G.CreateVector2D then
         local okW, inst, wPos = pcall(_G.C_Map.GetWorldPosFromMapPos, mapID, _G.CreateVector2D(nx, ny))
-        if okW and wPos and wPos.GetXY then
+        if okW and not F.IsSecret(wPos) and wPos and wPos.GetXY then
             local okXY, wx, wy = pcall(wPos.GetXY, wPos)
             return F.PlainNumber(inst, nil), F.PlainNumber(wx, nil), F.PlainNumber(wy, nil)
         end
@@ -1117,19 +1125,20 @@ end
 
 local function AppendPinHoverDistance(tt)
     if pinDistAppended or not (mod._active and mod:GetDB().pinHoverDistance ~= false) then return end
+    if F.IsForbiddenFrame(tt) then return end
     local wmf = _G.WorldMapFrame
-    if not (wmf and wmf:IsShown()) then return end
+    if not (wmf and not F.IsForbiddenFrame(wmf) and wmf:IsShown()) then return end
     if not (_G.C_Map and _G.C_Map.GetBestMapForUnit and _G.C_Map.GetPlayerMapPosition and _G.C_Map.GetWorldPosFromMapPos) then
         return
     end
-    local owner = tt and tt.GetOwner and tt:GetOwner()
-    if not owner or owner == _G.UIParent or owner == wmf then return end
+    local okO, owner = pcall(tt.GetOwner, tt)
+    if not okO or F.IsForbiddenFrame(owner) or owner == _G.UIParent or owner == wmf then return end
     local pMap = F.PlainNumber(_G.C_Map.GetBestMapForUnit("player"), nil)
     if not pMap then return end
     local okP, pPos = pcall(_G.C_Map.GetPlayerMapPosition, pMap, "player")
-    if not (okP and pPos) then return end
+    if not (okP and not F.IsSecret(pPos) and pPos) then return end
     local okPW, pInst, pWPos = pcall(_G.C_Map.GetWorldPosFromMapPos, pMap, pPos)
-    if not (okPW and pWPos and pWPos.GetXY) then return end
+    if not (okPW and not F.IsSecret(pWPos) and pWPos and pWPos.GetXY) then return end
     local okPXY, px, py = pcall(pWPos.GetXY, pWPos)
     pInst = F.PlainNumber(pInst, nil); px = okPXY and F.PlainNumber(px, nil); py = okPXY and F.PlainNumber(py, nil)
     if not (pInst and px and py) then return end
@@ -1253,8 +1262,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "开启地图怪点图标",
-        tooltip = "自动启用北极星原生零污染世界地图与小地图任务怪/物品刷新点图标，替代飘浮提示板。",
+        text = "地图怪点图标",
+        tooltip = "在大地图和小地图显示北极星任务怪与物品刷新点。",
         getValue = function() return db.enableNativeMobMarkers ~= false end,
         setValue = function(v)
             db.enableNativeMobMarkers = v == true
@@ -1265,8 +1274,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "远处任务物品高亮",
-        tooltip = "为当前步骤的任务交互物品推送金色边缘吸附图钉，距离稍远也能像任务怪一样清晰可见。",
+        text = "任务物品高亮",
+        tooltip = "为当前任务交互物品加上醒目金色图钉，远处也能一眼看到。",
         getValue = function() return db.boostQuestObjectPins ~= false end,
         setValue = function(v)
             db.boostQuestObjectPins = v == true
@@ -1274,8 +1283,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     }, {
         type = "toggle",
-        text = "附近任务怪锁定",
-        tooltip = "视野内仍有当前任务怪时阻止切去远处，并在地图标注就近怪点。",
+        text = "任务怪锁定",
+        tooltip = "视野内还有任务怪时不切去远处，并在地图标注就近怪点。",
         getValue = function() return db.nearbyQuestMob ~= false end,
         setValue = function(v)
             db.nearbyQuestMob = v == true
@@ -1295,8 +1304,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.zoneDungeonAlert = v == true end,
     }, {
         type = "toggle",
-        text = "仅提示适级副本",
-        tooltip = "只提醒适合当前等级的地下城，避免路过低级地图反复弹窗。",
+        text = "仅适级副本",
+        tooltip = "只提醒适合当前等级的地下城，避免路过低级图反复弹窗。",
         getValue = function() return db.zoneDungeonLevelOnly ~= false end,
         setValue = function(v) db.zoneDungeonLevelOnly = v == true end,
     })
@@ -1306,8 +1315,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         local _, rh
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "强制优先走大路",
-            tooltip = "默认关闭以保留北极星自然均衡寻路；开启后强制切换为仅走大路模式。",
+            text = "优先走大路",
+            tooltip = "默认关闭保持均衡寻路；开启后强制优先走大路。",
             getValue = function() return db.preferRoads == true end,
             setValue = function(v)
                 db.preferRoads = v == true
@@ -1315,8 +1324,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             end,
         }, {
             type = "toggle",
-            text = "旧版任务怪横幅",
-            tooltip = "默认关闭（已改用地图/小地图图标）；若怀念顶部文字横幅可单独开启。",
+            text = "旧版怪点横幅",
+            tooltip = "默认关闭（已改用地图图标）；需要顶部文字横幅时再开启。",
             getValue = function() return db.nearbyMobBanner == true end,
             setValue = function(v)
                 db.nearbyMobBanner = v == true
@@ -1328,12 +1337,12 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
             text = "包含团队副本",
-            tooltip = "进入熔火之心、黑翼之巢等团队副本所在地图时一并提醒。",
+            tooltip = "进入熔火之心、黑翼之巢等团本所在地图时一并提醒。",
             getValue = function() return db.zoneDungeonIncludeRaids == true end,
             setValue = function(v) db.zoneDungeonIncludeRaids = v == true end,
         }, {
             type = "toggle",
-            text = "自动切近刷怪点",
+            text = "自动切近怪点",
             tooltip = "附近发现任务怪且 55 码内有备选怪区时自动切换导航点。",
             getValue = function() return db.autoSnapSpot ~= false end,
             setValue = function(v) db.autoSnapSpot = v == true end,
@@ -1342,8 +1351,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "地图图钉悬停距码数",
-            tooltip = "大地图悬停任务怪/图钉时底部追加估算距离码数，原生兼容 OpenMap 无缝大地图。",
+            text = "图钉悬停测距",
+            tooltip = "悬停大地图任务怪或图钉时显示距离码数，兼容 OpenMap。",
             getValue = function() return db.pinHoverDistance ~= false end,
             setValue = function(v) db.pinHoverDistance = v == true end,
         }, blank)

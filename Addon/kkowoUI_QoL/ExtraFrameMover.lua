@@ -240,7 +240,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "slider",
         text = "系统菜单缩放",
-        tooltip = "调节 ESC 菜单大小（默认 0.80），也可按住 Ctrl+滚轮缩放。",
+        tooltip = "调节 ESC 菜单大小（默认 0.80，也可 Ctrl+滚轮）。",
         min = 0.60, max = 1.25, step = 0.05,
         getValue = function()
             local sc = type(db.scales) == "table" and db.scales.GameMenuFrame

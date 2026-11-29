@@ -654,6 +654,9 @@ local function BuildPetHUD()
     ibPulse:Hide()
     iconBox._unhappyGlow = ibPulse
     iconBox._unhappyAG = M.EnsurePulseAlpha(ibPulse, 0.14, 0.58, 1.35)
+    M.RegisterLoopAnim(iconBox._unhappyAG, function()
+        return mod._active == true and not M.IsUnlockQuiet() and ibPulse:IsVisible()
+    end)
     if isHunter then
         iconBox:SetScript("OnEnter", function(self)
             local happy = GetPetHappinessInfoSafe()

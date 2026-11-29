@@ -439,8 +439,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "右键复制与邀请",
-        tooltip = "使用官方 Menu.ModifyMenu 安全扩展玩家右键菜单。",
+        text = "右键扩展",
+        tooltip = "在玩家右键菜单中增加复制名字与公会邀请。",
         getValue = function() return db.contextMenu ~= false end,
         setValue = function(v) db.contextMenu = v == true end,
     })
@@ -448,15 +448,15 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "寄信联系人抽屉",
+        text = "寄信联系人",
         tooltip = "寄信时在右侧列出同服小号与常用收件人，左键填入右键移除。",
         getValue = function() return db.mailContacts ~= false end,
         setValue = function(v) db.mailContacts = v == true; RefreshMailDrawer() end,
     }, {
         type = "button",
-        text = "清空常用收件人",
+        text = "清空联系人",
         noCapture = true,
-        tooltip = "清除「快捷收件人」中的所有常用收藏联系人（不影响已记录的同服小号）。",
+        tooltip = "清空常用收藏联系人，不影响已记录的同服小号。",
         onClick = function()
             db.favorites = {}
             RefreshMailDrawer()

@@ -1519,8 +1519,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "血条施法条圆角",
-        tooltip = "为 EUI 姓名板的血条与施法条应用圆角与 1px 细边框。",
+        text = "姓名板圆角",
+        tooltip = "为 EUI 姓名板的血条与施法条加上圆角细边框。",
         getValue = function() return db.roundBars ~= false end,
         setValue = function(v) db.roundBars = v == true; RefreshAllPlates(true) end,
     })
@@ -1528,8 +1528,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "细框替代宽发光",
-        tooltip = "关闭 EUI 宽大外发光，改用贴边 1px 圆角目标高亮框。",
+        text = "细框高亮",
+        tooltip = "关闭宽大外发光，改用贴边圆角细框标出目标。",
         getValue = function() return db.muteCrudeTargetGlow ~= false end,
         setValue = function(v) db.muteCrudeTargetGlow = v == true; RefreshAllPlates(true) end,
     }, {
@@ -1549,7 +1549,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.breathingArrows = v == true; RefreshAllPlates(true) end,
     }, {
         type = "dropdown",
-        text = "目标指向器造型",
+        text = "箭头造型",
         disabled = function() return db.breathingArrows == false end,
         values = {
             split   = "裂刃双翼（推荐）",
@@ -1623,7 +1623,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "施法可断高反差",
+            text = "可断高反差",
             getValue = function() return db.castContrast ~= false end,
             setValue = function(v) db.castContrast = v == true; RefreshAllPlates(true) end,
         }, {
@@ -1643,7 +1643,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
-            text = "过图防原生闪现",
+            text = "过图防闪现",
             getValue = function() return db.suppressTeleportFlash ~= false end,
             setValue = function(v) db.suppressTeleportFlash = v == true; SweepBlizzNameplateFlash() end,
         }, blk)

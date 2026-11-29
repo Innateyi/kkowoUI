@@ -335,7 +335,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "界面自由拖动",
         buttonText = "切换",
         width = 110,
-        tooltip = "开启或关闭 EUI 与 kkowoUI 布局解锁（/kk unlock）。",
+        tooltip = "切换 EUI 与本插件的布局拖动解锁（/kk unlock）。",
         onClick = function()
             local EUI = _G.EllesmereUI
             if EUI and type(EUI.ToggleUnlockMode) == "function" then
@@ -347,7 +347,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "界面对齐验收",
         buttonText = "预览",
         width = 110,
-        tooltip = "一键展示全部条类、呼吸条、目标/宠物框体与经验条衔接状态（/kktest ui）。",
+        tooltip = "展示全部条类、目标、宠物与经验条预览（/kktest ui）。",
         onClick = function() F.RunSlashCommand("/kktest", "ui") end,
     })
     y = y - h
@@ -391,14 +391,14 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "无限钓鱼",
         buttonText = "打开",
         width = 110,
-        tooltip = "打开 ForeverFishing 钓鱼设置、图鉴与鱼点路线（/ff）。",
+        tooltip = "打开 ForeverFishing 钓鱼设置与鱼点路线（/ff）。",
         onClick = function() OpenOrWarn("ForeverFishing", "/ff", "", "无限钓鱼") end,
     }, {
         type = "labeledButton",
         text = "无缝大地图",
         buttonText = "打开",
         width = 110,
-        tooltip = "打开 OpenMap 无缝缩放艾泽拉斯地图设置（/openmap）。",
+        tooltip = "打开 OpenMap 无缝地图设置（/openmap）。",
         onClick = function() OpenOrWarn("OpenMap", "/openmap", "", "无缝大地图") end,
     })
     y = y - h
@@ -448,7 +448,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "拍卖助手",
         buttonText = "路径指引",
         width = 110,
-        tooltip = "受暴雪 12.1 保护，点击在聊天框输出打开路径与命令（/atr）。",
+        tooltip = "受系统保护，点击在聊天框输出打开路径与命令（/atr）。",
         onClick = function()
             PrintSafeSettingsGuide("Auctionator", "拍卖助手", "Auctionator", "/atr")
         end,
@@ -460,7 +460,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "技能触发光效",
         buttonText = "路径指引",
         width = 110,
-        tooltip = "受暴雪 12.1 保护，点击在聊天框输出打开路径与命令（/sao）。",
+        tooltip = "受系统保护，点击在聊天框输出打开路径与命令（/sao）。",
         onClick = function()
             PrintSafeSettingsGuide("SpellActivationOverlay", "技能触发光效", "SpellActivationOverlay", "/sao")
         end,
@@ -469,7 +469,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "站位警报",
         buttonText = "路径指引",
         width = 110,
-        tooltip = "受暴雪 12.1 保护，点击在聊天框输出打开路径与命令（/gtfo）。",
+        tooltip = "受系统保护，点击在聊天框输出打开路径与命令（/gtfo）。",
         onClick = function()
             PrintSafeSettingsGuide("GTFO", "站位警报", "GTFO", "/gtfo options")
         end,
@@ -483,7 +483,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "报错口袋",
         buttonText = bugBtnText,
         width = 110,
-        tooltip = "查看或清空本次会话捕获的报错记录，按 ESC 返回（/bugsack）。",
+        tooltip = "查看或清空本次会话的报错记录，按 ESC 返回（/bugsack）。",
         onClick = function()
             OpenOrWarn("BugSack", "/bugsack", "", "报错口袋", function()
                 local bs = _G.BugSack
@@ -553,10 +553,10 @@ function mod:BuildHealthPage(W, parent, y, blank)
         onClick = function() mod:PrintHealthReport() end,
     }, {
         type = "labeledButton",
-        text = "一键对齐推荐开关",
+        text = "对齐推荐开关",
         buttonText = "立即对齐",
         width = 110,
-        tooltip = "自动对齐 EUI 窗口拖动、地图光柱与北极星装备评分开关。",
+        tooltip = "自动对齐 EUI 拖动、地图光柱与北极星装备评分开关。",
         onClick = function()
             AlignRecommendedSettings()
             local EUI = _G.EllesmereUI
@@ -570,14 +570,14 @@ function mod:BuildHealthPage(W, parent, y, blank)
         text = "扫描残留插件",
         buttonText = "立即扫描",
         width = 110,
-        tooltip = "立即扫描并停用被更新放回的重叠或无效旧插件目录。",
+        tooltip = "扫描并停用被更新放回的旧插件（需重载）。",
         onClick = function()
             if F.DisableDeadAddons then F.DisableDeadAddons(true) end
         end,
     }, {
         type = "toggle",
-        text = "屏蔽缺 LittleWigs 弹窗",
-        tooltip = "可选：进本时若仅安装了 BigWigs 未装 LittleWigs_Classic，屏蔽其顶部缺插件提示（默认关闭，推荐装全 LittleWigs_Classic）。",
+        text = "屏蔽缺本提示",
+        tooltip = "未装 LittleWigs_Classic 时隐藏进本缺插件提醒。",
         getValue = function() return db.muteBigWigsMissingPopup == true end,
         setValue = function(v)
             db.muteBigWigsMissingPopup = v == true
@@ -598,17 +598,17 @@ function mod:BuildSlimAndAdvancedPage(W, parent, y, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "labeledButton",
-        text = "一键瘦身向导",
+        text = "一键瘦身",
         buttonText = "开始瘦身",
         width = 110,
-        tooltip = "停用已整合的旧重叠插件并重载，随时可用 /kk restore 还原。",
+        tooltip = "停用已整合的旧插件，可用 /kk restore 还原（需重载）。",
         onClick = function() F.RunSlashCommand("/kk", "slim") end,
     }, {
         type = "labeledButton",
-        text = "还原已停用插件",
+        text = "还原旧插件",
         buttonText = "一键还原",
         width = 110,
-        tooltip = "恢复一键瘦身停用的旧插件并重载界面（/kk restore）。",
+        tooltip = "恢复一键瘦身停用的旧插件（/kk restore，需重载）。",
         onClick = function() F.RunSlashCommand("/kk", "restore") end,
     })
     y = y - h
@@ -638,10 +638,10 @@ function mod:BuildSlimAndAdvancedPage(W, parent, y, blank)
             local _, rh
             _, rh = w:DualRow(p, curY, {
                 type = "labeledButton",
-                text = "查看登录静默日志",
+                text = "登录隐藏日志",
                 buttonText = "查看",
                 width = 110,
-                tooltip = "在聊天框列出本次登录自动隐藏的第三方插件提示。",
+                tooltip = "在聊天框列出本次登录自动隐藏的第三方提示。",
                 onClick = function()
                     if F.DumpSuppressedLoginMsgs then F.DumpSuppressedLoginMsgs() end
                 end,
@@ -650,7 +650,7 @@ function mod:BuildSlimAndAdvancedPage(W, parent, y, blank)
                 text = "光柱导航诊断",
                 buttonText = "诊断",
                 width = 110,
-                tooltip = "在聊天框输出大地图光柱与北极星指南的联动状态。",
+                tooltip = "在聊天框输出大地图光柱与北极星的联动状态。",
                 onClick = function()
                     local wa = F.Modules.Get("waypointAutoTrack")
                     if wa and wa.DumpDiagnostics then wa:DumpDiagnostics() end
@@ -663,14 +663,14 @@ function mod:BuildSlimAndAdvancedPage(W, parent, y, blank)
                 text = "全部模块状态",
                 buttonText = "查看",
                 width = 110,
-                tooltip = "在聊天框打印版本与所有功能模块的启用或让位状态。",
+                tooltip = "在聊天框列出版本及所有模块的开关状态。",
                 onClick = function() F.RunSlashCommand("/kk", "status") end,
             }, {
                 type = "labeledButton",
-                text = "运行回归自检",
+                text = "运行自检",
                 buttonText = "自检",
                 width = 110,
-                tooltip = "脱战状态下运行内置自检并将结果写入存档（/kk selftest）。",
+                tooltip = "脱战运行内置自检并保存结果（/kk selftest）。",
                 onClick = function() F.RunSlashCommand("/kk", "selftest") end,
             })
             curY = curY - rh

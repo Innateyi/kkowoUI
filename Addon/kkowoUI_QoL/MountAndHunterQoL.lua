@@ -27,8 +27,8 @@ end
 -- 1) 上马自动换提速装（mountSpeedSwap）
 -- ===========================================================================
 local mountMod = F.RegisterModule("mountSpeedSwap", {
-    title = "上马自动换提速装",
-    desc = "脱战上马自动切换胡萝卜/马鞭、秘银马刺鞋与骑术手套，下马自动换回原装备。",
+    title = "上马换提速装",
+    desc = "脱战上马自动换提速饰品、马刺鞋与骑术手套，下马还原。",
     group = "qol",
     order = 56,
     yieldTo = { "GearInsight_Forever" },
@@ -173,6 +173,14 @@ local function ShowMountSwapToast(itemIDs, label)
         f._text = txt
         f:Hide()
         mountToastFrame = f
+        if F.Mover and F.Mover.RegisterUnlockCallback then
+            F.Mover.RegisterUnlockCallback("kkowoUI_MountToast", function(active)
+                if active and mountToastFrame then
+                    mountToastGen = mountToastGen + 1
+                    mountToastFrame:Hide()
+                end
+            end)
+        end
     end
     local shownIcons = 0
     for i = 1, 3 do
@@ -346,6 +354,11 @@ end
 
 function mountMod:OnDisable()
     lastMountedState = nil
+    mountToastGen = mountToastGen + 1
+    if mountToastFrame then mountToastFrame:Hide() end
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_MountToast", nil)
+    end
     RestoreNormalGearNow()
 end
 
@@ -363,13 +376,13 @@ function mountMod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "换秘银马刺鞋子",
+        text = "换马刺鞋",
         tooltip = "上马时自动换上背包里附魔秘银马刺的鞋子，下马还原。",
         getValue = function() return db.swapBoots ~= false end,
         setValue = function(v) db.swapBoots = v == true end,
     }, {
         type = "toggle",
-        text = "换骑术附魔手套",
+        text = "换骑术手套",
         tooltip = "上马时自动换上背包里附魔骑乘加速的手套，下马还原。",
         getValue = function() return db.swapGloves ~= false end,
         setValue = function(v) db.swapGloves = v == true end,
@@ -378,14 +391,14 @@ function mountMod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "换装图标轻回执",
-        tooltip = "上马/下马切换装备时在屏幕右中侧浮现 1.5s 暗玻璃装备图标提示，告别聊天刷屏。",
+        text = "换装图标提示",
+        tooltip = "换装时在屏幕右侧短暂弹出装备图标提示，不刷屏。",
         getValue = function() return db.swapToast ~= false end,
         setValue = function(v) db.swapToast = v == true end,
     }, {
         type = "toggle",
         text = "换装聊天提示",
-        tooltip = "每次上马/下马换装时在聊天框输出简短确认（默认关闭保持安静）。",
+        tooltip = "上马或下马换装时在聊天框输出提示，默认关闭。",
         getValue = function() return db.announce == true end,
         setValue = function(v) db.announce = v == true end,
     })
@@ -397,8 +410,8 @@ end
 -- 2) 猎人弹药低量提醒（hunterAmmoAlert）
 -- ===========================================================================
 local ammoMod = F.RegisterModule("hunterAmmoAlert", {
-    title = "猎人弹药低量提醒",
-    desc = "仅猎人生效：统计弹药格与背包箭矢/子弹，低于阈值时温和提醒补给。",
+    title = "弹药低量提醒",
+    desc = "仅猎人生效：弹药格与背包弹药低于阈值时提醒补给。",
     group = "class",
     order = 83,
     yieldTo = { "GearInsight_Forever_ClassHunter" },
@@ -501,7 +514,7 @@ function ammoMod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "屏幕中央轻提醒",
+        text = "屏幕轻提醒",
         tooltip = "弹药不足时同步在屏幕上方显示一条琥珀色提醒。",
         getValue = function() return db.screenNotice ~= false end,
         setValue = function(v) db.screenNotice = v == true end,
@@ -515,8 +528,8 @@ end
 --    开放数据源自 cMaNGOS classic-db (GPL-3.0) / pfQuest (MIT) / 无限服驯服记录
 -- ===========================================================================
 local beastMod = F.RegisterModule("hunterBeastTooltip", {
-    title = "野兽可学技能提示",
-    desc = "仅猎人生效：鼠标指向可驯服野兽时，在提示框显示驯服后可学会的宠物技能与等级。",
+    title = "野兽技能提示",
+    desc = "仅猎人生效：指向可驯服野兽时显示可学的宠物技能。",
     group = "class",
     order = 84,
     yieldTo = { "GearInsight_Forever_ClassHunter" },
@@ -646,8 +659,8 @@ function beastMod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "显示实测验证标记",
-        tooltip = "在已被无限服玩家驯服实测验证的技能旁显示 ✓ 标记。",
+        text = "实测验证标记",
+        tooltip = "在经实测确认可学的技能旁显示 ✓ 标记。",
         getValue = function() return db.showSourceTag == true end,
         setValue = function(v) db.showSourceTag = v == true end,
     })

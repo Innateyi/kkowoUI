@@ -191,8 +191,8 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
-        text = "职业色渐变风格",
-        tooltip = "控制核心血蓝条、施法条、挥砍条与宠物/目标条的横向渐变基调。",
+        text = "职业渐变风格",
+        tooltip = "切换血蓝、施法、挥砍与目标条的职业色渐变基调。",
         values = {
             bright = "通透高光（职业色 → 柔白尾光）",
             dark   = "暗黑沉稳（深暗底色 → 职业亮色）",
@@ -208,8 +208,8 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "slider",
-        text = "全局圆角半径（px）",
-        tooltip = "统一调整双翼、施法条、动作条、增益与提示框的圆角弧度。",
+        text = "全局圆角",
+        tooltip = "统一调整双翼、施法条、动作条与提示框的圆角弧度。",
         min = 0, max = 10, step = 1,
         getValue = function() return F.PlainNumber(db.cornerRadius, 6) or 6 end,
         setValue = function(v)
@@ -218,10 +218,10 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         end,
     }, {
         type = "labeledButton",
-        text = "恢复动效默认设置",
+        text = "恢复默认",
         buttonText = "一键重置",
         width = 110,
-        tooltip = "将动效开关、圆角与位置恢复默认，不影响 EUI 自身配置。",
+        tooltip = "重置动效开关、圆角与坐标，不影响 EUI 配置。",
         onClick = function()
             local EUI = _G.EllesmereUI
             if EUI and EUI.ShowConfirmPopup then
@@ -242,7 +242,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
     _, h = W:DualRow(parent, y, {
         type = "dropdown",
         text = "动效强度",
-        tooltip = "控制条形平滑、闪光、拖尾与入场动效强度；设为「关」后全部恢复改动前原样。",
+        tooltip = "调节平滑、闪光与拖尾的整体强度，设为「关」即恢复原样。",
         values = {
             off      = "关（恢复改动前原样）",
             soft     = "柔和（闪光与拖尾更克制）",
@@ -257,7 +257,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
     }, {
         type = "toggle",
         text = "条平滑过渡",
-        tooltip = "控制血条、能量条、经验条等是否使用客户端原生平滑插值。",
+        tooltip = "开启后血蓝、能量与经验条变化时平滑推进。",
         getValue = function() return db.smoothBars ~= false end,
         setValue = function(v)
             db.smoothBars = v == true

@@ -428,7 +428,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "单选项自动对话",
+        text = "单选自动对话",
         tooltip = "NPC 无任务且仅有 1 个对话选项时自动点击继续。",
         getValue = function() return db.autoGossip == true end,
         setValue = function(v) db.autoGossip = v == true end,
@@ -438,7 +438,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "自动接任务",
-        tooltip = "与 NPC 对话时自动接受可接任务。按住 Shift 临时跳过。",
+        tooltip = "与 NPC 对话时自动接受可接任务，按住 Shift 跳过。",
         getValue = function() return db.autoAccept == true end,
         setValue = function(v) self:SetMode("autoAccept", v) end,
     }, {
@@ -458,7 +458,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.skipTrivial = v == true end,
     }, {
         type = "toggle",
-        text = "自动选最贵奖励",
+        text = "自动选最贵",
         tooltip = "任务有多个奖励可选时，自动选择商店售价最高的物品。",
         getValue = function() return db.pickBestReward == true end,
         setValue = function(v) db.pickBestReward = v == true end,
@@ -467,7 +467,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "含装备时手动选",
+        text = "有装备手动选",
         tooltip = "奖励含本职业可用装备时暂停自动提交，防止误选卖店装。",
         getValue = function() return db.protectEquipRewards ~= false end,
         setValue = function(v) db.protectEquipRewards = v == true end,

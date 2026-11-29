@@ -487,7 +487,7 @@ local function RefreshOverlayChrome()
         if compactPill then
             overlay._flow:SetEnabled(false)
         else
-            overlay._flow:Refresh(rad)
+            overlay._flow:SetEnabled(overlay:IsShown(), rad)
         end
     end
     if fillChanged and overlay:IsShown() and PaintCastFillColor then
@@ -1187,24 +1187,39 @@ local targetCastEvFrame = nil
 
 local function GetActiveTargetCastbar()
     local tf = _G.EllesmereUIUnitFrames_Target
-    if tf and tf.Castbar and tf.Castbar.GetStatusBarTexture then
+    if tf and not F.IsForbiddenFrame(tf) and tf.Castbar and not F.IsForbiddenFrame(tf.Castbar) and tf.Castbar.GetStatusBarTexture then
         return tf.Castbar
     end
     local blz = _G.TargetFrameSpellBar
-    if blz and blz.GetStatusBarTexture then
+    if blz and not F.IsForbiddenFrame(blz) and blz.GetStatusBarTexture then
         return blz
     end
     return nil
 end
 
 local function EnsureTargetCastInterruptVisuals(cb)
-    if not cb then return end
-    if targetCastIntOverlay and targetCastIntOverlay._host == cb then return end
+    if not cb or F.IsForbiddenFrame(cb) then return false end
+    if targetCastIntOverlay and targetCastIntOverlay._host == cb then return true end
+    if cb.IsProtected then
+        local okP, prot = pcall(cb.IsProtected, cb)
+        if okP and prot == true and _G.InCombatLockdown and _G.InCombatLockdown() then
+            F.RunOutOfCombat("kkowoUI_TargetCastIntVisuals", function()
+                if mod._active then
+                    local cur = GetActiveTargetCastbar()
+                    if cur then EnsureTargetCastInterruptVisuals(cur) end
+                end
+            end)
+            return false
+        end
+    end
+    if targetCastIntOverlay then targetCastIntOverlay:Hide() end
+    if targetCastLockOverlay then targetCastLockOverlay:Hide() end
+    local baseLvl = F.PlainNumber(cb.GetFrameLevel and cb:GetFrameLevel(), 10) or 10
     local function MakeEdgeBox(host, r, g, b, a)
         local box = CreateFrame("Frame", nil, host)
         box:SetPoint("TOPLEFT", host, "TOPLEFT", -1, 1)
         box:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", 1, -1)
-        box:SetFrameLevel(host:GetFrameLevel() + 6)
+        box:SetFrameLevel(baseLvl + 6)
         box:EnableMouse(false)
         local px = ST.GetPixelSize(box)
         local t = box:CreateTexture(nil, "OVERLAY", nil, 6); t:SetHeight(px); t:SetPoint("TOPLEFT"); t:SetPoint("TOPRIGHT"); t:SetColorTexture(r, g, b, a)
@@ -1221,7 +1236,7 @@ local function EnsureTargetCastInterruptVisuals(cb)
     local sh = CreateFrame("Frame", nil, targetCastLockOverlay)
     sh:SetSize(16, 16)
     sh:SetPoint("RIGHT", cb, "LEFT", -3, 0)
-    sh:SetFrameLevel(cb:GetFrameLevel() + 8)
+    sh:SetFrameLevel(baseLvl + 8)
     sh:EnableMouse(false)
     local shBg = sh:CreateTexture(nil, "BACKGROUND")
     shBg:SetAllPoints()
@@ -1233,6 +1248,7 @@ local function EnsureTargetCastInterruptVisuals(cb)
     shTex:SetTexture(ST.TEX.LOCK_SHIELD)
     shTex:SetVertexColor(0.76, 0.80, 0.88, 0.96)
     targetCastLockOverlay._shield = sh
+    return true
 end
 
 local function HideTargetInterruptVisuals()
@@ -1264,7 +1280,7 @@ local function UpdateTargetInterruptVisuals()
         HideTargetInterruptVisuals()
         return
     end
-    EnsureTargetCastInterruptVisuals(cb)
+    if not EnsureTargetCastInterruptVisuals(cb) then return end
     if F.IsSecret(notInt) then
         targetCastIntOverlay:Show()
         targetCastLockOverlay:Show()
@@ -1299,6 +1315,9 @@ local function AttachTargetCastSpark()
         end
         targetCastSpark:SyncAnchor()
         targetCastSpark:SetShown(true)
+        if mod:GetDB().targetInterruptVisual ~= false then
+            EnsureTargetCastInterruptVisuals(cb)
+        end
         UpdateTargetInterruptVisuals()
     end
 end
@@ -1389,7 +1408,8 @@ function mod:OnEnable()
         targetCastEvFrame = CreateFrame("Frame")
         targetCastEvFrame:SetScript("OnEvent", function(_, ev)
             if not mod._active then return end
-            if ev == "UNIT_SPELLCAST_STOP" or ev == "UNIT_SPELLCAST_CHANNEL_STOP" or ev == "UNIT_SPELLCAST_INTERRUPTED" then
+            if ev == "UNIT_SPELLCAST_STOP" or ev == "UNIT_SPELLCAST_CHANNEL_STOP"
+                or ev == "UNIT_SPELLCAST_INTERRUPTED" or ev == "UNIT_SPELLCAST_FAILED" then
                 HideTargetInterruptVisuals()
             else
                 UpdateTargetInterruptVisuals()
@@ -1403,6 +1423,7 @@ function mod:OnEnable()
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_STOP", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_CHANNEL_STOP", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_INTERRUPTED", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_FAILED", "target")
     self:RegisterEvent("PLAYER_TARGET_CHANGED", UpdateTargetInterruptVisuals)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         if castState.active then
@@ -1465,8 +1486,8 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "中球联动极简副胶囊",
-        tooltip = "中央技能球开启环形施法时，将横条收拢为精简「法术名 + 读秒」暗玻璃胶囊；关闭则恢复完整彩色横条。",
+        text = "中球精简条",
+        tooltip = "开启中球施法环时，横条收拢为「法术名 + 读秒」小胶囊。",
         getValue = function() return db.compactWithOrb ~= false end,
         setValue = function(v) db.compactWithOrb = v == true; RefreshOverlayChrome() end,
     })
@@ -1474,14 +1495,14 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "技能球去重图标",
-        tooltip = "完整横条模式下，中央技能球开启时隐藏左侧重复图标。",
+        text = "去重施法图标",
+        tooltip = "完整横条模式下，开启中球时隐藏左侧重复技能图标。",
         getValue = function() return db.hideIconWhenOrb ~= false end,
         setValue = function(v) db.hideIconWhenOrb = v == true; RefreshOverlayChrome() end,
     }, {
         type = "toggle",
-        text = "目标施法可打断高亮",
-        tooltip = "目标可读条可打断时亮起青绿微边，不可打断时显示冷灰边与锁盾徽标。",
+        text = "打断高亮边框",
+        tooltip = "目标施法可打断时亮青绿边，不可打断时显示灰边锁盾。",
         getValue = function() return db.targetInterruptVisual ~= false end,
         setValue = function(v) db.targetInterruptVisual = v == true; UpdateTargetInterruptVisuals() end,
     })
@@ -1490,12 +1511,12 @@ function mod:BuildOptions(W, parent, y, enableSlot)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "文字置于条外",
-        tooltip = "左下显示技能名、右下显示「当前 / 总时长」，条体本身清爽无遮挡。",
+        tooltip = "条外左下显示法术名、右下显示读秒，不遮挡进度条。",
         getValue = function() return db.textOutside ~= false end,
         setValue = function(v) db.textOutside = v == true; RefreshOverlayChrome() end,
     }, {
         type = "slider",
-        text = "施法条高度（px）",
+        text = "施法条高度",
         min = 10, max = 24, step = 1,
         getValue = function() return F.PlainNumber(db.barHeight, 14) or 14 end,
         setValue = function(v) db.barHeight = math_floor(v + 0.5); RefreshOverlayChrome() end,
@@ -1504,7 +1525,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "延迟与引导刻度",
+        text = "延迟与刻度",
         getValue = function() return db.showLatency ~= false end,
         setValue = function(v) db.showLatency = v == true; db.showChannelTicks = v == true end,
     }, {
