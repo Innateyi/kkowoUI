@@ -34,7 +34,7 @@ local dedupedAuraBtns, dedupedAuraBtnList, auraAlphaGuarded = CH.dedupedAuraBtns
 local function GetBarRadius(barH)
     local r = ST.GetCornerRadius(6)
     if r <= 0 then return 0 end
-    local cap = math_max(2, math_floor(barH * 0.45))
+    local cap = math_max(2, math_floor(barH * 0.50))
     return math_min(r, cap)
 end
 
