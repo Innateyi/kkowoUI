@@ -62,8 +62,9 @@ local function MakeThinBar(parent, w, h)
     local bg = f:CreateTexture(nil, "BACKGROUND", nil, -6)
     bg:SetAllPoints()
     bg:SetTexture(ST.TEX.FLAT)
-    local tc = ST.COLORS.track
-    bg:SetVertexColor(tc[1], tc[2], tc[3], tc[4])
+    -- 与施法条同一套半透明玻璃底槽，避免挥砍条是近黑色、施法条是半透明的割裂
+    local cr, cg, cb = ST.GetClassGradient()
+    bg:SetVertexColor(cr * 0.14 + 0.06, cg * 0.14 + 0.06, cb * 0.14 + 0.08, 0.44)
     f._bg = bg
 
     local sb = CreateFrame("StatusBar", nil, f)

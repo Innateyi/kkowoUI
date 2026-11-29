@@ -447,6 +447,19 @@ do
         end)
     end
 
+    local function PaintCDMBarBg(frame)
+        local bg = frame and frame._barBg
+        if bg and bg.SetColorTexture then
+            local ST = F.StyleTokens
+            local r, g, b = 0.36, 0.40, 0.50
+            if ST and ST.GetClassGradient then
+                r, g, b = ST.GetClassGradient()
+            end
+            -- 统一成 kkowo 施法条的半透明玻璃底槽，不再用 EUI 默认的近黑 0.84
+            bg:SetColorTexture(r * 0.14 + 0.06, g * 0.14 + 0.06, b * 0.14 + 0.08, 0.44)
+        end
+    end
+
     local function HookCDMBarFrames()
         local cdmNS = GetCDMNS()
         local internals = cdmNS and cdmNS._internals
@@ -455,6 +468,7 @@ do
         -- 直接监听 EUI 自己的 ECME_CDMBar_* 容器（非暴雪受保护框体）的 SetPoint 与 OnSizeChanged，
         -- 即使 EUI 通过文件内局部上值调用 ApplyCenterPosition / LayoutCDMBar 也能 100% 捕获并自愈。
         for barKey, frame in pairs(barFrames) do
+            if type(barKey) == "string" and frame then PaintCDMBarBg(frame) end
             if type(barKey) == "string" and barKey ~= "focuskick" and frame and not hookedBarFrames[frame]
                 and not (frame.IsForbidden and frame:IsForbidden()) then
                 hookedBarFrames[frame] = true

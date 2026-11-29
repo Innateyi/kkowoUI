@@ -926,14 +926,25 @@ end
 -- 这些框体在正常界面里根本看不见，继续出现只会挡住真正要调的 kkowoUI 元素。
 -- 这里只给 EUI 已注册的玩家/宠物/目标/目标的目标元素加一个只读 isHidden 包装，
 -- 不删除注册、不改 EUI 设置；关掉 kkowo 对应模块或打开「保留原始 EUI」就自动恢复。
-local EUI_UNLOCK_SUPPRESS_KEYS = { player = true, pet = true, target = true, targettarget = true }
+local EUI_UNLOCK_SUPPRESS_KEYS = {
+    player = true, pet = true, target = true, targettarget = true,
+    XPBar = true, RepBar = true, ERB_ClassResource = true,
+}
 
 local function IsEUIUnitReplacedByKkowo(key)
     if not (mod._active and mod:GetDB().keepOriginalEUI ~= true) then return false end
     local db = mod:GetDB()
     if key == "player" then return db.showCoreHUD ~= false end
     if key == "pet" then return db.showPetFrame ~= false end
-    return db.enableTopTarget ~= false
+    if key == "target" or key == "targettarget" then return db.enableTopTarget ~= false end
+    if key == "XPBar" or key == "RepBar" then
+        local xp = F.Modules and F.Modules.Get and F.Modules.Get("xpBar")
+        return (xp and xp._active == true) and true or false
+    end
+    if key == "ERB_ClassResource" then
+        return db.showUpperClassPower ~= false
+    end
+    return false
 end
 
 InstallEUIUnlockSuppression = function()
@@ -2097,17 +2108,23 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     for _, rule in ipairs(TARGET_RULE_UI) do
         local modeKey = "targetMode" .. rule.suffix
         local sizeKey = "targetSize" .. rule.suffix
+        -- 普通怪 / NPC 只保留「仅姓名板」和「姓名板 + 目标条」：
+        -- 「仅目标条」对这两类没有实际收益，还容易和姓名板/EUI 目标框打架。
+        local simpleMode = (rule.suffix == "Normal" or rule.suffix == "Npc")
         _, h = W:DualRow(parent, y, {
             type = "dropdown",
             text = rule.label .. "显示",
-            tooltip = "仅姓名板：隐藏顶部目标条；仅目标条：显示目标条并临时压暗该目标姓名板；两者：同时显示。",
-            values = {
-                plate = "仅姓名板",
-                bar   = "仅目标条",
-                both  = "姓名板 + 目标条",
-            },
-            order = { "plate", "bar", "both" },
-            getValue = function() return db[modeKey] or "both" end,
+            tooltip = simpleMode
+                and "仅姓名板：隐藏顶部目标条；姓名板 + 目标条：两者都显示。"
+                or "仅姓名板：隐藏顶部目标条；仅目标条：显示目标条并临时压暗该目标姓名板；两者：同时显示。",
+            values = simpleMode
+                and { plate = "仅姓名板", both = "姓名板 + 目标条" }
+                or  { plate = "仅姓名板", bar = "仅目标条", both = "姓名板 + 目标条" },
+            order = simpleMode and { "plate", "both" } or { "plate", "bar", "both" },
+            getValue = function()
+                local v = db[modeKey] or "both"
+                return (simpleMode and v == "bar") and "both" or v
+            end,
             setValue = function(v)
                 db[modeKey] = v
                 ApplyLayoutAndTheme()

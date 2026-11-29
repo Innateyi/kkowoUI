@@ -4574,7 +4574,7 @@ def run_all():
         m_env.FireEvent('PLAYER_TARGET_CHANGED')
         post_ou = len(list(m_env.GetActiveOnUpdates().values()))
         assert flow_chk.onOk and flow_chk.offFlow and flow_chk.reOn and flow_chk.offInten and flow_chk.sweepShown, (
-            f'任务 8 条内流光/治疗扫光校验失败: {flow_chk}'
+            f'任务 8 条内流光/治疗扫光校验失败: onOk={flow_chk.onOk} offFlow={flow_chk.offFlow} reOn={flow_chk.reOn} offInten={flow_chk.offInten} sweep={flow_chk.sweepShown}'
         )
         assert post_ou <= pre_ou, f'fx_barFlow 不应新增常驻 OnUpdate: pre={pre_ou}, post={post_ou}'
 
@@ -5896,11 +5896,14 @@ def run_all():
             local shownPlateMode = _G.kkowoUI_TopTargetHUD:IsShown()
 
             db.targetModeNormal = "bar"
+            UnitClassification = function() return "elite" end
+            db.targetModeElite = "bar"
             kkowoUI._CoreHUD.UpdateTopTargetHUD(true, true)
             local shownBarMode = _G.kkowoUI_TopTargetHUD:IsShown()
             local alphaBarMode = plate:GetAlpha()
 
             db.targetModeNormal = "both"
+            UnitClassification = function() return "normal" end
             kkowoUI._CoreHUD.UpdateTopTargetHUD(true, true)
             local shownBoth = _G.kkowoUI_TopTargetHUD:IsShown()
             local alphaBoth = plate:GetAlpha()
@@ -6267,13 +6270,27 @@ def run_all():
         runtime_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Runtime.lua').read_text(encoding='utf-8')
         target_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
         wings_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
+        xp_src = (ADDON_BASE / 'kkowoUI_QoL' / 'XPBar.lua').read_text(encoding='utf-8')
         mover_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'Mover.lua').read_text(encoding='utf-8')
+        tooltip_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipStyle.lua').read_text(encoding='utf-8')
+        modern_src = (ADDON_BASE / 'kkowoUI_Integrations' / 'ModernChrome' / 'ModernChrome_HUD.lua').read_text(encoding='utf-8')
+        swing_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'SwingTimerMotion.lua').read_text(encoding='utf-8')
+        weapon_src = (ADDON_BASE / 'kkowoUI_ClassPack' / 'WeaponProcs.lua').read_text(encoding='utf-8')
         assert 'targetOwnedByKkowo' in runtime_src, 'EUI 目标框仍只按 GetTargetBarVisible 隐藏，仅姓名板会漏'
         assert 'InstallEUIUnlockSuppression' in runtime_src, 'EUI 解锁模式未清理被 kkowoUI 接管的单位框'
+        assert 'XPBar = true' in runtime_src and 'RepBar = true' in runtime_src and 'ERB_ClassResource = true' in runtime_src, \
+            'EUI 解锁未清理声望/经验/职业资源'
+        assert 'simpleMode' in runtime_src and 'rule.suffix == "Normal"' in runtime_src, '普通怪/NPC 未收口为仅姓名板/两者'
         assert 'ContentInsets' in mover_src and 'ContentInsets' in target_src and 'ContentInsets' in wings_src, \
             '解锁框体仍未按真实视觉包围盒计算'
         assert 'getInsets = function() return F.Mover.ContentInsets(f, 2) end' in target_src, \
             '目标/宠物框体未接入视觉包围盒'
+        assert 'EnsureFallbackRoundMask' in tooltip_src, '提示框没有给整个 tip 加圆角蒙版，方角金框仍会透出'
+        assert 'PaintCDMBarBg' in modern_src and '0.44' in modern_src, '冷却条底槽未统一成施法条半透明'
+        assert '0.44' in swing_src and '0.44' in weapon_src, '挥砍/武器附魔底槽未统一成施法条半透明'
+        assert 'FADE_IN_TEX' in xp_src and 'FADE_OUT_TEX' in xp_src, '经验条仍未改用 alpha 渐变贴图'
+        for fname in ('FadeIn.tga', 'FadeOut.tga'):
+            assert (ADDON_BASE / 'kkowoUI_Media' / 'Media' / 'Textures' / fname).is_file(), f'缺失 alpha 渐变贴图: {fname}'
 
         l_env, m_env, _ = _boot_fresh()
         res = l_env.execute(r'''
@@ -6294,6 +6311,9 @@ def run_all():
                 pet          = { key = "pet",          isHidden = function() return false end },
                 target       = { key = "target",       isHidden = function() return false end },
                 targettarget = { key = "targettarget", isHidden = function() return false end },
+                XPBar        = { key = "XPBar",        isHidden = function() return false end },
+                RepBar       = { key = "RepBar",       isHidden = function() return false end },
+                ERB_ClassResource = { key = "ERB_ClassResource", isHidden = function() return false end },
             }
             local db = kkowoUI.Modules.Get("coreHUD"):GetDB()
             db.enableTopTarget = true
@@ -6334,12 +6354,15 @@ def run_all():
                     EllesmereUI._unlockRegisteredElements.pet.isHidden(),
                     EllesmereUI._unlockRegisteredElements.target.isHidden(),
                     EllesmereUI._unlockRegisteredElements.targettarget.isHidden(),
+                    EllesmereUI._unlockRegisteredElements.XPBar.isHidden(),
+                    EllesmereUI._unlockRegisteredElements.RepBar.isHidden(),
+                    EllesmereUI._unlockRegisteredElements.ERB_ClassResource.isHidden(),
                 },
                 insetL = il, insetR = ir,
             }
         ''')
         a_vals = [float(res.alpha[i]) for i in range(1, 5)]
-        h_vals = [bool(res.hidden[i]) for i in range(1, 5)]
+        h_vals = [bool(res.hidden[i]) for i in range(1, 8)]
         assert all(a == 0.0 for a in a_vals), f'仅姓名板/EUI 接管时 EUI 单位框仍可见: alpha={a_vals} hidden={h_vals}'
         assert all(bool(v) is True for v in h_vals), f'EUI 解锁中仍显示被 kkowoUI 接管的单位框: alpha={a_vals} hidden={h_vals}'
         assert float(res.insetL) == -20.0, f'视觉包围盒未向左侧头像扩: left={res.insetL}'

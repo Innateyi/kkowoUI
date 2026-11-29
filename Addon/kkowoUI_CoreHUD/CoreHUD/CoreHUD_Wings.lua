@@ -85,10 +85,9 @@ local function ApplyWingStyle(holder, r1, g1, b1, r2, g2, b2, radius, fxOverride
         holder._bar._kkFillPath = wantFill
         holder._bar._kkGradCache = nil
     end
-    -- 柔和微透色融玻璃底槽：按当前条色相轻染（蓝条带柔蓝玻璃、绿条带柔绿玻璃，彻底告别生硬死黑块）
+    -- 柔和微透色融玻璃底槽：统一到施法条的 0.44 半透明，避免冷却/挥砍/血条底槽黑度不一致
     if holder._bg then
-        local bgA = (r1 + g1 + b1 < 0.25) and 0.34 or 0.42
-        holder._bg:SetVertexColor(r1 * 0.16 + 0.06, g1 * 0.16 + 0.06, b1 * 0.16 + 0.08, bgA)
+        holder._bg:SetVertexColor(r1 * 0.16 + 0.06, g1 * 0.16 + 0.06, b1 * 0.16 + 0.08, 0.44)
     end
     ST.ClearRoundedMask(holder)
     if rad > 0 then
@@ -126,8 +125,13 @@ local function ApplyWingStyle(holder, r1, g1, b1, r2, g2, b2, radius, fxOverride
         end
     end
     -- 重建圆角遮罩后，同步把治疗预估/吸收盾/超量线、条内轻流光与受击闪光叠层重挂到外层 holder 遮罩（或圆角归零时卸载）
-    if holder._flow and holder._flow.Refresh then
-        holder._flow:Refresh(rad)
+    -- 注意：这里不能用 Refresh，否则每次换目标/重设样式都会把流光动画从 0 重播，表现为“闪一下”。
+    if holder._flow then
+        if holder._flow.RefreshLayout then
+            holder._flow:RefreshLayout(rad)
+        elseif holder._flow.Refresh then
+            holder._flow:Refresh(rad)
+        end
     end
     if holder._healPred and holder._healPred.SyncLayout then
         holder._healPred:SyncLayout(true)

@@ -1018,6 +1018,18 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         if not self._ag:IsPlaying() then self._ag:Play() end
     end
 
+    -- 只重排尺寸/圆角，不 Stop/Play 动画组。目标条每次换目标都会走 ApplyWingStyle，
+    -- 之前用 Refresh 会把流光从第一帧重新开始，看起来就是“闪一下再重来”。
+    function ctrl:RefreshLayout(rad)
+        local want = self._enabled and (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_barFlow", self._fxOverride)) == true
+        if not want or not self._active then
+            self:Refresh(rad)
+            return
+        end
+        LayoutFlow(rad)
+        self:RebindClip()
+    end
+
     function ctrl:SetEnabled(on, rad)
         self._enabled = on == true
         self:Refresh(rad)

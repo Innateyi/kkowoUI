@@ -1986,6 +1986,31 @@ local function StyleHealthBar(r, g, b)
     end
 end
 
+local function EnsureFallbackRoundMask(tip)
+    if not (tip and tip.CreateMaskTexture and tip.AddMaskTexture) then return end
+    local want = WantRoundedPrettyTips()
+    local mask = tip._kkFallbackRoundMask
+    if not want then
+        if mask then mask:Hide() end
+        return
+    end
+    local radius = GetPrettyRadius()
+    local path = EUI_ROUND_DIR_TT .. "rounded-" .. radius .. ".tga"
+    if not mask then
+        local ok, created = pcall(tip.CreateMaskTexture, tip)
+        if not (ok and created) then return end
+        mask = created
+        tip._kkFallbackRoundMask = mask
+        pcall(tip.AddMaskTexture, tip, mask)
+        pcall(mask.SetAllPoints, mask, tip)
+    end
+    if mask._kkPath ~= path then
+        mask:SetTexture(path, "CLAMP", "CLAMP")
+        mask._kkPath = path
+    end
+    mask:Show()
+end
+
 local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
     if HasPrettyTooltip() and not forceFallback then return end
     if not (mod._active and IsSafeTooltip(tip)) then return end
@@ -1994,6 +2019,10 @@ local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
     if tip.NineSlice and tip.NineSlice.SetAlpha then
         pcall(tip.NineSlice.SetAlpha, tip.NineSlice, 0)
     end
+    -- EUI/暴雪有些提示框不是 NineSlice，而是自绘方底 + 1px 方角描边。
+    -- 只盖一层卡片会被它从边缘透出来；这里直接给整个 tip 加圆角蒙版，
+    -- 连原底、描边、文字一起裁成同一个圆角，避免“卡片圆角、金框还是直角”。
+    EnsureFallbackRoundMask(tip)
     if tip == GameTooltip and tip.SetScale then
         pcall(tip.SetScale, tip, GetCardScale())
     end
@@ -2002,7 +2031,7 @@ local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
     if forceR and forceG and forceB then
         r, g, b = forceR, forceG, forceB
     end
-    F.Theme.PaintPrettyCardOverlay(tip, r, g, b, 34)
+    F.Theme.PaintPrettyCardOverlay(tip, r, g, b, 34, { alpha = 1 })
 
     local holder = EnsureFallbackIconPlate(tip)
     local plate = holder._iconPlate

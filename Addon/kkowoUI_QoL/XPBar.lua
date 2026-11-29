@@ -685,44 +685,42 @@ local function UpdateBarGlow(cur, max, questXP, rested)
 
     -- 交接处不再画 1px 硬分隔线：用 18px 双色渐变叠层把 紫/橙/双倍 三段融在一起，
     -- 段与段之间不再出现「一刀切」的竖向割裂。
-    local function PlaceBlend(tex, x, c1, a1, c2, a2)
+    local FADE_IN_TEX = "Interface\\AddOns\\kkowoUI_Media\\Media\\Textures\\FadeIn.tga"
+    local FADE_OUT_TEX = "Interface\\AddOns\\kkowoUI_Media\\Media\\Textures\\FadeOut.tga"
+    local function PlaceBlend(tex, x, col, alpha, fadeDir)
         if not tex then return end
         if not (x and x > 6 and x < w - 6) then tex:Hide(); return end
         tex:ClearAllPoints()
         tex:SetPoint("TOPLEFT", xpFrame, "TOPLEFT", x - 13, 0)
         tex:SetPoint("BOTTOMLEFT", xpFrame, "BOTTOMLEFT", x - 13, 0)
         tex:SetWidth(26)
-        local CC = _G.CreateColor
-        local ok = false
-        if CC then
-            ok = pcall(tex.SetGradient, tex, "HORIZONTAL",
-                CC(c1[1], c1[2], c1[3], a1), CC(c2[1], c2[2], c2[3], a2))
-        end
-        if not ok then tex:SetColorTexture(c2[1], c2[2], c2[3], a2) end
+        -- 不再依赖 SetGradient 的 alpha（部分客户端只插值 RGB，alpha 不渐变，
+        -- 看起来就是一块 26px 的亮/暗砖）。直接换带 alpha 渐变的贴图，
+        -- 颜色只设当前段色，过渡一定是从有到无的柔边。
+        tex:SetTexture(fadeDir == "in" and FADE_IN_TEX or FADE_OUT_TEX, "CLAMP", "CLAMP")
+        tex:SetVertexColor(col[1], col[2], col[3], alpha)
+        tex:SetBlendMode("BLEND")
         tex:Show()
     end
 
-    local EMPTY = { 0.03, 0.04, 0.07 }
     local questA = 0.58
-    -- 可交任务段本身也做「亮→暗」渐变；融合叠层取同一位置的渐变值，
-    -- 避免末端出现一条比条体更亮的竖带，再被硬切成空槽。
-    local qAtFill = MixColor(activeQuestCol, activeQuestTail, fillW / math_max(1, w))
-    local qAtEnd = MixColor(activeQuestCol, activeQuestTail, qEndW / math_max(1, w))
+    -- 任务段是纯暖金色，两端都用同一色做融合，避免末端出现比条体更亮的竖带。
+    local qColor = activeQuestTail
     if showQuest then
-        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, qAtFill, questA)
+        PlaceBlend(fx.blendA, fillW, qColor, questA, "in")
         if showRested and restedEndW > qEndW + 2 then
-            PlaceBlend(fx.blendB, qEndW, qAtEnd, questA, activeRestedCol, 0.55)
-            PlaceBlend(fx.blendC, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
+            PlaceBlend(fx.blendB, qEndW, activeRestedCol, 0.55, "in")
+            PlaceBlend(fx.blendC, restedEndW, activeRestedCol, 0.26, "out")
         else
-            PlaceBlend(fx.blendB, qEndW, qAtEnd, questA, EMPTY, 0)
+            PlaceBlend(fx.blendB, qEndW, qColor, questA, "out")
             if fx.blendC then fx.blendC:Hide() end
         end
     elseif showRested and restedEndW > fillW + 2 then
-        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeRestedCol, 0.55)
-        PlaceBlend(fx.blendB, restedEndW, activeRestedCol, 0.55, EMPTY, 0)
+        PlaceBlend(fx.blendA, fillW, activeRestedCol, 0.55, "in")
+        PlaceBlend(fx.blendB, restedEndW, activeRestedCol, 0.55, "out")
         if fx.blendC then fx.blendC:Hide() end
     else
-        if fx.blendA then fx.blendA:Hide() end
+        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, "out")
         if fx.blendB then fx.blendB:Hide() end
         if fx.blendC then fx.blendC:Hide() end
     end
@@ -759,7 +757,10 @@ local function ApplyVisuals()
         -- 水平哑光平滑渐变三层填充（无塑料感垂直高光）
         local restedDim = { restedCol[1] * 0.72, restedCol[2] * 0.72, restedCol[3] * 0.74 }
         ApplyHorizBarColor(restedBar, restedDim, restedCol, 0.30)
-        ApplyHorizBarColor(questBar,  questEnd, questStart, 0.58)
+        -- 任务段保持单一暖金色：StatusBar 在 SetValue 时会把填充纹理重新刷成
+        -- SetStatusBarColor 的纯色，之前再叠 SetGradient 会被覆盖，导致末端颜色
+        -- 与融合层对不上、出现一条亮竖带。这里干脆用同一色，交给 26px 融合层过渡。
+        ApplyHorizBarColor(questBar,  activeQuestTail, activeQuestTail, 0.58)
         ApplyHorizBarColor(xpBar,     fillStart,  fillEnd,   1.00)
         if xpFrame._flow and xpFrame._flow.SetEnabled then
             xpFrame._flow:SetEnabled(mod._active == true)

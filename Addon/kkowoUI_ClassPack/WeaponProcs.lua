@@ -635,9 +635,9 @@ local function PaintRow(row, r, g, b)
             math_min(1, b * 0.65 + 0.35),
             0.42 * fxScale)
     end
-    -- 底槽 = 核心双翼血条的掉血底色：按条色轻染的半透明玻璃（深色条稍透一些），不是统一的近黑色块
-    local a = (lr + lg + lb < 0.25) and 0.34 or 0.42
-    row.track:SetVertexColor(lr * 0.16 + 0.06, lg * 0.16 + 0.06, lb * 0.16 + 0.08, a)
+    -- 底槽统一成施法条那套半透明玻璃：不跟条目颜色走，避免附魔/特效条一块深一块浅
+    local cr, cg, cb = ST.GetClassGradient()
+    row.track:SetVertexColor(cr * 0.14 + 0.06, cg * 0.14 + 0.06, cb * 0.14 + 0.08, 0.44)
 end
 
 local function RefreshRowFX(row)

@@ -92,6 +92,9 @@ function CH.GetTargetDisplayMode(unit)
     local key = "targetMode" .. (TARGET_DB_SUFFIX[cat] or "Other")
     local mode = F.PlainString(db[key], nil) or "both"
     if mode ~= "plate" and mode ~= "bar" and mode ~= "both" then mode = "both" end
+    -- 普通怪 / NPC 不再提供「仅目标条」：旧存档若残留 bar，按「姓名板 + 目标条」处理，
+    -- 避免选项里看不到这个值、实际却仍是仅目标条。
+    if mode == "bar" and (cat == "normal" or cat == "npc") then mode = "both" end
     return mode, cat
 end
 
