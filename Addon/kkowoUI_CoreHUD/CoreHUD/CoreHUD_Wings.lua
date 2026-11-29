@@ -23,6 +23,7 @@ local AIM_CLASSES, AIM_TIME = CH.AIM_CLASSES, CH.AIM_TIME
 local ASPECT_SPELLS, DEBUFF_TYPE_COLORS = CH.ASPECT_SPELLS, CH.DEBUFF_TYPE_COLORS
 local IsPermanentOrAspectSpell = CH.IsPermanentOrAspectSpell
 local GetSpellNameSafe, GetSpellIconSafe = CH.GetSpellNameSafe, CH.GetSpellIconSafe
+local GetSpellSchoolSafe, GetSpellSchoolColorSafe = CH.GetSpellSchoolSafe, CH.GetSpellSchoolColorSafe
 local GetClassCrestIcon, GetActiveShapeshiftInfo = CH.GetClassCrestIcon, CH.GetActiveShapeshiftInfo
 local swingState, orbState, trState = CH.swingState, CH.orbState, CH.trState
 local wingShownInstanceIDs, wingShownIndices, wingShownIcons = CH.wingShownInstanceIDs, CH.wingShownIndices, CH.wingShownIcons
@@ -159,8 +160,56 @@ end
 local ORB_STATE_STYLE = {
     melee  = { 1.00, 0.74, 0.32, 0.94 }, -- 挥砍/近战平砍：暖金
     ranged = { 0.34, 0.80, 1.00, 0.94 }, -- 射箭/远程平A：冰青
-    cast   = { 0.76, 0.58, 1.00, 0.98 }, -- 施放技能：柔紫
+    cast   = { 0.76, 0.58, 1.00, 0.98 }, -- 施法回退色：柔紫
 }
+
+-- PrettyTooltip 学派色的本地回退（工具提示插件未加载时也能分色）
+local ORB_SCHOOL_FALLBACK = {
+    Arcane    = { 0.92, 0.38, 0.84 },
+    Fire      = { 1.00, 0.43, 0.11 },
+    Frost     = { 0.30, 0.78, 0.97 },
+    Holy      = { 0.98, 0.73, 0.22 },
+    Nature    = { 0.50, 0.80, 0.28 },
+    Shadow    = { 0.76, 0.45, 1.00 },
+    Holyfire  = { 0.99, 0.58, 0.16 },
+    Frostfire = { 0.18, 0.78, 0.72 },
+    Physical  = { 0.86, 0.86, 0.90 },
+}
+
+-- 施法态取色：技能学派（PrettyTooltip 卡片同源）优先；读条 >= 2.4s 视为
+-- “重施法”，额外加一圈外环强化。没有学派时回退柔紫，不破坏原观感。
+local function ResolveCastOrbStyle(now)
+    local name, school, duration
+    if orbState.castActive then
+        name = orbState.castName
+        school = orbState.castSchool
+        duration = orbState.castDuration or 0
+    elseif now < (orbState.lastSpellUntil or 0) then
+        name = orbState.lastSpellName
+        school = orbState.lastSpellSchool
+        duration = orbState.lastSpellDuration or 0
+    else
+        return nil
+    end
+    if (not school) and name then
+        school = GetSpellSchoolSafe and GetSpellSchoolSafe(name, orbState.castSpellID) or nil
+    end
+    local r, g, b
+    if GetSpellSchoolColorSafe then
+        r, g, b = GetSpellSchoolColorSafe(school)
+    end
+    if not r then
+        local fb = school and ORB_SCHOOL_FALLBACK[school]
+        if fb then
+            r, g, b = fb[1], fb[2], fb[3]
+        else
+            local st = ORB_STATE_STYLE.cast
+            r, g, b = st[1], st[2], st[3]
+        end
+    end
+    local major = (duration or 0) >= 2.4
+    return r, g, b, major, school, duration
+end
 
 -- 技能球状态优先级：施法 > 近战挥砍 > 远程射击；待机回职业色。
 local function ResolveOrbState(now)
@@ -178,6 +227,8 @@ local function UpdateOrbAmbientGlow()
     local inCombat = IsPlayerInCombatSafe()
     local now = GetTime()
     local orbStateKey = ResolveOrbState(now)
+    local isCastState = orbStateKey == "cast"
+    local castR, castG, castB, castMajor = ResolveCastOrbStyle(now)
     local energized = inCombat or orbState.castActive or (now < (orbState.lastSpellUntil or 0))
 
     if orb._halo then
@@ -194,7 +245,8 @@ local function UpdateOrbAmbientGlow()
         orb._spinArc:SetVertexColor(r2, g2, b2, 0.92)
         orb._spinArc:SetShown(energized)
         if orb._spinAG then
-            orb._spinAG._rot:SetDuration(2.0)
+            -- 重施法转得更快一点，读条/引导的节奏更直观；平时仍保持慢转。
+            orb._spinAG._rot:SetDuration(isCastState and (castMajor and 1.2 or 1.55) or 2.0)
             if energized then
                 if not orb._spinAG:IsPlaying() then orb._spinAG:Play() end
             elseif orb._spinAG:IsPlaying() then
@@ -217,23 +269,41 @@ local function UpdateOrbAmbientGlow()
     if orb._burstRing then
         orb._burstRing:SetVertexColor(r2, g2, b2, 1)
     end
-    -- 外圈状态色：待机职业色、挥砍暖金、远程冰青、施法柔紫。
+    -- 外圈状态色：待机职业色、挥砍暖金、远程冰青、施法按 PrettyTooltip 学派色。
     -- 只改环，不动图标本体，保持现有流光玻璃质感。
     if orb._stateRing then
         local st = ORB_STATE_STYLE[orbStateKey]
         local sr, sg, sb, sa
-        if st then
+        if isCastState and castR then
+            sr, sg, sb = castR, castG, castB
+            sa = castMajor and 1.00 or 0.94
+        elseif st then
             sr, sg, sb, sa = st[1], st[2], st[3], st[4]
         else
             sr, sg, sb = r2, g2, b2
             sa = inCombat and 0.74 or 0.48
         end
-        if orb._stateKey ~= orbStateKey or orb._stateCombat ~= inCombat then
+        if orb._stateKey ~= orbStateKey or orb._stateCombat ~= inCombat
+            or orb._stateR ~= sr or orb._stateG ~= sg or orb._stateB ~= sb
+            or orb._stateA ~= sa then
             orb._stateKey = orbStateKey
             orb._stateCombat = inCombat
+            orb._stateR, orb._stateG, orb._stateB, orb._stateA = sr, sg, sb, sa
             orb._stateRing:SetVertexColor(sr, sg, sb, sa)
         end
         orb._stateRing:SetShown(true)
+    end
+    -- 重施法（读条 >= 2.4s）额外加一圈同学派色的外环，普通瞬发/短读条不显示。
+    if orb._majorRing then
+        if isCastState and castMajor and castR then
+            local mr = castR * 0.70 + 0.30
+            local mg = castG * 0.70 + 0.30
+            local mb = castB * 0.70 + 0.30
+            orb._majorRing:SetVertexColor(mr, mg, mb, 0.58)
+            orb._majorRing:Show()
+        else
+            orb._majorRing:Hide()
+        end
     end
 end
 
@@ -2005,6 +2075,16 @@ local function BuildCoreHUD()
     stateRing:SetVertexColor(0.30, 0.32, 0.38, 0.55)
     orb._stateRing = stateRing
     orb._stateKey = nil
+
+    -- 重施法外环：读条 >= 2.4s 时出现，颜色跟学派走，比状态环更宽一档。
+    local majorRing = orb:CreateTexture(nil, "OVERLAY", nil, 7)
+    majorRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -4, 4)
+    majorRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 4, -4)
+    majorRing:SetTexture(ST.TEX.CIRCLE_RING)
+    majorRing:SetBlendMode("ADD")
+    majorRing:SetVertexColor(0.55, 0.55, 0.62, 0.58)
+    majorRing:Hide()
+    orb._majorRing = majorRing
 
     -- 右上角小交叉双剑战斗标识
     -- 战斗徽章：与技能球同风格的小圆章（暗底 + 战斗红细环 + 柔光呼吸 + 居中小剑），进战弹入、脱战淡出

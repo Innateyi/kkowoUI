@@ -192,6 +192,26 @@ local function GetSpellIconSafe(spellID)
     return nil
 end
 
+-- 从 kkowoUI_Tooltip（PrettyTooltip 内核）借用技能学派识别与学派色，
+-- 没有安装/未加载时返回 nil，由 HUD 自己回退，不产生硬依赖。
+local function GetSpellSchoolSafe(name, spellID)
+    local api = _G.kkowoUI_TooltipAPI
+    if not (api and type(api.SpellSchool) == "function") then return nil end
+    local ok, school = pcall(api.SpellSchool, name, spellID)
+    if ok and type(school) == "string" and not F.IsSecret(school) then return school end
+    return nil
+end
+
+local function GetSpellSchoolColorSafe(school)
+    local api = _G.kkowoUI_TooltipAPI
+    if not (api and type(api.SchoolColor) == "function") then return nil end
+    local ok, r, g, b = pcall(api.SchoolColor, school)
+    if ok and not F.IsSecret(r) then
+        return F.PlainNumber(r, nil), F.PlainNumber(g, nil), F.PlainNumber(b, nil)
+    end
+    return nil
+end
+
 local function GetSpellCooldownSafe(spellID)
     if _G.C_Spell and _G.C_Spell.GetSpellCooldown then
         local ok, info = pcall(_G.C_Spell.GetSpellCooldown, spellID)
@@ -455,11 +475,18 @@ local orbState = {
     castActive = false,
     castIcon = nil,
     castSpellID = nil,
+    castName = nil,
+    castDuration = 0,
+    castIsChannel = false,
+    castSchool = nil,
     castGUID = nil,
     lastCastEndTime = 0,
     gcdUntil = 0,
     lastSpellIcon = nil,
     lastSpellUntil = 0,
+    lastSpellName = nil,
+    lastSpellSchool = nil,
+    lastSpellDuration = 0,
     stanceIcon = nil,
     stanceName = nil,
     stanceSpellID = nil,
@@ -514,6 +541,8 @@ CH.ASPECT_SPELLS = ASPECT_SPELLS
 CH.DEBUFF_TYPE_COLORS = DEBUFF_TYPE_COLORS
 CH.IsPermanentOrAspectSpell = IsPermanentOrAspectSpell
 CH.GetSpellNameSafe = GetSpellNameSafe
+CH.GetSpellSchoolSafe = GetSpellSchoolSafe
+CH.GetSpellSchoolColorSafe = GetSpellSchoolColorSafe
 CH.GetSpellCastTimeSafe = GetSpellCastTimeSafe
 CH.GetSpellCooldownSafe = GetSpellCooldownSafe
 CH.GetSpellIconSafe = GetSpellIconSafe

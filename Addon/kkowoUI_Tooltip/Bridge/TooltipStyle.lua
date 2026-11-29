@@ -20,6 +20,31 @@ local string_format, string_lower = string.format, string.lower
 if type(ptNS) == "table" and ptNS._yielded then
     ptNS = nil
 end
+
+-- 把 PrettyTooltip 的技能学派识别/学派色暴露给核心 HUD（技能球中环）。
+-- 仅做只读查询，不改变提示框渲染；未加载 PrettyTooltip 时 HUD 自动回退。
+do
+    local api = _G.kkowoUI_TooltipAPI
+    if type(api) ~= "table" then
+        api = {}
+        _G.kkowoUI_TooltipAPI = api
+    end
+    if type(ptNS) == "table" then
+        api.SpellSchool = function(name, spellID)
+            if type(ptNS.spellSchool) ~= "function" then return nil end
+            local ok, school = pcall(ptNS.spellSchool, name, spellID)
+            if ok and type(school) == "string" then return school end
+            return nil
+        end
+        api.SchoolColor = function(school)
+            local palette = ptNS.Palette
+            if not (palette and type(palette.school) == "function") then return nil end
+            local ok, c = pcall(palette.school, school)
+            if ok and type(c) == "table" then return c[1], c[2], c[3] end
+            return nil
+        end
+    end
+end
 local CreateFrame = CreateFrame
 local C_Timer = C_Timer
 local GameTooltip = _G.GameTooltip

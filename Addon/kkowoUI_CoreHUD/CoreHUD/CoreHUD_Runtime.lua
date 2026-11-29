@@ -1416,6 +1416,11 @@ local function OnCastBegin(isChannel, castGUID, spellID)
     local eMS = F.PlainNumber(endMS, nil)
     orbState.castActive = true
     orbState.castSpellID = pSid
+    orbState.castName = pName
+    orbState.castIsChannel = isChannel == true
+    orbState.castSchool = CH.GetSpellSchoolSafe and CH.GetSpellSchoolSafe(pName, pSid) or nil
+    orbState.castDuration = (sMS and eMS and eMS > sMS) and ((eMS - sMS) / 1000)
+        or ((CH.GetSpellCastTimeSafe and CH.GetSpellCastTimeSafe(pSid) or 0) / 1000)
     orbState.castGUID = (type(castGUID) ~= "nil" and not F.IsSecret(castGUID)) and castGUID or nil
     orbState.lastSpellIcon = nil
     orbState.lastSpellUntil = 0
@@ -1448,6 +1453,10 @@ local function OnCastEnd(_, event, _, castGUID, spellID)
     orbState.castActive = false
     orbState.castIcon = nil
     orbState.castSpellID = nil
+    orbState.castName = nil
+    orbState.castSchool = nil
+    orbState.castDuration = 0
+    orbState.castIsChannel = false
     orbState.castGUID = nil
     orbState.lastSpellIcon = nil
     orbState.lastSpellUntil = 0
@@ -1719,6 +1728,9 @@ function mod:OnEnable()
             local holdDur = (s > 0 and d > 0.2 and d <= 2.0) and math_max(0.75, (s + d) - now) or 1.25
             orbState.lastSpellIcon = ic
             orbState.lastSpellUntil = now + holdDur
+            orbState.lastSpellName = sName
+            orbState.lastSpellSchool = CH.GetSpellSchoolSafe and CH.GetSpellSchoolSafe(sName, sid) or nil
+            orbState.lastSpellDuration = (GetSpellCastTimeSafe(sid) or 0) / 1000
             UpdateOrbAppearance(true)
             UpdateIdleFade(false)
             if s > 0 and d > 0.1 then
@@ -1728,6 +1740,9 @@ function mod:OnEnable()
                 if mod._active and GetTime() >= (orbState.lastSpellUntil or 0) - 0.04 then
                     orbState.lastSpellIcon = nil
                     orbState.lastSpellUntil = 0
+                    orbState.lastSpellName = nil
+                    orbState.lastSpellSchool = nil
+                    orbState.lastSpellDuration = 0
                     UpdateOrbAppearance(false)
                     UpdateIdleFade(false)
                 end
@@ -1815,9 +1830,16 @@ function mod:OnDisable()
     orbState.castActive = false
     orbState.castIcon = nil
     orbState.castSpellID = nil
+    orbState.castName = nil
+    orbState.castSchool = nil
+    orbState.castDuration = 0
+    orbState.castIsChannel = false
     orbState.castGUID = nil
     orbState.lastSpellIcon = nil
     orbState.lastSpellUntil = 0
+    orbState.lastSpellName = nil
+    orbState.lastSpellSchool = nil
+    orbState.lastSpellDuration = 0
     orbState.currentIcon = nil
     swingState.mhEnd = 0
     swingState.ohEnd = 0

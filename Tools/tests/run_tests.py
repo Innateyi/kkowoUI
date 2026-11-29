@@ -5967,12 +5967,15 @@ def run_all():
 
     check('回归-25：第三轮实机反馈八项修复与现场日志（#1/#2/#3/#4/#5/#6/#7/#8）', t_live_feedback_round3)
 
-    # 回归-26：双翼中环状态色（挥砍暖金 / 远程冰青 / 施法柔紫 / 待机职业色）
+    # 回归-26：双翼中环状态色（挥砍暖金 / 远程冰青 / 施法学派色 / 重施法外环 / 待机职业色）
     def t_orb_state_ring():
         src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
+        bridge = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipStyle.lua').read_text(encoding='utf-8')
         assert 'ORB_STATE_STYLE' in src and 'orb._stateRing' in src and 'ResolveOrbState' in src, \
             '技能球状态环未接入'
         assert 'melee' in src and 'ranged' in src and 'cast' in src, '技能球状态枚举缺失'
+        assert 'ResolveCastOrbStyle' in src and 'ORB_SCHOOL_FALLBACK' in src, '技能学派取色未接入'
+        assert 'kkowoUI_TooltipAPI' in bridge, 'PrettyTooltip 学派 API 未暴露'
 
         l_env, _, _ = _boot_fresh()
         res = l_env.execute(r'''
@@ -5980,6 +5983,7 @@ def run_all():
             local f = CreateFrame("Frame", nil, UIParent)
             local orb = CreateFrame("Frame", nil, f)
             orb._stateRing = orb:CreateTexture(nil, "OVERLAY")
+            orb._majorRing = orb:CreateTexture(nil, "OVERLAY")
             orb._halo = orb:CreateTexture(nil, "BACKGROUND")
             orb._spinArc = orb:CreateTexture(nil, "OVERLAY")
             orb._spinArc2 = orb:CreateTexture(nil, "OVERLAY")
@@ -6011,9 +6015,43 @@ def run_all():
             clear()
             CH.RefreshOrbVisual()
             local idle = orb._stateRing._vertexColor
+
+            -- 学派色：Fireball 取 PrettyTooltip 的 Fire 卡片色；3s 读条显示重施法外环
+            _G.kkowoUI_TooltipAPI = {
+                SpellSchool = function(name, id)
+                    if name == "Fireball" or id == 133 then return "Fire" end
+                    if name == "Frostbolt" or id == 116 then return "Frost" end
+                end,
+                SchoolColor = function(school)
+                    if school == "Fire" then return 1.00, 0.43, 0.11 end
+                    if school == "Frost" then return 0.30, 0.78, 0.97 end
+                end,
+            }
+            os.castActive, os.castName, os.castSpellID, os.castDuration = true, "Fireball", 133, 3.0
+            CH.RefreshOrbVisual()
+            local fire = orb._stateRing._vertexColor
+            local fireMajor = orb._majorRing:IsShown()
+
+            -- 短读条保留学派色，但不显示重施法外环
+            os.castDuration = 1.0
+            CH.RefreshOrbVisual()
+            local shortMajor = orb._majorRing:IsShown()
+
+            -- 瞬发后的短暂停留也沿用学派色，而不是回退柔紫
+            clear()
+            os.lastSpellUntil = 1e9
+            os.lastSpellName, os.lastSpellSchool, os.lastSpellDuration = "Frostbolt", "Frost", 0
+            CH.RefreshOrbVisual()
+            local frost = orb._stateRing._vertexColor
+            local frostMajor = orb._majorRing:IsShown()
+            _G.kkowoUI_TooltipAPI = nil
+            os.lastSpellUntil = 0
+
             return {
                 rangedState = rangedState, meleeState = meleeState, castState = castState,
                 ranged = ranged, melee = melee, cast = cast, idle = idle,
+                fire = fire, fireMajor = fireMajor, shortMajor = shortMajor,
+                frost = frost, frostMajor = frostMajor,
                 key = orb._stateKey,
             }
         ''')
@@ -6025,10 +6063,16 @@ def run_all():
         assert abs(float(res.melee[1]) - 1.00) < 0.02 and float(res.melee[2]) < 0.80, \
             f'挥砍环色不是暖金: {res.melee}'
         assert abs(float(res.cast[1]) - 0.76) < 0.02 and abs(float(res.cast[3]) - 1.00) < 0.02, \
-            f'施法环色不是柔紫: {res.cast}'
+            f'施法回退色不是柔紫: {res.cast}'
+        assert abs(float(res.fire[1]) - 1.00) < 0.02 and abs(float(res.fire[2]) - 0.43) < 0.02, \
+            f'Fireball 未取 PrettyTooltip 学派色: {res.fire}'
+        assert bool(res.fireMajor) is True, '3s 读条未显示重施法外环'
+        assert bool(res.shortMajor) is False, '1s 短读条不应显示重施法外环'
+        assert abs(float(res.frost[3]) - 0.97) < 0.02, f'Frostbolt 瞬发停留未取冰霜色: {res.frost}'
+        assert bool(res.frostMajor) is False, '瞬发停留不应显示重施法外环'
         assert not (float(res.idle[1]) > 0.99 and float(res.idle[2]) > 0.99 and float(res.idle[3]) > 0.99), \
             f'待机环仍是纯白: {res.idle}'
-        return f'远程={res.rangedState} 近战={res.meleeState} 施法={res.castState}，待机回职业色'
+        return f'远程={res.rangedState} 近战={res.meleeState} 施法={res.castState}，Fire/Frost 学派色与重施法外环正确'
 
     check('回归-26：双翼中环挥砍/远程/施法状态色（#12）', t_orb_state_ring)
 
