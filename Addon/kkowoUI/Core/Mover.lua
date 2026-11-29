@@ -157,7 +157,10 @@ function Mover.Register(opts)
             group = "kkowoUI",
             order = opts.order or 50,
             getFrame = function() return frame end,
-            getSize = function() return frame:GetWidth(), frame:GetHeight() end,
+            getSize = function()
+                local s = frame.GetScale and frame:GetScale() or 1
+                return frame:GetWidth() * s, frame:GetHeight() * s
+            end,
             -- EUI UnlockMode 协议：savePosition(barKey, point, relPoint, x, y)
             -- 兼容直接 4 参调用或带首参 key 的 5 参调用，彻底杜绝坐标错位损坏
             savePos = function(a1, a2, a3, a4, a5)

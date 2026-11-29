@@ -1004,6 +1004,15 @@ function GetXPExhaustion() return 500 end
 function UnitFactionGroup() return "Horde", "部落" end
 function UnitReaction() return 5 end
 function UnitIsPlayer(u) return u == "player" end
+function UnitClassification(u)
+    if _secretAPIs.UnitClassification then return newSecretSentinel("UnitClassification") end
+    return "normal"
+end
+function UnitCanAttack(a, b)
+    if _secretAPIs.UnitCanAttack then return newSecretSentinel("UnitCanAttack") end
+    if b == "player" or b == "pet" then return false end
+    return a == "player"
+end
 function UnitIsEnemy() return false end
 function UnitIsFriend() return true end
 function UnitCastingInfo()

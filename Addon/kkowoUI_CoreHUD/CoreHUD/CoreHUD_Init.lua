@@ -87,6 +87,20 @@ local mod = F.RegisterModule("coreHUD", {
         showTargetBuffs = true,
         showTargetDebuffs = true,
         targetAuraSize = 22,
+        -- 按目标类型决定「姓名板 / 目标条 / 两者」与目标条大小
+        -- mode: "plate" 仅姓名板 | "bar" 仅目标条 | "both" 两者
+        targetModeNormal = "both",
+        targetModeElite = "both",
+        targetModeBoss = "both",
+        targetModeNpc = "both",
+        targetModeOther = "both",
+        targetModePlayer = "both",
+        targetSizeNormal = "std",
+        targetSizeElite = "std",
+        targetSizeBoss = "large",
+        targetSizeNpc = "std",
+        targetSizeOther = "std",
+        targetSizePlayer = "std",
         -- 原地增强 EUI 单位框体（保留原框体或回退时提供掉血残影与微淡入）
         enhanceEUIFrames = true,
     },

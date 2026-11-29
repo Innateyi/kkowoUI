@@ -5640,6 +5640,272 @@ def run_all():
 
     check('回归-21：威胁条独立窗口圆角皮肤（#5）', t_threat_window_skin)
 
+    # 回归-22：#6 全链路场景冒烟——野外→主城→副本→战斗→重载→机密值
+    def t_full_scenario_smoke():
+        l_env, m_env, _ = _boot_fresh()
+        l_env.execute('''
+            local m = kkowoUI.Modules.Get("xpBar")
+            if m then m:GetDB().hideAtMaxLevel = false end
+            UnitLevel = function() return 45 end
+            UnitXP = function() return 5000 end
+            UnitXPMax = function() return 10000 end
+            GetXPExhaustion = function() return 1500 end
+        ''')
+
+        smoke = l_env.eval(r'''
+            function(tag)
+                local errs = {}
+                local n = 0
+                for name, m in pairs(kkowoUI.Modules.All()) do
+                    if m._active then
+                        n = n + 1
+                        for _, fn in ipairs({ "Refresh", "UpdateAll", "Update" }) do
+                            if type(m[fn]) == "function" then
+                                local ok, err = pcall(m[fn], m)
+                                if not ok then errs[#errs + 1] = tag .. "/" .. name .. "." .. fn .. ": " .. tostring(err) end
+                                break
+                            end
+                        end
+                    end
+                end
+                return n, table.concat(errs, " | ")
+            end
+        ''')
+
+        phases = []
+        def phase(tag, fn):
+            try:
+                fn()
+                m_env.AdvanceTime(0.5)
+                active, errs = smoke(tag)
+                assert not errs, f'{tag} 模块刷新报错: {errs}'
+                phases.append((tag, active))
+            except Exception as e:
+                raise AssertionError(f'{tag} 失败: {e}') from e
+
+        def fire(ev, *args):
+            m_env.FireEvent(ev, *args)
+
+        phase('野外', lambda: (
+            m_env.SetInstanceMode(False, 'none', ''),
+            m_env.SetInCombat(False),
+            m_env.SetResting(False),
+            fire('PLAYER_ENTERING_WORLD', False, False),
+            fire('ZONE_CHANGED_NEW_AREA'),
+            fire('PLAYER_TARGET_CHANGED'),
+            fire('GROUP_ROSTER_UPDATE'),
+            fire('PLAYER_LEVEL_UP', 46),
+            fire('PLAYER_XP_UPDATE', 'player'),
+            fire('UNIT_AURA', 'player'),
+            fire('BAG_UPDATE_DELAYED'),
+            fire('QUEST_LOG_UPDATE'),
+        ))
+        phase('主城休息', lambda: (
+            m_env.SetResting(True),
+            fire('ZONE_CHANGED_NEW_AREA'),
+            fire('PLAYER_ENTERING_WORLD', False, False),
+        ))
+        phase('进副本', lambda: (
+            m_env.SetInstanceMode(True, 'party', '死亡矿井'),
+            fire('PLAYER_ENTERING_WORLD', False, False),
+            fire('PLAYER_TARGET_CHANGED'),
+            fire('UNIT_HEALTH', 'target'),
+            fire('UNIT_POWER_UPDATE', 'player'),
+            fire('LOOT_OPENED', False),
+            fire('START_LOOT_ROLL', 301, 60000),
+        ))
+        phase('副本战斗', lambda: (
+            m_env.SetInCombat(True),
+            fire('PLAYER_REGEN_DISABLED'),
+            fire('PLAYER_TARGET_CHANGED'),
+            fire('UNIT_SPELLCAST_START', 'player', '测试法术', 123),
+            fire('UNIT_SPELLCAST_STOP', 'player', '测试法术', 123),
+            fire('UNIT_HEALTH', 'target'),
+            fire('UNIT_AURA', 'target'),
+        ))
+        phase('机密值副本', lambda: (
+            m_env.SetSecretAPIs(l_env.table_from({
+                'UnitHealth': True, 'UnitHealthMax': True, 'UnitPower': True, 'UnitPowerMax': True,
+                'UnitCastingInfo': True, 'UnitChannelInfo': True, 'UnitAura': True,
+                'UnitExists': True, 'UnitName': True, 'UnitGUID': True, 'UnitLevel': True,
+                'GetLootRollItemInfo': True, 'GetLootRollTimeLeft': True,
+            })),
+            fire('PLAYER_TARGET_CHANGED'),
+            fire('UNIT_HEALTH', 'target'),
+            fire('UNIT_AURA', 'target'),
+            fire('UNIT_SPELLCAST_START', 'player', '测试法术', 123),
+            fire('START_LOOT_ROLL', 302, 60000),
+        ))
+        phase('出副本回城', lambda: (
+            m_env.SetSecretAPIs(l_env.table()),
+            m_env.SetInCombat(False),
+            fire('PLAYER_REGEN_ENABLED'),
+            m_env.SetInstanceMode(False, 'none', ''),
+            fire('PLAYER_ENTERING_WORLD', False, False),
+            fire('CANCEL_LOOT_ROLL', 301),
+            fire('CANCEL_LOOT_ROLL', 302),
+            fire('ZONE_CHANGED_NEW_AREA'),
+        ))
+        phase('重载', lambda: (
+            fire('PLAYER_ENTERING_WORLD', False, True),
+            fire('PLAYER_LOGIN'),
+            fire('PLAYER_TARGET_CHANGED'),
+            fire('PLAYER_XP_UPDATE', 'player'),
+        ))
+
+        # 重载后关键 HUD 不应消失，经验条仍在左上角
+        tail = l_env.execute(r'''
+            local f = _G.kkowoUI_XPBar
+            local pt = f and f:GetPoint(1)
+            local key = {}
+            for _, n in ipairs({ "kkowoUI_XPBar", "kkowoUI_RollBars", "kkowoUI_PlayerHUD", "kkowoUI_TargetHUD" }) do
+                key[n] = _G[n] ~= nil
+            end
+            return { point = pt, key = key }
+        ''')
+        assert str(tail.point) == 'TOPLEFT', f'全链路重载后经验条不在左上角: {tail.point}'
+        assert all(bool(tail.key[n]) for n in ('kkowoUI_XPBar', 'kkowoUI_RollBars')), \
+            f'全链路重载后关键框体丢失: {tail.key}'
+        return '野外/主城/副本/战斗/机密/重载 6 阶段逐模块 Refresh 0 报错，重载后经验条仍在左上角'
+
+    check('回归-22：全链路场景冒烟（#6）', t_full_scenario_smoke)
+
+    # 回归-23：#8/#9 目标条/宠物条头像左置、名字上置、血量居中、等比缩放有上限
+    def t_target_pet_layout_left_portrait():
+        src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
+        assert 'GetAdaptiveScale' in src and 'GetHUDScale' in src, '目标/宠物框缺少等比缩放上限逻辑'
+        assert 'port:SetPoint("RIGHT", hpBar, "LEFT", 4, 0)' in src, '目标头像未移到血条左侧'
+        assert 'nameText:SetPoint("BOTTOM", hpBar, "TOP", 0, 2)' in src and \
+               'nameText:SetJustifyH("CENTER")' in src, '目标名字未居中置于血条上方'
+        assert 'hpText:SetPoint("CENTER", hpBar, "CENTER", 0, 0)' in src and \
+               'hpText:SetJustifyH("CENTER")' in src, '目标血量未居中压在血条内'
+        assert 'nameFS:SetPoint("BOTTOM", hpBar, "TOP", 0, 2)' in src and \
+               'hpFS:SetPoint("CENTER", hpBar, "CENTER", 0, 0)' in src, '宠物条未改为名字上/血量居中'
+
+        l_env, m_env, _ = _boot_fresh()
+        res = l_env.execute(r'''
+            local t = _G.kkowoUI_TopTargetHUD
+            local p = _G.kkowoUI_PetHUD
+            local function point(o)
+                local a = o:GetPoint(1)
+                return tostring(a)
+            end
+            return {
+                tp = t and point(t._portrait) or "nil",
+                tn = t and point(t._nameText) or "nil",
+                th = t and point(t._hpText) or "nil",
+                pp = p and point(p._iconBox) or "nil",
+                pn = p and point(p._nameText) or "nil",
+                ph = p and point(p._hpText) or "nil",
+                ts = t and t:GetScale() or -1,
+                ps = p and p:GetScale() or -1,
+            }
+        ''')
+        assert res.tp == 'RIGHT', f'目标头像锚点异常: {res.tp}'
+        assert res.tn == 'BOTTOM' and res.th == 'CENTER', f'目标文字锚点异常: name={res.tn} hp={res.th}'
+        assert res.pn == 'BOTTOM' and res.ph == 'CENTER', f'宠物文字锚点异常: name={res.pn} hp={res.ph}'
+        assert 0.72 <= float(res.ts) <= 1.0, f'目标条缩放越界: {res.ts}'
+        assert 0.72 <= float(res.ps) <= 1.0, f'宠物条缩放越界: {res.ps}'
+        return f'头像左置/名字上置/血量居中，目标缩放 {res.ts:.2f}、宠物缩放 {res.ps:.2f}'
+
+    check('回归-23：目标/宠物头像左置与居中排版（#8/#9）', t_target_pet_layout_left_portrait)
+
+    # 回归-24：按目标类型（普通/精英/首领/NPC/其它/玩家）切换 姓名板/目标条/两者 + 目标条大小
+    def t_target_rules_by_category():
+        init_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Init.lua').read_text(encoding='utf-8')
+        rt_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Runtime.lua').read_text(encoding='utf-8')
+        pt_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
+        for key in ('targetModeNormal', 'targetModeElite', 'targetModeBoss', 'targetModeNpc',
+                    'targetModeOther', 'targetModePlayer', 'targetSizeBoss'):
+            assert key in init_src, f'缺少默认策略 {key}'
+        assert 'rule.label .. "显示"' in rt_src and '仅姓名板' in rt_src and '仅目标条' in rt_src, \
+            '设置页缺少按类型显示策略下拉'
+        assert 'GetTargetCategory' in pt_src and 'SyncTargetPlateVisibility' in pt_src, \
+            '目标分类/姓名板抑制链路缺失'
+        assert 'GetTargetBarVisible' in rt_src, '运行时未接入按类型显示策略'
+
+        l_env, m_env, _ = _boot_fresh()
+        res = l_env.execute(r'''
+            local CH = kkowoUI._CoreHUD
+            UnitExists = function(u) return u == "target" or u == "player" end
+            UnitName = function(u) if u == "target" then return "测试怪" end return "TestPlayer" end
+            UnitHealth = function() return 1000 end
+            UnitHealthMax = function() return 2000 end
+            UnitPower = function() return 100 end
+            UnitPowerMax = function() return 200 end
+            UnitLevel = function() return 60 end
+            UnitIsPlayer = function() return false end
+            UnitCanAttack = function() return true end
+            UnitClassification = function() return "normal" end
+
+            local plate = CreateFrame("Frame", nil, UIParent)
+            plate:SetAlpha(0.8)
+            plate.unit = "target"
+            EllesmereUI = EllesmereUI or {}
+            EllesmereUI._ModuleNS = EllesmereUI._ModuleNS or {}
+            EllesmereUI._ModuleNS.EllesmereUINameplates = { plates = { target = plate } }
+
+            local function cat(cls, lvl, attackable, isPlayer)
+                UnitClassification = function() return cls end
+                UnitLevel = function() return lvl end
+                UnitCanAttack = function() return attackable end
+                UnitIsPlayer = function() return isPlayer end
+                return CH.GetTargetCategory("target")
+            end
+            local cats = {
+                normal = cat("normal", 60, true, false),
+                elite = cat("elite", 60, true, false),
+                boss = cat("worldboss", -1, true, false),
+                npc = cat("normal", 60, false, false),
+                other = cat("rare", 60, true, false),
+                player = cat("normal", 60, true, true),
+            }
+
+            UnitClassification = function() return "normal" end
+            UnitLevel = function() return 60 end
+            UnitCanAttack = function() return true end
+            UnitIsPlayer = function() return false end
+            local db = kkowoUI.Modules.Get("coreHUD"):GetDB()
+            db.enableTopTarget = true
+
+            db.targetModeNormal = "plate"
+            _G.kkowoUI_TopTargetHUD:Show()
+            kkowoUI._CoreHUD.UpdateTopTargetHUD(true, true)
+            local shownPlateMode = _G.kkowoUI_TopTargetHUD:IsShown()
+
+            db.targetModeNormal = "bar"
+            kkowoUI._CoreHUD.UpdateTopTargetHUD(true, true)
+            local shownBarMode = _G.kkowoUI_TopTargetHUD:IsShown()
+            local alphaBarMode = plate:GetAlpha()
+
+            db.targetModeNormal = "both"
+            kkowoUI._CoreHUD.UpdateTopTargetHUD(true, true)
+            local shownBoth = _G.kkowoUI_TopTargetHUD:IsShown()
+            local alphaBoth = plate:GetAlpha()
+
+            db.targetSizeBoss = "large"
+            UnitClassification = function() return "worldboss" end
+            local bossScale = CH.GetTargetBarScale("target")
+            return {
+                cats = cats, shownPlate = shownPlateMode, shownBar = shownBarMode,
+                alphaBar = alphaBarMode, shownBoth = shownBoth, alphaBoth = alphaBoth,
+                bossScale = bossScale,
+            }
+        ''')
+        assert res.cats.normal == 'normal' and res.cats.elite == 'elite' and res.cats.boss == 'boss', \
+            f'分类错误: {res.cats}'
+        assert res.cats.npc == 'npc' and res.cats.other == 'other' and res.cats.player == 'player', \
+            f'分类错误: {res.cats}'
+        assert res.shownPlate is False, '仅姓名板模式仍显示了目标条'
+        assert res.shownBar is True, '仅目标条模式未显示目标条'
+        assert float(res.alphaBar) == 0.0, f'仅目标条模式未压暗目标姓名板: {res.alphaBar}'
+        assert res.shownBoth is True and abs(float(res.alphaBoth) - 0.8) < 0.01, \
+            f'两者模式未还原姓名板: shown={res.shownBoth} alpha={res.alphaBoth}'
+        assert abs(float(res.bossScale) - 1.1) < 0.01, f'首领目标条大小预设错误: {res.bossScale}'
+        return '6 类识别正确；仅姓名板隐藏条、仅目标条压暗板、两者还原 0.8；首领 1.1 倍'
+
+    check('回归-24：按目标类型显示策略与目标条大小（#8/#9 扩展）', t_target_rules_by_category)
+
     print(f'\n离线测试汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

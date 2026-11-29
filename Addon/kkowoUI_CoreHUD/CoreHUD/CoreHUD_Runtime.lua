@@ -681,7 +681,9 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
     if CH.topTargetFrame then
         local db = mod:GetDB()
         local exists = UnitExistsSafe("target")
-        if not (mod._active and db.enableTopTarget ~= false and exists) then
+        local showBar = db.enableTopTarget ~= false
+        if CH.GetTargetBarVisible then showBar = CH.GetTargetBarVisible("target") == true end
+        if not (mod._active and showBar and exists) then
             if M.CancelBarArriveGlide and CH.topTargetFrame._hpBar and CH.topTargetFrame._hpBar._bar then
                 M.CancelBarArriveGlide(CH.topTargetFrame._hpBar._bar)
             end
@@ -763,6 +765,13 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
         end
     end
 
+    -- 「仅目标条」模式：目标姓名板临时压透明；其它模式/关闭目标条时立刻还原
+    if CH.SyncTargetPlateVisibility then
+        local hidePlate = mod._active and CH.GetTargetBarVisible and CH.GetTargetBarVisible("target")
+            and CH.IsTargetPlateHidden and CH.IsTargetPlateHidden("target")
+        CH.SyncTargetPlateVisibility("target", hidePlate == true)
+    end
+
     if CH.euiTrailTarget then
         CH.euiTrailTarget:SetEnabled(mod._active and mod:GetDB().enhanceEUIFrames ~= false and mod:GetDB().showTrail ~= false)
         CH.euiTrailTarget:UpdateFromUnit("target", instant)
@@ -779,6 +788,7 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
         end
     end
 end
+CH.UpdateTopTargetHUD = UpdateTopTargetHUD
 
 ----------------------------------------------------------------------
 --  5) EUI 原生单位框体残影挂钩与可选联动隐藏（战斗安全、可无损还原）
@@ -914,11 +924,13 @@ SyncHiddenEUIFrames = function()
     local active = mod._active == true
     local autoHide = active and (db.keepOriginalEUI ~= true)
 
+    local targetBar = db.enableTopTarget ~= false
+    if CH.GetTargetBarVisible then targetBar = CH.GetTargetBarVisible("target") == true end
     local wantHide = {
         player       = autoHide and (db.showCoreHUD ~= false),
         pet          = autoHide and (db.showPetFrame ~= false),
-        target       = autoHide and (db.enableTopTarget ~= false),
-        targettarget = autoHide and (db.enableTopTarget ~= false),
+        target       = autoHide and targetBar,
+        targettarget = autoHide and targetBar,
     }
 
     local combatNow = (_G.InCombatLockdown and _G.InCombatLockdown()) == true
@@ -1039,6 +1051,7 @@ local function WantClickLayer(key)
     if db.clickableHUD == false then return false end
     if key == "player" then return db.showCoreHUD ~= false end
     if key == "pet" then return db.showPetFrame ~= false end
+    if CH.GetTargetBarVisible then return CH.GetTargetBarVisible("target") == true end
     return db.enableTopTarget ~= false
 end
 
@@ -1304,27 +1317,25 @@ local function ApplyLayoutAndTheme()
     end
 
     if CH.petFrame then
-        CH.petFrame:SetScale(math_max(0.7, math_min(1.4, F.PlainNumber(db.scale, 1.0) or 1.0)))
-        local pHpH = insideBars and 16 or 14
-        local pPpH = insideBars and 4 or 5
-        CH.petFrame:SetSize(156, insideBars and 24 or 36)
+        local pScale = CH.GetHUDScale and CH.GetHUDScale(156, 190, db.scale)
+            or math_max(0.7, math_min(1.4, F.PlainNumber(db.scale, 1.0) or 1.0))
+        CH.petFrame:SetScale(pScale)
+        local pHpH = 16
+        local pPpH = 4
+        CH.petFrame:SetSize(156, 42)
         CH.petFrame._hpBar:SetSize(130, pHpH)
         CH.petFrame._ppBar:SetSize(130, pPpH)
         CH.petFrame._nameText:ClearAllPoints()
         CH.petFrame._hpText:ClearAllPoints()
-        if insideBars then
-            ST.ApplyText(CH.petFrame._nameText, 10, 0.96, 0.98, 1.00, 1)
-            ST.ApplyText(CH.petFrame._hpText, 10, 0.96, 0.98, 1.00, 1)
-            CH.petFrame._nameText:SetPoint("LEFT", CH.petFrame._hpBar, "LEFT", 6, 0)
-            CH.petFrame._nameText:SetWidth(76)
-            CH.petFrame._hpText:SetPoint("RIGHT", CH.petFrame._hpBar, "RIGHT", -6, 0)
-        else
-            ST.ApplyText(CH.petFrame._nameText, 11, 0.92, 0.95, 0.98, 1)
-            ST.ApplyText(CH.petFrame._hpText, 11, 0.94, 0.96, 0.99, 1)
-            CH.petFrame._nameText:SetPoint("BOTTOMLEFT", CH.petFrame._hpBar, "TOPLEFT", 2, 2)
-            CH.petFrame._nameText:SetWidth(90)
-            CH.petFrame._hpText:SetPoint("BOTTOMRIGHT", CH.petFrame._hpBar, "TOPRIGHT", -2, 2)
-        end
+        -- 统一版式：名字居中在血条上方，血量数字居中压在血条内（不再跟随「文字在条内」开关左右分列）
+        ST.ApplyText(CH.petFrame._nameText, 10, 0.96, 0.98, 1.00, 1)
+        ST.ApplyText(CH.petFrame._hpText, 10, 0.96, 0.98, 1.00, 1)
+        CH.petFrame._nameText:SetPoint("BOTTOM", CH.petFrame._hpBar, "TOP", 0, 2)
+        CH.petFrame._nameText:SetWidth(126)
+        CH.petFrame._nameText:SetJustifyH("CENTER")
+        CH.petFrame._hpText:SetPoint("CENTER", CH.petFrame._hpBar, "CENTER", 0, 0)
+        CH.petFrame._hpText:SetWidth(126)
+        CH.petFrame._hpText:SetJustifyH("CENTER")
         local r1, g1, b1, r2, g2, b2 = ST.GetClassGradient()
         if CH.petFrame._hpBar._flow then CH.petFrame._hpBar._flow._enabled = true end
         ApplyWingStyle(CH.petFrame._hpBar, r1, g1, b1, r2, g2, b2, GetBarRadius(pHpH))
@@ -1338,25 +1349,25 @@ local function ApplyLayoutAndTheme()
         UpdatePetHUD(true)
     end
     if CH.topTargetFrame then
-        CH.topTargetFrame:SetScale(math_max(0.7, math_min(1.4, F.PlainNumber(db.scale, 1.0) or 1.0)))
-        local tHpH = insideBars and 18 or 16
-        CH.topTargetFrame:SetSize(286, insideBars and 30 or 38)
+        local tScale = CH.GetHUDScale and CH.GetHUDScale(256, 320, db.scale)
+            or math_max(0.7, math_min(1.4, F.PlainNumber(db.scale, 1.0) or 1.0))
+        local preset = CH.GetTargetBarScale and CH.GetTargetBarScale("target") or 1
+        tScale = math_min(tScale * preset, 320 / 256)
+        CH.topTargetFrame:SetScale(tScale)
+        local tHpH = 18
+        CH.topTargetFrame:SetSize(256, 42)
         CH.topTargetFrame._hpBar:SetSize(256, tHpH)
         CH.topTargetFrame._hpText:ClearAllPoints()
         CH.topTargetFrame._nameText:ClearAllPoints()
-        if insideBars then
-            ST.ApplyText(CH.topTargetFrame._hpText, 11, 0.98, 0.99, 1.00, 1)
-            ST.ApplyText(CH.topTargetFrame._nameText, 11, 0.98, 0.99, 1.00, 1)
-            CH.topTargetFrame._hpText:SetPoint("LEFT", CH.topTargetFrame._hpBar, "LEFT", 8, 0)
-            CH.topTargetFrame._nameText:SetPoint("RIGHT", CH.topTargetFrame._hpBar, "RIGHT", -10, 0)
-            CH.topTargetFrame._nameText:SetWidth(148)
-        else
-            ST.ApplyText(CH.topTargetFrame._hpText, 12, 0.97, 0.97, 0.99, 1)
-            ST.ApplyText(CH.topTargetFrame._nameText, 12, 0.97, 0.97, 0.99, 1)
-            CH.topTargetFrame._hpText:SetPoint("BOTTOMLEFT", CH.topTargetFrame._hpBar, "TOPLEFT", 2, 2)
-            CH.topTargetFrame._nameText:SetPoint("BOTTOMRIGHT", CH.topTargetFrame._hpBar, "TOPRIGHT", -2, 2)
-            CH.topTargetFrame._nameText:SetWidth(168)
-        end
+        -- 统一版式：名字居中在血条上方，血量数字居中压在血条内；头像在左侧外挂
+        ST.ApplyText(CH.topTargetFrame._hpText, 11, 0.98, 0.99, 1.00, 1)
+        ST.ApplyText(CH.topTargetFrame._nameText, 11, 0.98, 0.99, 1.00, 1)
+        CH.topTargetFrame._hpText:SetPoint("CENTER", CH.topTargetFrame._hpBar, "CENTER", 0, 0)
+        CH.topTargetFrame._hpText:SetWidth(240)
+        CH.topTargetFrame._hpText:SetJustifyH("CENTER")
+        CH.topTargetFrame._nameText:SetPoint("BOTTOM", CH.topTargetFrame._hpBar, "TOP", 0, 2)
+        CH.topTargetFrame._nameText:SetWidth(240)
+        CH.topTargetFrame._nameText:SetJustifyH("CENTER")
         local tr1, tg1, tb1, tr2, tg2, tb2 = ST.GetUnitGradient("target")
         if CH.topTargetFrame._hpBar._flow then CH.topTargetFrame._hpBar._flow._enabled = true end
         ApplyWingStyle(CH.topTargetFrame._hpBar, tr1, tg1, tb1, tr2, tg2, tb2, GetBarRadius(tHpH))
@@ -1640,6 +1651,12 @@ function mod:OnEnable()
         UpdateUpperRightClassPower()
         SyncHiddenEUIFrames()
         UpdateIdleFade(false)
+    end)
+    self:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(_, unit)
+        if unit ~= "target" or not CH.SyncTargetPlateVisibility then return end
+        local hide = mod._active and CH.GetTargetBarVisible("target")
+            and CH.IsTargetPlateHidden and CH.IsTargetPlateHidden("target")
+        CH.SyncTargetPlateVisibility("target", hide == true)
     end)
     self:RegisterUnitEvent("UNIT_TARGET", "target", UpdateTargetOfTarget)
 
@@ -1990,6 +2007,50 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     })
     y = y - h
+
+    -- 按目标类型分别决定「姓名板 / 目标条 / 两者」与目标条大小。
+    -- 「仅目标条」只压暗当前目标的 EUI 姓名板，其他单位姓名板不受影响，切目标自动还原。
+    local TARGET_RULE_UI = {
+        { label = "普通怪", suffix = "Normal" },
+        { label = "精英怪", suffix = "Elite"  },
+        { label = "首领",   suffix = "Boss"   },
+        { label = "NPC",    suffix = "Npc"    },
+        { label = "其它怪", suffix = "Other"  },
+        { label = "玩家",   suffix = "Player" },
+    }
+    for _, rule in ipairs(TARGET_RULE_UI) do
+        local modeKey = "targetMode" .. rule.suffix
+        local sizeKey = "targetSize" .. rule.suffix
+        _, h = W:DualRow(parent, y, {
+            type = "dropdown",
+            text = rule.label .. "显示",
+            tooltip = "仅姓名板：隐藏顶部目标条；仅目标条：显示目标条并临时压暗该目标姓名板；两者：同时显示。",
+            values = {
+                plate = "仅姓名板",
+                bar   = "仅目标条",
+                both  = "姓名板 + 目标条",
+            },
+            order = { "plate", "bar", "both" },
+            getValue = function() return db[modeKey] or "both" end,
+            setValue = function(v)
+                db[modeKey] = v
+                ApplyLayoutAndTheme()
+            end,
+        }, {
+            type = "dropdown",
+            text = rule.label .. "目标条大小",
+            tooltip = "紧凑 90% / 标准 100% / 醒目 110%，最终仍受屏幕与暴雪 UI 尺寸上限约束。",
+            values = { small = "紧凑 (90%)", std = "标准 (100%)", large = "醒目 (110%)" },
+            order = { "small", "std", "large" },
+            disabled = function() return (db[modeKey] or "both") == "plate" end,
+            getValue = function() return db[sizeKey] or (rule.suffix == "Boss" and "large" or "std") end,
+            setValue = function(v)
+                db[sizeKey] = v
+                ApplyLayoutAndTheme()
+            end,
+        })
+        y = y - h
+    end
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",

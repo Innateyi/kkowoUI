@@ -23,6 +23,151 @@ local CreateWingBar = CH.CreateWingBar
 local DEBUFF_TYPE_COLORS = CH.DEBUFF_TYPE_COLORS
 local UnitExistsSafe = CH.UnitExistsSafe
 
+-- 跟随 UI 等比缩放，同时给目标/宠物框一个像素上限，避免小屏或高 UI 缩放下越界。
+-- 只缩小不放大：大屏仍按游戏原生 UI 比例，小屏按可用宽度收敛。
+local function GetAdaptiveScale(baseW, maxW)
+    if not baseW or baseW <= 0 then return 1 end
+    local ui = _G.UIParent
+    local avail = (ui and ui.GetWidth and ui:GetWidth()) or 1920
+    if not avail or avail <= 0 then avail = 1920 end
+    local cap = math_min(maxW or baseW, avail * 0.35)
+    local s = cap / baseW
+    if s > 1 then s = 1 end
+    if s < 0.72 then s = 0.72 end
+    return s
+end
+CH.GetAdaptiveScale = GetAdaptiveScale
+
+-- 用户缩放 × 屏幕自适应，并硬性压回设计上限，避免突破暴雪 UI 的可用尺寸。
+function CH.GetHUDScale(baseW, maxW, userScale)
+    local s = (F.PlainNumber(userScale, 1) or 1) * GetAdaptiveScale(baseW, maxW)
+    s = math_min(s, (maxW or baseW) / baseW)
+    return math_max(0.5, s)
+end
+
+-- 目标类型 → 显示策略：普通/精英/首领/NPC/其它/玩家
+-- 只读取公开的 UnitClassification / UnitCanAttack / UnitIsPlayer，
+-- 12.x 机密值一律回退到 other，绝不因 nil 误分类。
+local TARGET_DB_SUFFIX = {
+    normal = "Normal", elite = "Elite", boss = "Boss",
+    npc = "Npc", other = "Other", player = "Player",
+}
+
+function CH.GetTargetCategory(unit)
+    unit = unit or "target"
+    local isPlayer = false
+    if _G.UnitIsPlayer then
+        local ok, v = pcall(_G.UnitIsPlayer, unit)
+        if ok and not F.IsSecret(v) then isPlayer = (v == true) end
+    end
+    if isPlayer then return "player" end
+
+    local canAttack = true
+    if _G.UnitCanAttack then
+        local ok, v = pcall(_G.UnitCanAttack, "player", unit)
+        if ok and not F.IsSecret(v) and v == false then return "npc" end
+    end
+
+    local cls = nil
+    if _G.UnitClassification then
+        local ok, v = pcall(_G.UnitClassification, unit)
+        if ok then cls = F.PlainString(v, nil) end
+    end
+    if cls == "worldboss" then return "boss" end
+
+    local lvl = nil
+    if _G.UnitLevel then
+        local ok, v = pcall(_G.UnitLevel, unit)
+        if ok then lvl = F.PlainNumber(v, nil) end
+    end
+    if lvl == -1 then return "boss" end
+    if cls == "elite" or cls == "rareelite" then return "elite" end
+    if cls == "normal" then return "normal" end
+    return "other"
+end
+
+function CH.GetTargetDisplayMode(unit)
+    local cat = CH.GetTargetCategory(unit)
+    local db = mod:GetDB()
+    local key = "targetMode" .. (TARGET_DB_SUFFIX[cat] or "Other")
+    local mode = F.PlainString(db[key], nil) or "both"
+    if mode ~= "plate" and mode ~= "bar" and mode ~= "both" then mode = "both" end
+    return mode, cat
+end
+
+function CH.GetTargetBarScale(unit)
+    local _, cat = CH.GetTargetDisplayMode(unit)
+    local db = mod:GetDB()
+    local key = "targetSize" .. (TARGET_DB_SUFFIX[cat] or "Other")
+    local raw = db[key]
+    local n = F.PlainNumber(raw, nil)
+    if n then return math_max(0.8, math_min(1.2, n)) end
+    local preset = F.PlainString(raw, "std")
+    if preset == "small" then return 0.9 end
+    if preset == "large" then return 1.1 end
+    return 1.0
+end
+
+function CH.GetTargetBarVisible(unit)
+    if mod:GetDB().enableTopTarget == false then return false end
+    return CH.GetTargetDisplayMode(unit) ~= "plate"
+end
+
+function CH.IsTargetPlateHidden(unit)
+    return CH.GetTargetDisplayMode(unit) == "bar"
+end
+
+-- 仅目标条模式：把当前目标已经由 EUI 接管的姓名板临时压透明，
+-- 目标切换/策略改变/关闭模块时立即还原；绝不碰暴雪原生受保护框体。
+local targetPlateState = nil
+local function GetEUIUnitPlate(unit)
+    local EUI = _G.EllesmereUI
+    local ns = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUINameplates
+    if ns then
+        local p = ns.plates and ns.plates[unit]
+        if p then return p end
+        p = ns.friendlyPlates and ns.friendlyPlates[unit]
+        if p then return p end
+    end
+    -- EUI 未接管的 NPC/玩家：回退到暴雪姓名板容器（仅透明度，不碰受保护方法）
+    if _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit then
+        local ok, np = pcall(_G.C_NamePlate.GetNamePlateForUnit, unit)
+        if ok and np then return np.UnitFrame or np end
+    end
+    return nil
+end
+
+local function RestoreTargetPlate()
+    local st = targetPlateState
+    targetPlateState = nil
+    if not st or not st.plate then return end
+    local p = st.plate
+    local belongs = true
+    if p.unit and p.unit ~= st.unit then belongs = false end
+    if p.namePlateUnitToken and p.namePlateUnitToken ~= st.unit then belongs = false end
+    if belongs and p.SetAlpha then pcall(p.SetAlpha, p, st.alpha) end
+end
+
+function CH.SyncTargetPlateVisibility(unit, hide)
+    unit = unit or "target"
+    if hide then
+        local p = GetEUIUnitPlate(unit)
+        -- 同一目标、同一块姓名板的重复刷新直接返回，避免每次血条更新都重写 alpha 造成闪烁
+        if targetPlateState and targetPlateState.unit == unit and targetPlateState.plate == p then return end
+        RestoreTargetPlate()
+        if not p or not p.SetAlpha then return end
+        local alpha = 1
+        if p.GetAlpha then
+            local ok, a = pcall(p.GetAlpha, p)
+            if ok and not F.IsSecret(a) then alpha = F.PlainNumber(a, 1) or 1 end
+        end
+        targetPlateState = { unit = unit, plate = p, alpha = alpha }
+        pcall(p.SetAlpha, p, 0)
+        return
+    end
+    if targetPlateState then RestoreTargetPlate() end
+end
+
 ----------------------------------------------------------------------
 --  2) 独立宠物圆角框体（PetHUD）+ 猎人快乐度悬停提示与安全喂食网格菜单
 ----------------------------------------------------------------------
@@ -417,7 +562,7 @@ end
 local function BuildPetHUD()
     if CH.petFrame then return end
     local f = CreateFrame("Frame", "kkowoUI_PetHUD", _G.UIParent)
-    f:SetSize(156, 36)
+    f:SetSize(156, 42)
     f:SetFrameStrata("MEDIUM")
     f:SetFrameLevel(12)
     f:EnableMouse(false)
@@ -485,17 +630,19 @@ local function BuildPetHUD()
     local nameFS = petTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(nameFS, 10, 0.96, 0.98, 1.00, 1)
     nameFS:SetShadowOffset(1, -1)
-    nameFS:SetPoint("LEFT", hpBar, "LEFT", 6, 0)
-    nameFS:SetWidth(76)
-    nameFS:SetJustifyH("LEFT")
+    -- 名字居中放在血条上方，血量数字居中压在血条内（原「左名字/右血量」同排改为上下两层）
+    nameFS:SetPoint("BOTTOM", hpBar, "TOP", 0, 2)
+    nameFS:SetWidth(126)
+    nameFS:SetJustifyH("CENTER")
     nameFS:SetWordWrap(false)
     f._nameText = nameFS
 
     local hpFS = petTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(hpFS, 10, 0.96, 0.98, 1.00, 1)
     hpFS:SetShadowOffset(1, -1)
-    hpFS:SetPoint("RIGHT", hpBar, "RIGHT", -6, 0)
-    hpFS:SetJustifyH("RIGHT")
+    hpFS:SetPoint("CENTER", hpBar, "CENTER", 0, 0)
+    hpFS:SetWidth(126)
+    hpFS:SetJustifyH("CENTER")
     hpFS:SetWordWrap(false)
     f._hpText = hpFS
 
@@ -522,9 +669,9 @@ end
 ----------------------------------------------------------------------
 local function BuildTopTargetHUD()
     if CH.topTargetFrame then return end
-    -- 精确匹配「256px 血蓝条 + 34px 右侧圆形头像(重叠4px) = 286px」，确保解锁居中与实际可见主体 1:1 严格对齐
+    -- 主血条严格居中；头像移到左侧外挂，名字在血条上方居中，血量数字压在血条内居中。
     local f = CreateFrame("Frame", "kkowoUI_TopTargetHUD", _G.UIParent)
-    f:SetSize(286, 38)
+    f:SetSize(256, 42)
     f:SetFrameStrata("MEDIUM")
     f:SetFrameLevel(12)
     f:EnableMouse(false)
@@ -559,24 +706,25 @@ local function BuildTopTargetHUD()
     local hpText = targetTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(hpText, 11, 0.98, 0.99, 1.00, 1)
     hpText:SetShadowOffset(1, -1)
-    hpText:SetPoint("LEFT", hpBar, "LEFT", 8, 0)
-    hpText:SetJustifyH("LEFT")
+    hpText:SetPoint("CENTER", hpBar, "CENTER", 0, 0)
+    hpText:SetWidth(240)
+    hpText:SetJustifyH("CENTER")
     hpText:SetWordWrap(false)
     f._hpText = hpText
 
     local nameText = targetTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(nameText, 11, 0.98, 0.99, 1.00, 1)
     nameText:SetShadowOffset(1, -1)
-    nameText:SetPoint("RIGHT", hpBar, "RIGHT", -10, 0)
-    nameText:SetWidth(148)
-    nameText:SetJustifyH("RIGHT")
+    nameText:SetPoint("BOTTOM", hpBar, "TOP", 0, 2)
+    nameText:SetWidth(240)
+    nameText:SetJustifyH("CENTER")
     nameText:SetWordWrap(false)
     f._nameText = nameText
 
-    -- 右侧圆形目标头像（右边缘正好落在 256 - 4 + 34 = 286px，零外溢、零空隙）
+    -- 左侧圆形目标头像：挂在血条左缘外，主体血条仍严格居中
     local port = CreateFrame("Frame", nil, f)
     port:SetSize(34, 34)
-    port:SetPoint("LEFT", hpBar, "RIGHT", -4, -2)
+    port:SetPoint("RIGHT", hpBar, "LEFT", 4, 0)
     port:SetFrameLevel(hpBar:GetFrameLevel() + 8)
     local pBg = port:CreateTexture(nil, "BACKGROUND")
     pBg:SetAllPoints()
@@ -633,7 +781,7 @@ local function BuildTopTargetHUD()
         defaultX = 0,
         defaultY = -88,
         allowShiftDrag = false,
-        isHidden = function() return not (mod._active and mod:GetDB().enableTopTarget ~= false) end,
+        isHidden = function() return not (mod._active and CH.GetTargetBarVisible("target")) end,
     })
     f:EnableMouse(false)
 
@@ -710,7 +858,7 @@ local function RefreshEngineTargetDivider()
     tgtAuraState.dividerPending = false
     local host = CH.topTargetFrame and CH.topTargetFrame._auraHost
     local c = tgtAuraState.container
-    if not (host and c and mod._active and mod:GetDB().enableTopTarget ~= false and UnitExistsSafe("target")) then
+    if not (host and c and mod._active and CH.GetTargetBarVisible("target") and UnitExistsSafe("target")) then
         HideTargetAuraDivider()
         return
     end
@@ -1322,7 +1470,7 @@ end
 local function UpdateTargetAurasFallback()
     local f = CH.topTargetFrame
     local host = f and f._auraHost
-    if not (host and mod._active and mod:GetDB().enableTopTarget ~= false and UnitExistsSafe("target")) then
+    if not (host and mod._active and CH.GetTargetBarVisible("target") and UnitExistsSafe("target")) then
         HideFallbackTargetSlots()
         return
     end
@@ -1437,7 +1585,7 @@ local function SyncTargetAuras()
     local host = f and f._auraHost
     if not host then return end
     local db = mod:GetDB()
-    local featureOn = mod._active == true and db.enableTopTarget ~= false
+    local featureOn = mod._active == true and CH.GetTargetBarVisible("target")
         and (db.showTargetBuffs ~= false or db.showTargetDebuffs ~= false)
     if not featureOn then
         host:Hide()
