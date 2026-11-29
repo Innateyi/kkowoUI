@@ -634,7 +634,7 @@ local function BuildPetHUD()
     local hpBar = CreateWingBar(f, 130, 16, false)
     hpBar:SetPoint("TOPLEFT", iconBox, "TOPRIGHT", 4, 0)
     hpBar._trail = M.AttachHealthTrail(hpBar._bar, {
-        delay = 0.16, reverse = false, color = ST.COLORS.trail,
+        delay = 0.16, reverse = false, color = ST.COLORS.trail, levelOffset = -1,
     })
     hpBar._flow = M.AttachBarLivingFlow(hpBar, hpBar._bar, {
         reverse = false, period = 3.0, peakAlpha = 0.32, softAlpha = 0.18, depthAlpha = 0.26, depthSoftAlpha = 0.14,

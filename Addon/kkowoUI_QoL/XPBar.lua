@@ -141,9 +141,7 @@ local lastWatchedFaction = nil
 local levelUpGlideGen = 0
 local activeQuestHex = "fcc87c"
 local activeQuestCol = { 0.99, 0.78, 0.48 }
-local activeQuestTail = { 0.88, 0.59, 0.28 }
 local activeFillCol = { 0.80, 0.66, 1.00 }
-local activeFillStart = { 0.46, 0.36, 0.82 }
 local activeRestedCol = { 0.45, 0.86, 1.00 }
 local levelHalo, ilvlHalo
 local fx = {}
@@ -160,15 +158,6 @@ local function Clamp01(v)
     if v < 0 then return 0 end
     if v > 1 then return 1 end
     return v
-end
-
-local function MixColor(a, b, t)
-    t = Clamp01(t or 0)
-    return {
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-        a[3] + (b[3] - a[3]) * t,
-    }
 end
 
 local function FormatComma(n)
@@ -685,42 +674,39 @@ local function UpdateBarGlow(cur, max, questXP, rested)
 
     -- 交接处不再画 1px 硬分隔线：用 18px 双色渐变叠层把 紫/橙/双倍 三段融在一起，
     -- 段与段之间不再出现「一刀切」的竖向割裂。
-    local FADE_IN_TEX = "Interface\\AddOns\\kkowoUI_Media\\Media\\Textures\\FadeIn.tga"
-    local FADE_OUT_TEX = "Interface\\AddOns\\kkowoUI_Media\\Media\\Textures\\FadeOut.tga"
-    local function PlaceBlend(tex, x, col, alpha, fadeDir)
+    local function PlaceBlend(tex, x, c1, a1, c2, a2)
         if not tex then return end
         if not (x and x > 6 and x < w - 6) then tex:Hide(); return end
         tex:ClearAllPoints()
-        tex:SetPoint("TOPLEFT", xpFrame, "TOPLEFT", x - 13, 0)
-        tex:SetPoint("BOTTOMLEFT", xpFrame, "BOTTOMLEFT", x - 13, 0)
-        tex:SetWidth(26)
-        -- 不再依赖 SetGradient 的 alpha（部分客户端只插值 RGB，alpha 不渐变，
-        -- 看起来就是一块 26px 的亮/暗砖）。直接换带 alpha 渐变的贴图，
-        -- 颜色只设当前段色，过渡一定是从有到无的柔边。
-        tex:SetTexture(fadeDir == "in" and FADE_IN_TEX or FADE_OUT_TEX, "CLAMP", "CLAMP")
-        tex:SetVertexColor(col[1], col[2], col[3], alpha)
-        tex:SetBlendMode("BLEND")
+        tex:SetPoint("TOPLEFT", xpFrame, "TOPLEFT", x - 9, 0)
+        tex:SetPoint("BOTTOMLEFT", xpFrame, "BOTTOMLEFT", x - 9, 0)
+        tex:SetWidth(18)
+        local CC = _G.CreateColor
+        local ok = false
+        if CC then
+            ok = pcall(tex.SetGradient, tex, "HORIZONTAL",
+                CC(c1[1], c1[2], c1[3], a1), CC(c2[1], c2[2], c2[3], a2))
+        end
+        if not ok then tex:SetColorTexture(c2[1], c2[2], c2[3], a2) end
         tex:Show()
     end
 
-    local questA = 0.58
-    -- 任务段是纯暖金色，两端都用同一色做融合，避免末端出现比条体更亮的竖带。
-    local qColor = activeQuestTail
+    local EMPTY = { 0.03, 0.04, 0.07 }
     if showQuest then
-        PlaceBlend(fx.blendA, fillW, qColor, questA, "in")
+        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeQuestCol, 0.82)
         if showRested and restedEndW > qEndW + 2 then
-            PlaceBlend(fx.blendB, qEndW, activeRestedCol, 0.55, "in")
-            PlaceBlend(fx.blendC, restedEndW, activeRestedCol, 0.26, "out")
+            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 0.82, activeRestedCol, 0.26)
+            PlaceBlend(fx.blendC, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
         else
-            PlaceBlend(fx.blendB, qEndW, qColor, questA, "out")
+            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 0.82, EMPTY, 0)
             if fx.blendC then fx.blendC:Hide() end
         end
     elseif showRested and restedEndW > fillW + 2 then
-        PlaceBlend(fx.blendA, fillW, activeRestedCol, 0.55, "in")
-        PlaceBlend(fx.blendB, restedEndW, activeRestedCol, 0.55, "out")
+        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeRestedCol, 0.26)
+        PlaceBlend(fx.blendB, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
         if fx.blendC then fx.blendC:Hide() end
     else
-        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, "out")
+        if fx.blendA then fx.blendA:Hide() end
         if fx.blendB then fx.blendB:Hide() end
         if fx.blendC then fx.blendC:Hide() end
     end
@@ -741,10 +727,8 @@ local function ApplyVisuals()
     local themeKey = db.colorTheme or (db.useClassColor and "class" or "violet")
     local fillStart, fillEnd, questStart, questEnd, restedCol, questHex, ilvlHex = ResolveThemeColors(themeKey)
     activeFillCol = fillEnd
-    activeFillStart = fillStart
     activeQuestHex = questHex
     activeQuestCol = questEnd
-    activeQuestTail = questStart
     activeRestedCol = restedCol
     activeIlvlHex = ilvlHex
 
@@ -755,12 +739,8 @@ local function ApplyVisuals()
         end
 
         -- 水平哑光平滑渐变三层填充（无塑料感垂直高光）
-        local restedDim = { restedCol[1] * 0.72, restedCol[2] * 0.72, restedCol[3] * 0.74 }
-        ApplyHorizBarColor(restedBar, restedDim, restedCol, 0.30)
-        -- 任务段保持单一暖金色：StatusBar 在 SetValue 时会把填充纹理重新刷成
-        -- SetStatusBarColor 的纯色，之前再叠 SetGradient 会被覆盖，导致末端颜色
-        -- 与融合层对不上、出现一条亮竖带。这里干脆用同一色，交给 26px 融合层过渡。
-        ApplyHorizBarColor(questBar,  activeQuestTail, activeQuestTail, 0.58)
+        ApplyHorizBarColor(restedBar, nil,        restedCol, 0.30)
+        ApplyHorizBarColor(questBar,  questStart, questEnd,  0.86)
         ApplyHorizBarColor(xpBar,     fillStart,  fillEnd,   1.00)
         if xpFrame._flow and xpFrame._flow.SetEnabled then
             xpFrame._flow:SetEnabled(mod._active == true)
@@ -1037,10 +1017,12 @@ local function UpdateXP()
                     local sc = ST.GetFXScale()
                     gainBar:SetMinMaxValues(0, max)
                     gainBar:SetValue(cur)
-                    ApplyHorizBarColor(gainBar,
-                        { Clamp01(activeFillStart[1] * 0.55 + 0.45), Clamp01(activeFillStart[2] * 0.55 + 0.45), Clamp01(activeFillStart[3] * 0.55 + 0.45) },
-                        { Clamp01(activeFillCol[1] * 0.55 + 0.45), Clamp01(activeFillCol[2] * 0.55 + 0.45), Clamp01(activeFillCol[3] * 0.55 + 0.45) },
-                        0.68 * sc)
+                    gainBar:SetStatusBarColor(
+                        Clamp01(activeFillCol[1] * 0.55 + 0.45),
+                        Clamp01(activeFillCol[2] * 0.55 + 0.45),
+                        Clamp01(activeFillCol[3] * 0.55 + 0.45),
+                        0.68 * sc
+                    )
                     gainBar:SetAlpha(1)
                     gainBar:Show()
                     if gainFadeAG then gainFadeAG:Stop(); gainFadeAG:Play() end
@@ -1059,10 +1041,12 @@ local function UpdateXP()
                 local sc = ST.GetFXScale()
                 gainBar:SetMinMaxValues(0, max)
                 gainBar:SetValue(cur)
-                ApplyHorizBarColor(gainBar,
-                    { Clamp01(activeFillStart[1] * 0.55 + 0.45), Clamp01(activeFillStart[2] * 0.55 + 0.45), Clamp01(activeFillStart[3] * 0.55 + 0.45) },
-                    { Clamp01(activeFillCol[1] * 0.55 + 0.45), Clamp01(activeFillCol[2] * 0.55 + 0.45), Clamp01(activeFillCol[3] * 0.55 + 0.45) },
-                    0.68 * sc)
+                gainBar:SetStatusBarColor(
+                    Clamp01(activeFillCol[1] * 0.55 + 0.45),
+                    Clamp01(activeFillCol[2] * 0.55 + 0.45),
+                    Clamp01(activeFillCol[3] * 0.55 + 0.45),
+                    0.68 * sc
+                )
                 gainBar:SetAlpha(1)
                 gainBar:Show()
                 if gainFadeAG then gainFadeAG:Stop(); gainFadeAG:Play() end

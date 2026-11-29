@@ -5943,8 +5943,8 @@ def run_all():
 
         assert 'forceFallback' in tooltip_src and 'PaintFallbackTooltip(self, nil, nil, nil, true)' in tooltip_src, \
             '姓名板/私有入口 GameTooltip 未强制套统一卡片'
-        assert 'restedDim' in xp_src and 'ApplyHorizBarColor(gainBar' in xp_src, \
-            '经验条双倍/增益段未统一渐变材质'
+        assert 'ApplyHorizBarColor(questBar' in xp_src and 'SetGradient' in xp_src, \
+            '经验条未保留 Gemini 的任务段渐变材质'
         assert 'TOPRIGHT", 10, -20' in pt_src and 'for key, plate in pairs(tbl)' in pt_src, \
             '目标的目标位置或 EUI 姓名板反查缺失'
         assert 'unit:match("^nameplate")' in rt_src and 'C_Timer.After(0' in rt_src, \
@@ -6218,7 +6218,8 @@ def run_all():
         xp_src = (ADDON_BASE / 'kkowoUI_QoL' / 'XPBar.lua').read_text(encoding='utf-8')
         assert 'function ctrl:RebindClip' in motion_src, '流光裁剪层轻量重绑 API 缺失'
         assert 'RebindClip' in target_src and 'totBar:HookScript' in target_src, '目标条 OnShow 未轻量重绑流光'
-        assert 'activeQuestTail' in xp_src and 'questA = 0.58' in xp_src, '经验条可交任务段仍未做同色衰减'
+        assert 'levelOffset = -1' in target_src, '目标条血条 trail 仍在填充层上方，满血会留亮块'
+        assert 'SetGradient' in xp_src and 'PlaceBlend' in xp_src, '经验条未回到 Gemini 的渐变融合实现'
 
         l_env, m_env, _ = _boot_fresh()
         m_env.SetInstanceMode(True, 'party', '死亡矿井')
@@ -6288,18 +6289,7 @@ def run_all():
         assert 'EnsureFallbackRoundMask' in tooltip_src, '提示框没有给整个 tip 加圆角蒙版，方角金框仍会透出'
         assert 'PaintCDMBarBg' in modern_src and '0.44' in modern_src, '冷却条底槽未统一成施法条半透明'
         assert '0.44' in swing_src and '0.44' in weapon_src, '挥砍/武器附魔底槽未统一成施法条半透明'
-        assert 'FADE_IN_TEX' in xp_src and 'FADE_OUT_TEX' in xp_src, '经验条仍未改用 alpha 渐变贴图'
-        for fname, left_a, right_a in (('FadeIn.tga', 0, 255), ('FadeOut.tga', 255, 0)):
-            p = ADDON_BASE / 'kkowoUI_Media' / 'Media' / 'Textures' / fname
-            assert p.is_file(), f'缺失 alpha 渐变贴图: {fname}'
-            try:
-                from PIL import Image
-                im = Image.open(p).convert('RGBA')
-                assert im.size == (256, 64), f'{fname} 尺寸必须是 256x64，当前 {im.size}'
-                assert im.getpixel((0, 32))[3] == left_a and im.getpixel((255, 32))[3] == right_a, \
-                    f'{fname} alpha 渐变方向不对'
-            except ImportError:
-                pass
+        assert 'SetGradient' in xp_src and 'PlaceBlend' in xp_src, '经验条没有回到 Gemini 的渐变融合实现'
 
         l_env, m_env, _ = _boot_fresh()
         res = l_env.execute(r'''
