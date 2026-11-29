@@ -46,6 +46,52 @@ ST.TEX = {
     WP_ARROW     = F.MEDIA .. "Waypoint\\WaypointArrow.tga",
 }
 
+ST.CLASS_ICONS = {
+    WARRIOR     = F.MEDIA .. "Icons\\Classes\\Class_WARRIOR.tga",
+    PALADIN     = F.MEDIA .. "Icons\\Classes\\Class_PALADIN.tga",
+    HUNTER      = F.MEDIA .. "Icons\\Classes\\Class_HUNTER.tga",
+    ROGUE       = F.MEDIA .. "Icons\\Classes\\Class_ROGUE.tga",
+    PRIEST      = F.MEDIA .. "Icons\\Classes\\Class_PRIEST.tga",
+    SHAMAN      = F.MEDIA .. "Icons\\Classes\\Class_SHAMAN.tga",
+    MAGE        = F.MEDIA .. "Icons\\Classes\\Class_MAGE.tga",
+    WARLOCK     = F.MEDIA .. "Icons\\Classes\\Class_WARLOCK.tga",
+    DRUID       = F.MEDIA .. "Icons\\Classes\\Class_DRUID.tga",
+    DEATHKNIGHT = F.MEDIA .. "Icons\\Classes\\Class_DEATHKNIGHT.tga",
+}
+
+function ST.GetClassIcon(classToken)
+    local cls = F.PlainString(classToken, nil) or F.GetPlayerClass()
+    return (cls and ST.CLASS_ICONS[cls]) or ST.TEX.LOGO_FLAT
+end
+
+-- 单一数据源 PixelPerfect 1px 计算：适配 1080p / 2K / 4K 与 0.5333~1.0 任意 UI 缩放
+function ST.GetPixelSize(frame)
+    local h = 1080
+    if _G.GetPhysicalScreenSize then
+        local ok, _, ph = pcall(_G.GetPhysicalScreenSize)
+        if ok then
+            local p = F.PlainNumber(ph, nil)
+            if p and p > 0 then h = p end
+        end
+    end
+    local es = 1
+    if frame and frame.GetEffectiveScale then
+        local ok, s = pcall(frame.GetEffectiveScale, frame)
+        if ok then es = F.PlainNumber(s, 1) or 1 end
+    elseif _G.UIParent and _G.UIParent.GetEffectiveScale then
+        local ok, s = pcall(_G.UIParent.GetEffectiveScale, _G.UIParent)
+        if ok then es = F.PlainNumber(s, 1) or 1 end
+    end
+    if es <= 0 then es = 1 end
+    return 768 / (h * es)
+end
+
+function ST.SnapPixel(val, frame)
+    local px = ST.GetPixelSize(frame)
+    if px <= 0 then return val end
+    return math_floor((val / px) + 0.5) * px
+end
+
 local EUI_ROUND_DIR = "Interface\\AddOns\\EllesmereUI\\media\\rounded\\"
 local EUI_AURA_MASK_DIR = EUI_ROUND_DIR .. "aura-masks\\"
 local EUI_AURA_SWIPE = EUI_AURA_MASK_DIR .. "aura-swipe.tga"

@@ -37,26 +37,69 @@ local mod = F.RegisterModule("weaponProcs", {
         procGrow = "up",          -- "up" | "down"
         enchantMode = "always",   -- "always" | "combat" | "low" | "off"
         enchantLowMinutes = 5,
-        presetOn = {},            -- [presetKey] = false 表示关闭（nil = 默认开启）
-        colors = {},              -- [entryKey] = { r, g, b }（nil = 默认色）
-        custom = {},              -- { { key, id, name }, ... }
-        learned = {},             -- [entryKey] = { [spellID] = true }（按名称识别到的无限服法术 ID）
+        procTextEnabled = true,       -- 精准 2D 学派色特效飘字（有 Buff/Debuff/亮灯/施法事件触发时）
+        fieryCombatSummary = true,    -- 脱战后利用 C_DamageMeter 精准汇总「灼热武器」等直伤附魔触发次数与总伤（副本可用）
+        fierySoloApprox = false,      -- 实验开关（默认关）：单人野外+非火系+已附魔灼热时近似弹出橙红「灼热武器 <伤害>」（组队/副本自动静默）
+        presetOn = {},                -- [presetKey] = false 表示关闭（nil = 默认开启）
+        colors = {},                  -- [entryKey] = { r, g, b }（nil = 默认色）
+        custom = {},                  -- { { key, id, name }, ... }
+        learned = {},                 -- [entryKey] = { [spellID] = true }（按名称识别到的无限服法术 ID）
     },
 })
 
 ----------------------------------------------------------------------
--- 预设：只收录会给自己加 Buff 的经典旧世武器特效（无限服沿用经典法术 ID）。
--- 烈焰武器、生命偷取、正义之手额外攻击等不加 Buff 的效果只能靠战斗日志，无限服不开放，无法计时。
+-- 3 大分类预设数据库（武器特效[含自身增益 + 目标减益 + 直伤飘字] / 职业触发爆发 / 目标关键减益[术士诅咒等]）
 ----------------------------------------------------------------------
+local INSTANT_DAMAGE_PROCS = {
+    [13897] = { label = "灼热武器", school = "Fire",   color = { 1.00, 0.42, 0.16 } },
+    [20004] = { label = "生命偷取", school = "Shadow", color = { 0.78, 0.44, 1.00 } },
+    [13907] = { label = "屠魔",     school = "Fire",   color = { 1.00, 0.50, 0.24 } },
+    [13899] = { label = "冰寒",     school = "Frost",  color = { 0.42, 0.86, 1.00 } },
+}
+
+local PRESET_CATEGORY_TITLES = {
+    weapon = "武器附魔与触发特效",
+    class  = "职业天赋与爆发特效",
+    debuff = "目标关键减益（怪死自动清零）",
+}
+
 local PRESETS = {
-    { key = "crusader",     ids = { 20007 },  fallback = "神圣力量",          source = "附魔：十字军",              learnByName = true, color = { 0.98, 0.80, 0.34 } },
-    { key = "felstriker",   ids = { 16551 },  fallback = "Felstriker",        item = 12590,                         learnByName = true, color = { 0.62, 0.92, 0.36 } },
-    { key = "empyrean",     ids = { 21165 },  fallback = "Haste",             item = 17112,                                             color = { 0.98, 0.56, 0.30 } },
-    { key = "untamed",      ids = { 23719 },  fallback = "Untamed Fury",      item = 19334,                         learnByName = true, color = { 0.94, 0.38, 0.42 } },
-    { key = "bonereaver",   ids = { 21153 },  fallback = "Bonereaver's Edge", item = 17076,                         learnByName = true, color = { 0.78, 0.84, 0.94 } },
-    { key = "eskhandar",    ids = { 22640 },  fallback = "Eskhandar's Rage",  item = 18203,                         learnByName = true, color = { 0.86, 0.52, 0.98 } },
-    { key = "quickshots",   ids = { 6150 },   fallback = "快速射击",          source = "猎人天赋：强化雄鹰守护",  classes = { HUNTER = true }, learnByName = true, color = { 0.40, 0.86, 0.98 } },
-    { key = "rapidkilling", ids = { 415407 }, fallback = "急速杀戮",          source = "猎人天赋：疾速杀戮",      classes = { HUNTER = true }, learnByName = true, color = { 0.98, 0.50, 0.36 } },
+    -- 一、武器特效（自身增益 / 目标减益 / 12.1 直伤附魔）
+    { key = "crusader",      cat = "weapon", ids = { 20007 }, fallback = "神圣力量",         source = "附魔：十字军",              learnByName = true, color = { 0.98, 0.80, 0.34 }, school = "Holy" },
+    { key = "sulthraze",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 11658 }, fallback = "苏萨斯", source = "武器：鞭笞者苏萨斯（目标减益）", learnByName = true, color = { 0.76, 0.44, 0.98 }, school = "Shadow" },
+    { key = "felstriker",    cat = "weapon", ids = { 16551 }, fallback = "恶魔之击",         item = 12590,                        learnByName = true, color = { 0.62, 0.92, 0.36 }, school = "Shadow" },
+    { key = "nightfall",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 23605 }, fallback = "法术易伤", source = "武器：夜幕（目标减益）", learnByName = true, color = { 0.68, 0.46, 0.98 }, school = "Shadow" },
+    { key = "thunderfury",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 21992 }, fallback = "逐风者之怒", source = "武器：雷霆之怒（目标减益）", learnByName = true, color = { 0.36, 0.84, 0.98 }, school = "Nature" },
+    { key = "annihilator",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 16928 }, fallback = "护甲削弱", source = "武器：歼灭者（目标减益）", learnByName = true, color = { 0.92, 0.68, 0.38 }, school = "Physical" },
+    { key = "empyrean",      cat = "weapon", ids = { 21165 }, fallback = "苍穹急速",         item = 17112,                                            color = { 0.98, 0.56, 0.30 }, school = "Holy" },
+    { key = "untamed",       cat = "weapon", ids = { 23719 }, fallback = "狂野之怒",         item = 19334,                        learnByName = true, color = { 0.94, 0.38, 0.42 }, school = "Physical" },
+    { key = "bonereaver",    cat = "weapon", ids = { 21153 }, fallback = "削骨之刃",         item = 17076,                        learnByName = true, color = { 0.78, 0.84, 0.94 }, school = "Physical" },
+    { key = "eskhandar",     cat = "weapon", ids = { 22640 }, fallback = "艾斯卡达尔之怒",   item = 18203,                        learnByName = true, color = { 0.86, 0.52, 0.98 }, school = "Physical" },
+    { key = "fiery_weapon",  cat = "weapon", instantProc = true, ids = { 13897 }, fallback = "灼热武器", source = "附魔：灼热武器（脱战战报 + 可选野外飘字）", color = { 1.00, 0.42, 0.16 }, school = "Fire" },
+    { key = "lifestealing",  cat = "weapon", instantProc = true, ids = { 20004 }, fallback = "生命偷取", source = "附魔：生命偷取（脱战战报）", color = { 0.78, 0.44, 1.00 }, school = "Shadow" },
+
+    -- 二、职业触发与爆发特效
+    { key = "quickshots",    cat = "class", ids = { 6150 },   fallback = "快速射击", source = "猎人天赋：强化雄鹰守护", classes = { HUNTER = true }, learnByName = true, color = { 0.40, 0.86, 0.98 }, school = "Nature" },
+    { key = "rapidfire",     cat = "class", ids = { 3045 },   fallback = "急速射击", source = "猎人技能：急速射击",     classes = { HUNTER = true }, learnByName = true, color = { 0.96, 0.76, 0.32 }, school = "Physical" },
+    { key = "bestialwrath",  cat = "class", ids = { 19574 },  fallback = "狂野怒火", source = "猎人天赋：狂野怒火",     classes = { HUNTER = true }, learnByName = true, color = { 0.96, 0.36, 0.32 }, school = "Physical" },
+    { key = "rapidkilling",  cat = "class", ids = { 415407 }, fallback = "急速杀戮", source = "猎人天赋：疾速杀戮",     classes = { HUNTER = true }, learnByName = true, color = { 0.98, 0.50, 0.36 }, school = "Physical" },
+    { key = "flurry",        cat = "class", ids = { 12966, 12967, 12968, 12969, 12970, 16257, 16277, 16278, 16279, 16280 }, fallback = "乱舞", source = "战士/萨满天赋：乱舞", classes = { WARRIOR = true, SHAMAN = true }, learnByName = true, color = { 0.96, 0.56, 0.28 }, school = "Physical" },
+    { key = "enrage",        cat = "class", ids = { 12880, 14201, 14202, 14203, 14204 }, fallback = "激怒", source = "战士天赋：激怒", classes = { WARRIOR = true }, learnByName = true, color = { 0.94, 0.30, 0.30 }, school = "Physical" },
+    { key = "clearcasting",  cat = "class", ids = { 12536, 16870, 16246 }, fallback = "节能施法", source = "法系天赋：节能施法", classes = { MAGE = true, DRUID = true, SHAMAN = true }, learnByName = true, color = { 0.42, 0.88, 1.00 }, school = "Arcane" },
+    { key = "sliceanddice",  cat = "class", ids = { 5171, 6774 }, fallback = "切割", source = "盗贼技能：切割", classes = { ROGUE = true }, learnByName = true, color = { 0.98, 0.82, 0.30 }, school = "Physical" },
+    { key = "bladeflurry",   cat = "class", ids = { 13877 }, fallback = "剑刃乱舞", source = "盗贼天赋：剑刃乱舞", classes = { ROGUE = true }, learnByName = true, color = { 0.96, 0.52, 0.28 }, school = "Physical" },
+    { key = "adrenalinerush",cat = "class", ids = { 13750 }, fallback = "冲动", source = "盗贼天赋：冲动", classes = { ROGUE = true }, learnByName = true, color = { 0.98, 0.68, 0.24 }, school = "Physical" },
+    { key = "shadowtrance",  cat = "class", ids = { 17941 }, fallback = "暗影冥思", source = "术士天赋：夜幕瞬发暗影箭", classes = { WARLOCK = true }, learnByName = true, color = { 0.74, 0.42, 1.00 }, school = "Shadow" },
+    { key = "naturesgrace",  cat = "class", ids = { 16886 }, fallback = "自然之赐", source = "德鲁伊天赋：自然之赐", classes = { DRUID = true }, learnByName = true, color = { 0.42, 0.92, 0.52 }, school = "Nature" },
+    { key = "powerinfusion", cat = "class", ids = { 10060 }, fallback = "能量灌注", source = "牧师天赋：能量灌注", classes = { PRIEST = true }, learnByName = true, color = { 0.98, 0.84, 0.42 }, school = "Holy" },
+
+    -- 三、目标关键减益（直接挂目标 HARMFUL 光环容器，怪死 / 切目标 0 秒清零）
+    { key = "curse_elements",cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 1490, 11721, 11722 }, fallback = "元素诅咒", source = "术士：元素诅咒（目标减益）", classes = { WARLOCK = true }, learnByName = true, color = { 0.74, 0.44, 1.00 }, school = "Shadow" },
+    { key = "curse_shadow",  cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 17862, 17937 }, fallback = "暗影诅咒", source = "术士：暗影诅咒（目标减益）", classes = { WARLOCK = true }, learnByName = true, color = { 0.62, 0.36, 0.96 }, school = "Shadow" },
+    { key = "curse_reckless",cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 704, 7658, 7659, 11717 }, fallback = "鲁莽诅咒", source = "术士：鲁莽诅咒（目标减益）", classes = { WARLOCK = true }, learnByName = true, color = { 0.94, 0.44, 0.36 }, school = "Shadow" },
+    { key = "curse_tongues", cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 1714, 11719 }, fallback = "语言诅咒", source = "术士：语言诅咒（目标减益）", classes = { WARLOCK = true }, learnByName = true, color = { 0.86, 0.54, 0.92 }, school = "Shadow" },
+    { key = "faeriefire",    cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 770, 778, 9749, 9907, 16857, 17390, 17391, 17392 }, fallback = "精灵之火", source = "德鲁伊：精灵之火（目标减益）", classes = { DRUID = true }, learnByName = true, color = { 0.68, 0.48, 0.98 }, school = "Nature" },
+    { key = "sunderarmor",   cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 7386, 7405, 8380, 11596, 11597 }, fallback = "破甲攻击", source = "战士：破甲攻击（目标减益）", classes = { WARRIOR = true }, learnByName = true, color = { 0.92, 0.68, 0.34 }, school = "Physical" },
 }
 
 local ENCH_COLOR_DEFAULTS = {
@@ -278,7 +321,12 @@ local function BuildEntries()
 
     for _, p in ipairs(PRESETS) do
         if ClassOK(p) then
-            local e = { key = p.key, preset = p, ids = {}, idList = {}, enabled = db.presetOn[p.key] ~= false }
+            local e = {
+                key = p.key, preset = p, cat = p.cat or "weapon",
+                unit = p.unit or "player", filter = p.filter or "HELPFUL",
+                instantProc = p.instantProc == true, school = p.school,
+                ids = {}, idList = {}, enabled = db.presetOn[p.key] ~= false,
+            }
             for _, id in ipairs(p.ids) do AddID(e, id) end
             e.label = SpellName(p.ids[1]) or p.fallback
             e.icon = SpellIcon(p.ids[1])
@@ -293,9 +341,14 @@ local function BuildEntries()
     for _, c in ipairs(db.custom) do
         if type(c) == "table" and type(c.key) == "string" then
             local id = F.PlainNumber(c.id, nil)
-            local e = { key = c.key, custom = c, ids = {}, idList = {}, enabled = true }
+            local e = {
+                key = c.key, custom = c, cat = "custom",
+                unit = c.unit or "player", filter = c.filter or "HELPFUL",
+                instantProc = (id and INSTANT_DAMAGE_PROCS[id] ~= nil) or false,
+                ids = {}, idList = {}, enabled = true,
+            }
             if id then AddID(e, id) end
-            e.label = (id and SpellName(id)) or F.PlainString(c.name, nil) or ("法术 " .. tostring(id or "?"))
+            e.label = (id and SpellName(id)) or F.PlainString(c.name, nil) or ("法术 #" .. tostring(id or "?"))
             e.icon = id and SpellIcon(id) or nil
             -- 只有自定义条目按名称识别（预设名称如「急速」可能撞名，按 ID 匹配更可靠）
             local nm = F.PlainString(c.name, nil) or e.label
@@ -1101,38 +1154,222 @@ local function RememberRecent(sid, name, icon, dur)
     end
 end
 
+----------------------------------------------------------------------
+-- 2D 醒目学派色特效飘字（0 OnUpdate 原生 AnimationGroup + 解锁静默）
+--   1) 精准实时飘字：自身 Buff / 目标减益新触发、技能亮灯、施法触发事件（副本/野外全场景零误报）
+--   2) 灼热武器等直伤附魔脱战战报：脱战瞬间利用 C_DamageMeter 解秘精准汇总触发总伤（副本可用）
+--   3) 可选实验开关（默认关）：仅单人野外 + 非火系 + 武器附魔灼热时，借 UNIT_COMBAT 火伤近似飘出橙红伤害
+----------------------------------------------------------------------
+local floatPool = {}
+local floatNext = 0
+local lastProcFloatAt = {}
+local activeAuraSnapshot = {}
+
+local function ResolveProcSchoolRGB(entry)
+    local api = _G.kkowoUI_TooltipAPI
+    if api and type(api.SchoolColor) == "function" and entry and entry.school then
+        local ok, r, g, b = pcall(api.SchoolColor, entry.school)
+        if ok and not F.IsSecret(r) and type(r) == "number" then
+            return r, g, b
+        end
+    end
+    local col = entry and GetColor(entry.key)
+    if type(col) == "table" then return col[1], col[2], col[3] end
+    return 1.00, 0.72, 0.28
+end
+
+local FLOAT_SCHOOL_RGB = {
+    fire = { 1.00, 0.44, 0.16 },
+    shadow = { 0.72, 0.44, 0.98 },
+    frost = { 0.34, 0.80, 0.98 },
+    nature = { 0.38, 0.88, 0.56 },
+    holy = { 1.00, 0.86, 0.42 },
+    arcane = { 0.76, 0.62, 1.00 },
+}
+
+local function PopProcFloatText(label, r, g, b, fmt, secretArg)
+    if not (mod._active and mod:GetDB().procTextEnabled ~= false) then return false end
+    if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return false end
+    if type(r) == "string" then
+        local c = FLOAT_SCHOOL_RGB[r:lower()] or { 1.00, 0.72, 0.28 }
+        if type(g) == "string" and g ~= "" then
+            label = tostring(label or "") .. " " .. g
+        end
+        r, g, b = c[1], c[2], c[3]
+    end
+    floatNext = (floatNext % 6) + 1
+    local slot = floatPool[floatNext]
+    if not slot then
+        local f = CreateFrame("Frame", nil, _G.UIParent)
+        f:SetSize(280, 26)
+        f:SetFrameStrata("HIGH")
+        f:SetFrameLevel(40)
+        f:EnableMouse(false)
+        local fs = f:CreateFontString(nil, "OVERLAY")
+        fs:SetPoint("CENTER", f, "CENTER", 0, 0)
+        if ST and ST.ApplyText then
+            ST.ApplyText(fs, 16, 1, 1, 1, 1)
+        elseif F.Theme and F.Theme.ApplyFont then
+            F.Theme.ApplyFont(fs, 16, "OUTLINE", 1, 1, 1, 1)
+        end
+        local ag = f:CreateAnimationGroup()
+        local mv = ag:CreateAnimation("Translation")
+        mv:SetOrder(1); mv:SetDuration(1.35); mv:SetOffset(0, 42); mv:SetSmoothing("OUT")
+        local fadeIn = ag:CreateAnimation("Alpha")
+        fadeIn:SetOrder(1); fadeIn:SetDuration(0.14); fadeIn:SetFromAlpha(0); fadeIn:SetToAlpha(1)
+        local fadeOut = ag:CreateAnimation("Alpha")
+        fadeOut:SetOrder(1); fadeOut:SetStartDelay(0.75); fadeOut:SetDuration(0.60); fadeOut:SetFromAlpha(1); fadeOut:SetToAlpha(0)
+        ag:SetScript("OnFinished", function() f:Hide() end)
+        slot = { frame = f, text = fs, ag = ag }
+        floatPool[floatNext] = slot
+    end
+    local anchorY = 128 + ((floatNext % 3) * 24)
+    local anchorX = ((floatNext % 2 == 0) and 14 or -14)
+    slot.frame:ClearAllPoints()
+    slot.frame:SetPoint("CENTER", _G.UIParent, "CENTER", anchorX, anchorY)
+    slot.text:SetTextColor(r or 1, g or 0.72, b or 0.28, 1)
+    if fmt and secretArg ~= nil then
+        pcall(slot.text.SetFormattedText, slot.text, fmt, secretArg)
+    else
+        slot.text:SetText("✦ " .. tostring(label or ""))
+    end
+    slot.ag:Stop()
+    slot.frame:SetAlpha(1)
+    slot.frame:Show()
+    slot.ag:Play()
+    return true
+end
+
+mod.PopProcFloatText = PopProcFloatText
+
+local function TriggerProcFloatIfNew(entry, keyTag)
+    if not (entry and entry.enabled) then return end
+    local now = GetTime()
+    local k = keyTag or entry.key
+    if (now - (lastProcFloatAt[k] or 0)) < 1.2 then return end
+    lastProcFloatAt[k] = now
+    local r, g, b = ResolveProcSchoolRGB(entry)
+    PopProcFloatText(entry.label, r, g, b)
+end
+
+local function IsSoloNonFireWithFieryEnchant()
+    if mod:GetDB().fierySoloApprox ~= true then return false end
+    if _G.IsInGroup and _G.IsInGroup() then return false end
+    if _G.GetInstanceInfo then
+        local _, iType = _G.GetInstanceInfo()
+        if iType and iType ~= "none" then return false end
+    end
+    local cls = F.GetPlayerClass()
+    if cls == "MAGE" or cls == "WARLOCK" or cls == "SHAMAN" then return false end
+    -- 检测主/副手武器鼠标提示是否含「灼热武器」/「Fiery」永久附魔
+    local TI = _G.C_TooltipInfo
+    if not (TI and TI.GetInventoryItem) then return false end
+    for _, inv in ipairs({ 16, 17 }) do
+        local ok, data = pcall(TI.GetInventoryItem, "player", inv)
+        if ok and type(data) == "table" and not F.IsSecret(data) and type(data.lines) == "table" then
+            for _, ln in ipairs(data.lines) do
+                local t = type(ln) == "table" and F.PlainString(ln.leftText, nil) or nil
+                if t and (t:find("灼热武器", 1, true) or t:find("Fiery Weapon", 1, true) or t:find("烈焰武器", 1, true)) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local lastCombatSummaryAt = 0
+local function ReportPostCombatInstantProcs()
+    if not (mod._active and mod:GetDB().fieryCombatSummary ~= false) then return end
+    local now = GetTime()
+    if (now - lastCombatSummaryAt) < 1.0 then return end
+    local DM = _G.C_DamageMeter
+    local EnumDM = _G.Enum and _G.Enum.DamageMeterType
+    local EnumSess = _G.Enum and _G.Enum.DamageMeterSessionType
+    if not (DM and DM.GetCombatSessionSourceFromType and EnumDM and EnumSess and _G.UnitGUID) then return end
+    local okG, guid = pcall(_G.UnitGUID, "player")
+    if not (okG and not F.IsSecret(guid) and guid) then return end
+    local okS, srcData = pcall(DM.GetCombatSessionSourceFromType, EnumSess.Current, EnumDM.DamageDone, guid)
+    if not (okS and type(srcData) == "table" and not F.IsSecret(srcData) and type(srcData.combatSpells) == "table") then return end
+    for _, sp in ipairs(srcData.combatSpells) do
+        if type(sp) == "table" and not F.IsSecret(sp) then
+            local sid = F.PlainNumber(sp.spellID, nil)
+            local info = sid and INSTANT_DAMAGE_PROCS[sid] or nil
+            if info then
+                local total = F.PlainNumber(sp.totalAmount, nil)
+                if total and total > 0 then
+                    lastCombatSummaryAt = now
+                    local col = info.color
+                    local msg = string_format("%s · 本场总伤 %s", info.label, F.FormatShortNumber(total))
+                    PopProcFloatText(msg, col[1], col[2], col[3])
+                end
+            end
+        end
+    end
+end
+
+local function IsTargetAliveSafe()
+    if not _G.UnitExists then return false end
+    local okE, ex = pcall(_G.UnitExists, "target")
+    if not (okE and not F.IsSecret(ex) and ex == true) then return false end
+    if _G.UnitIsDeadOrGhost then
+        local okD, dead = pcall(_G.UnitIsDeadOrGhost, "target")
+        if okD and not F.IsSecret(dead) and dead == true then return false end
+    end
+    return true
+end
+
 local function ScanAuras()
     if AurasRestricted() then return false end
     local CU = _G.C_UnitAuras
     local get = CU and CU.GetAuraDataByIndex
     if not get then return false end
     local found = {}
-    for i = 1, 40 do
-        local ok, a = pcall(get, "player", i, "HELPFUL")
-        if not ok then return false end
-        if not a then break end
-        if type(a) == "table" and not F.IsSecret(a) then
-            local sid = F.PlainNumber(a.spellId, nil)
-            local name = F.PlainString(a.name, nil)
-            local dur = F.PlainNumber(a.duration, nil)
-            local exp = F.PlainNumber(a.expirationTime, nil)
-            if sid and dur and dur > 0 and dur <= 180 then
-                RememberRecent(sid, name, PlainIcon(a.icon), dur)
-            end
-            local e = (sid and idIndex[sid]) or (name and nameIndex[name]) or nil
-            if e and e.enabled then
-                if sid and not e.ids[sid] then Learn(e, sid) end
-                if dur and exp and dur > 0 then
-                    found[#found + 1] = {
-                        entry = e, label = e.label, colorKey = e.key,
-                        icon = PlainIcon(a.icon) or e.icon,
-                        stacks = F.PlainNumber(a.applications, 0) or 0,
-                        exp = exp, dur = dur,
-                    }
+    local seenNow = {}
+
+    local function ScanUnitFilter(unit, filter)
+        for i = 1, 40 do
+            local ok, a = pcall(get, unit, i, filter)
+            if not ok then return false end
+            if not a then break end
+            if type(a) == "table" and not F.IsSecret(a) then
+                local sid = F.PlainNumber(a.spellId, nil)
+                local name = F.PlainString(a.name, nil)
+                local dur = F.PlainNumber(a.duration, nil)
+                local exp = F.PlainNumber(a.expirationTime, nil)
+                if unit == "player" and sid and dur and dur > 0 and dur <= 180 then
+                    RememberRecent(sid, name, PlainIcon(a.icon), dur)
+                end
+                local e = (sid and idIndex[sid]) or (name and nameIndex[name]) or nil
+                if e and e.enabled and (e.unit or "player") == unit and not e.instantProc then
+                    if sid and not e.ids[sid] then Learn(e, sid) end
+                    if dur and exp and dur > 0 then
+                        local snapKey = e.key .. ":" .. tostring(math_floor(exp + 0.5))
+                        seenNow[snapKey] = true
+                        if not activeAuraSnapshot[snapKey] then
+                            TriggerProcFloatIfNew(e, snapKey)
+                        end
+                        found[#found + 1] = {
+                            entry = e, label = e.label, colorKey = e.key,
+                            icon = PlainIcon(a.icon) or e.icon,
+                            stacks = F.PlainNumber(a.applications, 0) or 0,
+                            exp = exp, dur = dur,
+                        }
+                    end
                 end
             end
         end
+        return true
     end
+
+    if not ScanUnitFilter("player", "HELPFUL") then return false end
+    if IsTargetAliveSafe() then
+        ScanUnitFilter("target", "HARMFUL")
+    end
+    for k in pairs(activeAuraSnapshot) do
+        if not seenNow[k] then activeAuraSnapshot[k] = nil end
+    end
+    for k in pairs(seenNow) do activeAuraSnapshot[k] = true end
     -- 兼容模式：按条目顺序排，同一条目最多两条
     local order = {}
     for i, e in ipairs(entries) do order[e] = i end
@@ -1168,7 +1405,9 @@ end
 
 local function ReleaseEngine()
     local c = engine.container
+    local tc = engine.targetContainer
     engine.container = nil
+    engine.targetContainer = nil
     engine.hiddenForPreview = false
     for row in pairs(engineRows) do
         if row.flow and row.flow.SetEnabled then pcall(row.flow.SetEnabled, row.flow, false) end
@@ -1179,11 +1418,13 @@ local function ReleaseEngine()
         if AK and type(AK.styles) == "table" then AK.styles[styleKey] = nil end
         engine.styleKeys[k] = nil
     end
-    if c then
-        if AK and AK.ReleaseContainer then
-            pcall(AK.ReleaseContainer, c)
-        else
-            pcall(c.Hide, c)
+    for _, cont in ipairs({ c, tc }) do
+        if cont then
+            if AK and AK.ReleaseContainer then
+                pcall(AK.ReleaseContainer, cont)
+            else
+                pcall(cont.Hide, cont)
+            end
         end
     end
 end
@@ -1284,15 +1525,24 @@ end
 
 local function BuildEngine()
     if not mod._active or engine.failed or not EngineAvailable() or not procAnchor then return end
-    local list = {}
+    local playerList, targetList = {}, {}
     for _, e in ipairs(entries) do
-        if e.enabled and e.idList[1] then list[#list + 1] = e end
+        if e.enabled and e.idList[1] and not e.instantProc then
+            if e.unit == "target" then
+                targetList[#targetList + 1] = e
+            else
+                playerList[#playerList + 1] = e
+            end
+        end
     end
-    local fp = EngineFingerprint(list)
+    local allList = {}
+    for _, e in ipairs(playerList) do allList[#allList + 1] = e end
+    for _, e in ipairs(targetList) do allList[#allList + 1] = e end
+    local fp = EngineFingerprint(allList)
     if engine.container and engine.fp == fp then return end
     ReleaseEngine()
     engine.fp = fp
-    if #list == 0 then return end
+    if #allList == 0 then return end
 
     local AK = GetAK()
     local L = layout
@@ -1300,12 +1550,10 @@ local function BuildEngine()
     engine.gen = engine.gen + 1
     engine.initErr = nil
     engine.barUnsupported = nil
-    local ok, err = pcall(function()
-        -- 先建外壳以加载 Blizzard_AuraContainer，随后再读取 AnchorUtil / 排序枚举并显式下发容器与组布局
+    local function BuildUnitContainer(unit, filterTbl, list, yOffset)
         local container = AK.CreateContainerShell(procAnchor, {
-            point = { corner, procAnchor, corner, 0, 0 },
+            point = { corner, procAnchor, corner, 0, yOffset or 0 },
         })
-        engine.container = container
         local FlowDir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
         local useVerticalAxis = (container.SetFlowLayoutAxis ~= nil)
             and (_G.AnchorUtil ~= nil and _G.AnchorUtil.FlowLayoutAxis ~= nil)
@@ -1318,7 +1566,6 @@ local function BuildEngine()
             growthH = FlowDir and FlowDir.Right or nil,
             growthV = FlowDir and (L.up and FlowDir.Up or FlowDir.Down) or nil,
         }
-        -- 垂直主轴无需行宽折行；水平主轴回退单列（条宽 + 0.4，与 EUI 姓名板/团队框体一致）
         if not useVerticalAxis then
             containerLayout.rowWidth = L.rowW + 0.4
         end
@@ -1326,14 +1573,6 @@ local function BuildEngine()
         local SM, SD = _G.AuraContainerSortMethod, _G.AuraContainerSortDirection
         local sortMethod = SM and SM.ExpirationOnly or nil
         local sortDir = SD and SD.Reverse or nil
-        local gLayout = {
-            elementWidth = L.rowW,
-            elementHeight = L.h,
-            elementSpacing = L.spacing,
-            lineSpacing = L.spacing,
-            groupSpacing = 0,
-            groupLineSpacing = L.spacing,
-        }
         for idx, e in ipairs(list) do
             local styleKey = "kkowoUI_wp_" .. e.key .. "_" .. engine.gen
             AK.styles[styleKey] = {
@@ -1351,17 +1590,17 @@ local function BuildEngine()
             for _, id in ipairs(e.idList) do ids[id] = true end
             local gKey = "kk_" .. e.key
             local entryLayout = {
-                elementWidth = gLayout.elementWidth,
-                elementHeight = gLayout.elementHeight,
-                elementSpacing = gLayout.elementSpacing,
-                lineSpacing = gLayout.lineSpacing,
-                groupSpacing = gLayout.groupSpacing,
-                groupLineSpacing = gLayout.groupLineSpacing,
+                elementWidth = L.rowW,
+                elementHeight = L.h,
+                elementSpacing = L.spacing,
+                lineSpacing = L.spacing,
+                groupSpacing = 0,
+                groupLineSpacing = L.spacing,
                 layoutIndex = idx,
             }
             AK.AddGroupToContainer(container, {
                 key = gKey,
-                filter = { "HELPFUL" },
+                filter = filterTbl,
                 maxFrameCount = MAX_PER_ENTRY,
                 sortMethod = sortMethod,
                 sortDirection = sortDir,
@@ -1375,7 +1614,18 @@ local function BuildEngine()
             end
         end
         if container.SetEnabled then pcall(container.SetEnabled, container, true) end
-        AK.FinishContainer(container, "player")
+        AK.FinishContainer(container, unit)
+        return container
+    end
+
+    local ok, err = pcall(function()
+        if #playerList > 0 then
+            engine.container = BuildUnitContainer("player", { "HELPFUL" }, playerList, 0)
+        end
+        if #targetList > 0 then
+            local tY = (#playerList > 0) and ((L.up and 1 or -1) * (L.h + L.spacing)) or 0
+            engine.targetContainer = BuildUnitContainer("target", { "HARMFUL" }, targetList, tY)
+        end
     end)
     if not ok or engine.barUnsupported then
         local combatTransient = (not engine.barUnsupported) and (_G.InCombatLockdown and _G.InCombatLockdown())
@@ -1593,20 +1843,26 @@ end
 -- 预览时把引擎容器藏起来，示例条画在同一位置；预览结束再显示并让引擎重新读一遍光环
 local function SyncEngineVisibility()
     local c = engine.container
-    if not c then return end
+    local tc = engine.targetContainer
+    if not (c or tc) then return end
     local hide = previewItems ~= nil
     if hide and not engine.hiddenForPreview then
-        local okH = pcall(c.Hide, c)
+        local okH = true
+        if c then okH = pcall(c.Hide, c) and okH end
+        if tc then okH = pcall(tc.Hide, tc) and okH end
         if okH then
             engine.hiddenForPreview = true
         elseif F.RunOutOfCombat then
             F.RunOutOfCombat("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility)
         end
     elseif not hide and engine.hiddenForPreview then
-        local okS = pcall(c.Show, c)
+        local okS = true
+        if c then okS = pcall(c.Show, c) and okS end
+        if tc then okS = pcall(tc.Show, tc) and okS end
         if okS then
             engine.hiddenForPreview = false
-            if c.UpdateAllAuras then pcall(c.UpdateAllAuras, c) end
+            if c and c.UpdateAllAuras then pcall(c.UpdateAllAuras, c) end
+            if tc and tc.UpdateAllAuras then pcall(tc.UpdateAllAuras, tc) end
         elseif F.RunOutOfCombat then
             F.RunOutOfCombat("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility)
         end
@@ -1705,8 +1961,24 @@ function mod:AddCustomFromText(text)
     local id = tonumber(text)
     if id then
         id = math_floor(id)
-        if not SpellName(id) then return false, "找不到法术 ID " .. id .. "。" end
-        return self:AddCustom(id, SpellName(id))
+        if id <= 0 then return false, "请输入有效的正整数法术 ID。" end
+        local inst = INSTANT_DAMAGE_PROCS[id]
+        local nm = SpellName(id)
+        if not nm then
+            -- 异步预加载未缓存的法术数据，同时立刻入库避免“输入 ID 无效”
+            local CS = _G.C_Spell
+            if CS and type(CS.RequestLoadSpellData) == "function" then
+                pcall(CS.RequestLoadSpellData, id)
+            end
+            nm = (inst and inst.label) or ("法术 #" .. tostring(id))
+        end
+        local ok, msg = self:AddCustom(id, nm)
+        if ok and inst then
+            return true, "已添加直伤武器附魔「" .. inst.label .. "」(" .. id .. ")：该类特效无光环计时条，将通过脱战战报与醒目飘字呈现。"
+        elseif ok and nm == ("法术 #" .. tostring(id)) then
+            return true, "已添加法术 ID " .. id .. "（客户端正在异步加载法术名称，就绪后自动更新）。"
+        end
+        return ok, msg
     end
     local sid = ResolveSpellID(text)
     if sid then return self:AddCustom(sid, text) end
@@ -1818,7 +2090,19 @@ function mod:OnEnable()
         end
     end
     local function OnEnchantChangedReset() OnEnchantChanged(true) end
-    local function OnSpellcastSucceeded()
+    local function OnSpellcastSucceeded(_, _, _, _, spellID)
+        -- 12.1 黑暗深渊实测：player 的 UNIT_SPELLCAST_SUCCEEDED 中 spellID 未加密；
+        -- 若服务端对追踪中的武器/职业触发技派发施法事件，副本内也能 0 误报实时弹飘字！
+        local sid = F.PlainNumber(spellID, nil)
+        if sid then
+            local ent = idIndex[sid]
+            if ent and ent.enabled and (ent.instantProc or ent.cat == "weapon") then
+                TriggerProcFloatIfNew(ent, "cast:" .. tostring(sid))
+            elseif INSTANT_DAMAGE_PROCS[sid] then
+                local info = INSTANT_DAMAGE_PROCS[sid]
+                PopProcFloatText(info.label, info.color[1], info.color[2], info.color[3])
+            end
+        end
         if inCombat then return end
         local now = GetTime()
         if (now - lastSpellCastScanAt) < 0.5 then return end
@@ -1826,7 +2110,36 @@ function mod:OnEnable()
         OnEnchantChanged(false)
     end
 
-    self:RegisterUnitEvent("UNIT_AURA", "player", QueueAuraScan)
+    self:RegisterUnitEvent("UNIT_AURA", "player", "target", QueueAuraScan)
+    self:RegisterEvent("PLAYER_TARGET_CHANGED", QueueAuraScan)
+    self:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", function(_, _, spellID)
+        local sid = F.PlainNumber(spellID, nil)
+        if not sid then return end
+        local ent = idIndex[sid]
+        if ent and ent.enabled then
+            TriggerProcFloatIfNew(ent, "glow:" .. tostring(sid))
+        end
+    end)
+    self:RegisterUnitEvent("UNIT_COMBAT", "target", function(_, _, _, action, _, amount, school)
+        if not (mod._active and mod:GetDB().fierySoloApprox == true) then return end
+        local act = F.PlainString(action, nil)
+        local sch = F.PlainNumber(school, nil)
+        if act == "WOUND" and sch == 4 and amount ~= nil and IsSoloNonFireWithFieryEnchant() then
+            PopProcFloatText("灼热武器", 1.00, 0.42, 0.16, "✦ 灼热武器 %s", amount)
+        end
+    end)
+    self:RegisterEvent("SPELL_DATA_LOAD_RESULT", function(_, _, spellID, success)
+        if not success then return end
+        local sid = F.PlainNumber(spellID, nil)
+        if sid and idIndex[sid] then
+            local nm = SpellName(sid)
+            if nm and nm ~= "" then
+                idIndex[sid].label = nm
+                if idIndex[sid].custom then idIndex[sid].custom.name = nm end
+                mod:ScheduleEngineBuild()
+            end
+        end
+    end)
     self:RegisterEvent("WEAPON_ENCHANT_CHANGED", OnEnchantChangedReset)
     self:RegisterEvent("WEAPON_SLOT_CHANGED", OnEnchantChangedReset)
     self:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player", OnEnchantChangedReset)
@@ -1863,13 +2176,35 @@ function mod:OnEnable()
         QueueAuraScan()
         RefreshEnchants()
         Wake()
+        if _G.C_Timer and _G.C_Timer.After then
+            _G.C_Timer.After(0.25, ReportPostCombatInstantProcs)
+        end
     end)
 
     local EUI = _G.EllesmereUI
     if EUI and EUI.RegisterUnlockModeListener then
         pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_WeaponProcs", function(active)
-            previewByUnlock = active == true
-            if mod._active then ApplyPreviewState() end
+            -- 解锁模式严禁播放假特效演示动画，仅保留清晰的静态定位锚点，退出后无损恢复
+            previewByUnlock = false
+            if active then
+                if previewOn then
+                    previewOn = false
+                    previewItems = nil
+                end
+                if driver then driver:SetScript("OnUpdate", nil) end
+                if F.Motion and F.Motion.UnregisterTextTick then
+                    F.Motion.UnregisterTextTick(WP_TICK_KEY)
+                end
+                HideRows(procRows)
+                HideRows(enchRows)
+                if procAnchor then procAnchor:Show() end
+                if enchAnchor then enchAnchor:Show() end
+            elseif mod._active then
+                ApplyPreviewState()
+                QueueAuraScan()
+                RefreshEnchants()
+                Wake()
+            end
         end)
     end
 end
@@ -2040,27 +2375,60 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     }, blank)
     y = y - h
 
-    for _, e in ipairs(entries) do
-        local ent = e
-        if ent.preset then
-            _, h = W:DualRow(parent, y, {
-                type = "toggle",
-                text = ent.label,
-                tooltip = EntrySourceText(ent) .. "（法术 " .. table.concat(ent.idList, "/") .. "）",
-                getValue = function() return db.presetOn[ent.key] ~= false end,
-                setValue = function(v)
-                    if v then db.presetOn[ent.key] = nil else db.presetOn[ent.key] = false end
-                    Structural()
-                end,
-            }, {
-                type = "colorpicker", text = "条颜色",
-                getValue = function() return GetColor(ent.key) end,
-                setValue = function(r, g, b)
-                    db.colors[ent.key] = { r, g, b }
-                    ColorsChanged()
-                end,
-            })
+    -- 特效飘字与灼热武器战报（方案 2）
+    _, h = W:DualRow(parent, y, {
+        type = "toggle", text = "醒目学派色特效飘字",
+        tooltip = "触发带光环/减益/技能亮灯的武器与职业特效时，在 HUD 上方弹出醒目学派色文字（含特效名，副本与野外均 0 误报）。",
+        getValue = function() return db.procTextEnabled ~= false end,
+        setValue = function(v) db.procTextEnabled = v == true end,
+    }, {
+        type = "toggle", text = "灼热武器脱战精准战报",
+        tooltip = "脱战瞬间利用 C_DamageMeter 解秘数据精准统计「灼热武器 / 生命偷取」本场总伤（副本完全可用，零误报）。",
+        getValue = function() return db.fieryCombatSummary ~= false end,
+        setValue = function(v) db.fieryCombatSummary = v == true end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle", text = "单人野外灼热近似飘字(实验)",
+        tooltip = "仅在单人野外 + 非火系职业 + 武器已附魔灼热武器时，实时弹出橙红「灼热武器 <伤害>」。进组或进副本自动静默防队友火伤误报。",
+        disabled = function() return db.procTextEnabled == false end,
+        getValue = function() return db.fierySoloApprox == true end,
+        setValue = function(v) db.fierySoloApprox = v == true end,
+    }, blank)
+    y = y - h
+
+    -- 3 大分类预设列表
+    for _, catKey in ipairs({ "weapon", "class", "debuff" }) do
+        local catEntries = {}
+        for _, e in ipairs(entries) do
+            if e.preset and (e.cat or "weapon") == catKey then
+                catEntries[#catEntries + 1] = e
+            end
+        end
+        if #catEntries > 0 then
+            _, h = W:SectionHeader(parent, PRESET_CATEGORY_TITLES[catKey] or catKey, y)
             y = y - h
+            for _, ent in ipairs(catEntries) do
+                _, h = W:DualRow(parent, y, {
+                    type = "toggle",
+                    text = ent.label,
+                    tooltip = EntrySourceText(ent) .. "（法术 " .. table.concat(ent.idList, "/") .. "）",
+                    getValue = function() return db.presetOn[ent.key] ~= false end,
+                    setValue = function(v)
+                        if v then db.presetOn[ent.key] = nil else db.presetOn[ent.key] = false end
+                        Structural()
+                    end,
+                }, {
+                    type = "colorpicker", text = "条颜色",
+                    getValue = function() return GetColor(ent.key) end,
+                    setValue = function(r, g, b)
+                        db.colors[ent.key] = { r, g, b }
+                        ColorsChanged()
+                    end,
+                })
+                y = y - h
+            end
         end
     end
 

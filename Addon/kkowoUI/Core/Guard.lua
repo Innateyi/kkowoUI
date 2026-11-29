@@ -25,6 +25,7 @@ local mod = F.RegisterModule("controlHub", {
     defaults = {
         enabled = true,
         patchGuardAlert = true,
+        muteBigWigsMissingPopup = false,
     },
 })
 
@@ -658,6 +659,79 @@ function F.DisableDeadAddons(verbose)
 end
 
 -- ---------------------------------------------------------------------------
+-- 6) BigWigs 缺插件弹窗可选拦截 + ForeverFishing 与 EUI 钓鱼无损防冲突
+-- ---------------------------------------------------------------------------
+local bwMissingGuardHooked = false
+
+local function IsBigWigsMissingBannerText(text)
+    local plain = F.PlainString(text, nil)
+    if not plain or plain == "" then return false end
+    if plain:find("LittleWigs_Classic", 1, true)
+        or plain:find("LittleWigs", 1, true) and (plain:find("缺少插件", 1, true) or plain:find("Missing plugin", 1, true)) then
+        return true
+    end
+    return false
+end
+
+function F.InstallBigWigsMissingPopupGuard()
+    if bwMissingGuardHooked then return end
+    if not (mod._active and mod:GetDB().muteBigWigsMissingPopup == true) then return end
+    bwMissingGuardHooked = true
+    if type(_G.RaidNotice_AddMessage) == "function" then
+        local origRaidNotice = _G.RaidNotice_AddMessage
+        _G.RaidNotice_AddMessage = function(noticeFrame, textString, ...)
+            if mod._active and mod:GetDB().muteBigWigsMissingPopup == true and IsBigWigsMissingBannerText(textString) then
+                return
+            end
+            return origRaidNotice(noticeFrame, textString, ...)
+        end
+    end
+    local uef = _G.UIErrorsFrame
+    if uef and type(uef.AddMessage) == "function" then
+        local origErrAdd = uef.AddMessage
+        uef.AddMessage = function(self, msg, ...)
+            if mod._active and mod:GetDB().muteBigWigsMissingPopup == true and IsBigWigsMissingBannerText(msg) then
+                return
+            end
+            return origErrAdd(self, msg, ...)
+        end
+    end
+end
+
+local function SyncForeverFishingGuard()
+    local edb = _G.EllesmereUIDB
+    if type(edb) ~= "table" then return end
+    local hasFF = F.IsAddOnLoaded("ForeverFishing")
+    if hasFF then
+        local fcfg = edb.fishing
+        if type(fcfg) == "table" and (fcfg.doubleClick == true or fcfg.sound == true) then
+            if F.db and not F.db._euiFishingBackup then
+                F.db._euiFishingBackup = {
+                    doubleClick = fcfg.doubleClick,
+                    sound = fcfg.sound,
+                }
+            end
+            fcfg.doubleClick = false
+            fcfg.sound = false
+            local EUI = _G.EllesmereUI
+            if EUI and EUI._Fishing and type(EUI._Fishing.Apply) == "function" then
+                pcall(EUI._Fishing.Apply)
+            end
+        end
+    elseif F.db and type(F.db._euiFishingBackup) == "table" then
+        local bak = F.db._euiFishingBackup
+        F.db._euiFishingBackup = nil
+        if type(edb.fishing) ~= "table" then edb.fishing = {} end
+        edb.fishing.doubleClick = bak.doubleClick
+        edb.fishing.sound = bak.sound
+        local EUI = _G.EllesmereUI
+        if EUI and EUI._Fishing and type(EUI._Fishing.Apply) == "function" then
+            pcall(EUI._Fishing.Apply)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------------------
 -- 生命周期：登录挂载 ESC 增强、DeadGuard 与 PatchGuard
 -- ---------------------------------------------------------------------------
 local guardFrame = nil
@@ -668,12 +742,15 @@ end
 
 function mod:OnEnable()
     SetupThirdPartyEscapeClose()
+    F.InstallBigWigsMissingPopupGuard()
     if not guardFrame then
         guardFrame = CreateFrame("Frame")
         guardFrame:RegisterEvent("PLAYER_LOGIN")
         guardFrame:SetScript("OnEvent", function(self)
             self:UnregisterAllEvents()
             SetupThirdPartyEscapeClose()
+            F.InstallBigWigsMissingPopupGuard()
+            SyncForeverFishingGuard()
             C_Timer.After(3.0, function()
                 if F.db and F.db.autoDisableDeadAddons ~= false then
                     F.DisableDeadAddons(false)

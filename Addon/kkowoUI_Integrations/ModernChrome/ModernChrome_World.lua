@@ -201,11 +201,31 @@ local function ResetTrainerSession()
     trainerCyclingGen = 0
 end
 
+local trainerBeastCycledGen = 0
+
+local function IsBeastTrainingContext()
+    -- 野兽训练（猎人技能「训练宠物」）不依托任何 NPC 对话，UnitExists("npc") 为 false
+    if not _G.UnitExists then return false end
+    local ok, ex = pcall(_G.UnitExists, "npc")
+    return not (ok and not F.IsSecret(ex) and ex == true)
+end
+
+local function ApplyCraftFrameFilter()
+    if not mod._active then return end
+    local cf = _G.CraftFrame
+    if not (cf and cf:IsShown()) then return end
+    local db = mod:GetDB()
+    if db.trainerHideUsed == false and db.trainerHideUnavailable == false then return end
+    if type(_G.CraftOnlyShowMakeable) == "function" then
+        pcall(_G.CraftOnlyShowMakeable, true)
+    end
+end
+
 local function ApplyTrainerFilterForOpen(gen, reason)
     if applyingTrainerFilter or not mod._active then return end
     if gen ~= trainerOpenGen then return end
     if trainerDoneGen == gen or trainerUserTouchedGen == gen or trainerCyclingGen == gen then return end
-    if trainerAttemptsForGen >= 3 then
+    if trainerAttemptsForGen >= 4 then
         trainerDoneGen = gen
         return
     end
@@ -229,15 +249,20 @@ local function ApplyTrainerFilterForOpen(gen, reason)
 
     local numSvc, hasUsed, hasUnavail = ScanTrainerServices(wantHideUsed, wantHideUnavail)
 
+    -- 猎人「训练宠物」首次打开时，暴雪客户端常保留上次过滤位=false 却不重新过滤宠物可学列表，
+    -- 导致必须关掉再点第二次才生效。此处只要数据行已到达（numSvc > 0），强制执行一次干净的 true -> 下一帧 false 翻转！
+    local isBeast = IsBeastTrainingContext()
+    local needBeastForceCycle = isBeast and numSvc > 0 and trainerBeastCycledGen ~= gen
+
     local flagNeedsFix = (getFilter == nil)
         or (not curAvail)
         or (wantHideUsed and curUsed)
         or (wantHideUnavail and curUnavail)
-    local staleRows = (hasUsed or hasUnavail)
+    local staleRows = (hasUsed or hasUnavail) or needBeastForceCycle
 
-    -- 尚未收到服务列表且过滤标志已就位：等待 TRAINER_UPDATE 或后续拍次，不提前锁死 trainerDoneGen
+    -- 尚未收到服务列表且过滤标志已就位：等待 TRAINER_UPDATE 或后续拍次，绝不提前锁死 trainerDoneGen
     if (not flagNeedsFix) and (not staleRows) then
-        if reason == "verify" or reason == "late" or (numSvc > 0 and reason == "delay") then
+        if numSvc > 0 and (reason == "verify" or reason == "late" or reason == "update") then
             trainerDoneGen = gen
         end
         QueuePolishTrainerRows()
@@ -247,10 +272,10 @@ local function ApplyTrainerFilterForOpen(gen, reason)
     -- 关键防卡死保护：严格递增尝试计数并置重入锁
     trainerAttemptsForGen = trainerAttemptsForGen + 1
 
-    if flagNeedsFix then
+    if flagNeedsFix and not needBeastForceCycle then
         ApplyFilterFinal(ctf, wantHideUsed, wantHideUnavail)
-        -- 延迟 0.10s 真正复核列表（等待 C++ 引擎/服务器重建列表），而非当帧盲目锁死 done
-        C_Timer.After(0.10, function()
+        -- 延迟 0.08s 真正复核列表（等待 C++ 引擎/服务器重建列表），而非当帧盲目锁死 done
+        C_Timer.After(0.08, function()
             if trainerOpenGen == gen and trainerDoneGen ~= gen and trainerUserTouchedGen ~= gen then
                 ApplyTrainerFilterForOpen(gen, "verify")
             end
@@ -258,8 +283,10 @@ local function ApplyTrainerFilterForOpen(gen, reason)
         return
     end
 
-    -- C++ 过滤标记已是 false，但列表里仍存在「已学会 / 暂不可学」残留行（野兽训练首次打开常见现象）：
-    -- 跨帧先置 true 并刷新，0.08s 后再置 false 并刷新，随后 0.12s 复核确保彻底清空
+    -- 跨帧先置 true 并刷新，0.05s 后再置 false 并刷新，彻底根治野兽训练首次点击不筛选
+    if needBeastForceCycle then
+        trainerBeastCycledGen = gen
+    end
     trainerCyclingGen = gen
     applyingTrainerFilter = true
     pcall(function()
@@ -271,7 +298,7 @@ local function ApplyTrainerFilterForOpen(gen, reason)
     end)
     applyingTrainerFilter = false
 
-    C_Timer.After(0.08, function()
+    C_Timer.After(0.05, function()
         if trainerCyclingGen == gen then
             trainerCyclingGen = 0
         end
@@ -279,7 +306,7 @@ local function ApplyTrainerFilterForOpen(gen, reason)
         local curCtf = _G.ClassTrainerFrame
         if not (curCtf and curCtf:IsShown()) then return end
         ApplyFilterFinal(curCtf, wantHideUsed, wantHideUnavail)
-        C_Timer.After(0.12, function()
+        C_Timer.After(0.10, function()
             if trainerOpenGen == gen and trainerDoneGen ~= gen and trainerUserTouchedGen ~= gen then
                 ApplyTrainerFilterForOpen(gen, "verify")
             end
@@ -1333,6 +1360,7 @@ MC.BeginTrainerOpenSession = BeginTrainerOpenSession
 MC.ApplyTrainerFilterForOpen = ApplyTrainerFilterForOpen
 MC.QueuePolishTrainerRows = QueuePolishTrainerRows
 MC.ResetTrainerSession = ResetTrainerSession
+MC.ApplyCraftFrameFilter = ApplyCraftFrameFilter
 MC.HandleTrainerUpdate = function()
     if applyingTrainerFilter then return end
     HookTrainerFrameIfReady()
@@ -1341,6 +1369,7 @@ MC.HandleTrainerUpdate = function()
         BeginTrainerOpenSession()
     elseif trainerOpenGen > 0 and trainerDoneGen ~= trainerOpenGen and trainerUserTouchedGen ~= trainerOpenGen then
         local gen = trainerOpenGen
+        ApplyTrainerFilterForOpen(gen, "update")
         C_Timer.After(0, function()
             if trainerOpenGen == gen and trainerDoneGen ~= gen then
                 ApplyTrainerFilterForOpen(gen, "update")

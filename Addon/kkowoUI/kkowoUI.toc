@@ -19,3 +19,4 @@ Core\Mover.lua
 Core\Guard.lua
 Core\LiveRecorder.lua
 Core\OptionsProxy.lua
+Modules\TestHarness.lua

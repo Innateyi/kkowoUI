@@ -185,7 +185,9 @@ do
             if existing and math_abs(existing.to - goal) <= 0.005 then
                 return
             end
-            local dur = BASE_FADE_DUR * math_max(0.25, math_min(1.0, dist))
+            -- 进战/选目标/鼠标悬停恢复采用 0.15s 俐落唤醒，离开淡隐保持 0.45s 柔和过渡
+            local baseDur = (goal > cur) and 0.15 or BASE_FADE_DUR
+            local dur = baseDur * math_max(0.25, math_min(1.0, dist))
             animTargets[frame] = goal
             animCurves[frame] = {
                 from = cur,

@@ -185,8 +185,188 @@ local function LayoutBars()
     end
 end
 
--- EUI 9.9.4+ 的「拾取掷点框」（生活质量 → 拾取 → LOOT ROLLS，默认关闭）开启并接管掷点时返回 true：
--- 此时由它显示掷点列表（暴雪原生弹窗也已由它关闭），本模块让位，避免同时出现两套掷点框；关掉后自动恢复
+-- EUI 9.9.4+ 的「拾取掷点框」（EllesmereUIQoL_LootRolls）皮肤桥接：
+-- 存在 EUI 原生掷点框时，自动启用 EUI 原生掷点并由本模块套上 kkowoUI 圆角流光玻璃皮肤
+-- （彻底根治多件掷点点击后消失与隐形鼠标死区，零修改 EUI 源码，停用时无损还原）。
+local euiLootHooked = false
+local euiLootSkinnedRows = setmetatable({}, { __mode = "k" })
+local euiLootTipHooked = false
+
+local function GetEUILootRollsDB()
+    local EUI = _G.EllesmereUI
+    local qolNS = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIQoL
+    local prof = qolNS and qolNS.db and qolNS.db.profile
+    if type(prof) == "table" and type(prof.lootRolls) == "table" then
+        return prof.lootRolls
+    end
+    local raw = _G.EllesmereUIQoLDB
+    if type(raw) == "table" and type(raw.profiles) == "table" then
+        local pk = raw.profileKeys and _G.UnitName and (_G.UnitName("player") .. " - " .. (_G.GetRealmName and _G.GetRealmName() or ""))
+        local p = (pk and raw.profiles[raw.profileKeys[pk]]) or raw.profiles.Default
+        if type(p) == "table" and type(p.lootRolls) == "table" then
+            return p.lootRolls
+        end
+    end
+    return nil
+end
+
+local function SkinEUILootRollsTip()
+    local tip = _G.EllesmereUILootRollsTip
+    if not tip or IsObjForbidden(tip) then return end
+    if not euiLootTipHooked and tip.HookScript then
+        euiLootTipHooked = true
+        tip:HookScript("OnShow", function()
+            if mod._active then SkinEUILootRollsTip() end
+        end)
+    end
+    if not mod._active then
+        if F.Theme and F.Theme.HidePrettyCardOverlay then F.Theme.HidePrettyCardOverlay(tip) end
+        return
+    end
+    local ttMod = F.Modules and F.Modules.Get and F.Modules.Get("tooltipStyle")
+    local ttDB = ttMod and ttMod.GetDB and ttMod:GetDB() or nil
+    local alpha = (ttDB and F.PlainNumber(ttDB.glassOpacity, nil)) or 0.80
+    local ar, ag, ab = F.Theme.GetAccent()
+    if tip.NineSlice and tip.NineSlice.SetAlpha then pcall(tip.NineSlice.SetAlpha, tip.NineSlice, 0) end
+    if F.Theme and F.Theme.PaintPrettyCardOverlay then
+        F.Theme.PaintPrettyCardOverlay(tip, ar, ag, ab, 24, {
+            rounded = true,
+            radius = 8,
+            alpha = alpha,
+            haloAlpha = 0.20,
+            headerTopAlpha = 0.28,
+        })
+    end
+end
+
+local function SkinOneEUILootRow(row, active)
+    if not row or IsObjForbidden(row) then return end
+    local ST = F.StyleTokens
+    if not ST then return end
+    local bar = row.bar
+    local iconBtn = row.icon
+    local rad = math_min(ST.GetCornerRadius(6), 6)
+
+    if bar and not IsObjForbidden(bar) then
+        local rec = euiLootSkinnedRows[bar]
+        if not rec then
+            rec = {}
+            euiLootSkinnedRows[bar] = rec
+        end
+        if active then
+            local wantFill = ST.GetBarFillTexture and ST.GetBarFillTexture(false) or ST.TEX.FLAT
+            if bar.SetStatusBarTexture then
+                if not rec.origTex and bar.GetStatusBarTexture then
+                    local t = bar:GetStatusBarTexture()
+                    rec.origTex = t and t.GetTexture and t:GetTexture() or nil
+                end
+                pcall(bar.SetStatusBarTexture, bar, wantFill)
+            end
+            ST.ClearRoundedMask(bar)
+            if rad > 0 then
+                local ft = bar.GetStatusBarTexture and bar:GetStatusBarTexture() or nil
+                if ft then ST.MaskTexture(bar, ft, rad) end
+                if row.bg then ST.MaskTexture(bar, row.bg, rad) end
+                ST.ApplyRoundedBorder(bar, rad, 0.05, 0.06, 0.09, 0.88, 6)
+            end
+        else
+            ST.ClearRoundedMask(bar)
+            if rec.origTex and bar.SetStatusBarTexture then
+                pcall(bar.SetStatusBarTexture, bar, rec.origTex)
+            end
+        end
+    end
+
+    if iconBtn and not IsObjForbidden(iconBtn) then
+        local iconTex = iconBtn.tex or iconBtn.icon or iconBtn.Icon
+        if not iconTex and iconBtn.GetRegions then
+            for _, reg in ipairs({ iconBtn:GetRegions() }) do
+                if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" then
+                    iconTex = reg
+                    break
+                end
+            end
+        end
+        if iconTex and ST.MaskTexture then
+            if active and rad > 0 then
+                if iconTex.SetTexCoord then pcall(iconTex.SetTexCoord, iconTex, 0.08, 0.92, 0.08, 0.92) end
+                ST.MaskTexture(iconBtn, iconTex, math_min(rad, 5))
+                ST.ApplyRoundedBorder(iconBtn, math_min(rad, 5), 0.05, 0.06, 0.09, 0.90, 5)
+            else
+                ST.ClearRoundedMask(iconBtn)
+            end
+        end
+    end
+end
+
+local function SkinEUILootRolls(active)
+    local anchor = _G.EllesmereUILootRolls
+    if not anchor or IsObjForbidden(anchor) then return end
+    if anchor.GetChildren then
+        for _, child in ipairs({ anchor:GetChildren() }) do
+            if child and (child.bar or child.icon) then
+                SkinOneEUILootRow(child, active)
+            end
+        end
+    end
+    SkinEUILootRollsTip()
+end
+
+local function EnableEUILootRollsBridge()
+    local eui = _G.EllesmereUI
+    local lr = eui and eui._LootRolls
+    if not (lr and type(lr.InUse) == "function") then return false end
+    local db = mod:GetDB()
+    local ldb = GetEUILootRollsDB()
+    if ldb then
+        if db.savedEUILootRollsEnabled == nil then
+            db.savedEUILootRollsEnabled = ldb.enabled == true
+        end
+        if ldb.enabled ~= true then
+            ldb.enabled = true
+            if type(_G._EUI_LootRolls_Apply) == "function" then
+                pcall(_G._EUI_LootRolls_Apply)
+            end
+        end
+    end
+    if not euiLootHooked then
+        euiLootHooked = true
+        if type(_G._EUI_LootRolls_Apply) == "function" and _G.hooksecurefunc then
+            _G.hooksecurefunc("_EUI_LootRolls_Apply", function()
+                if mod._active then SkinEUILootRolls(true) end
+            end)
+        end
+        local anchor = _G.EllesmereUILootRolls
+        if anchor and not IsObjForbidden(anchor) and anchor.HookScript then
+            anchor:HookScript("OnShow", function()
+                if mod._active then
+                    SkinEUILootRolls(true)
+                    if _G.C_Timer and _G.C_Timer.After then
+                        _G.C_Timer.After(0, function() if mod._active then SkinEUILootRolls(true) end end)
+                    end
+                end
+            end)
+        end
+    end
+    SkinEUILootRolls(true)
+    return true
+end
+
+local function RestoreEUILootRollsBridge()
+    SkinEUILootRolls(false)
+    local db = mod:GetDB()
+    if db.savedEUILootRollsEnabled ~= nil then
+        local ldb = GetEUILootRollsDB()
+        if ldb then
+            ldb.enabled = db.savedEUILootRollsEnabled == true
+            if type(_G._EUI_LootRolls_Apply) == "function" then
+                pcall(_G._EUI_LootRolls_Apply)
+            end
+        end
+        db.savedEUILootRollsEnabled = nil
+    end
+end
+
 local function EUILootRollsInUse()
     local eui = _G.EllesmereUI
     local lr = eui and eui._LootRolls
@@ -853,7 +1033,7 @@ local function EnsureContainer()
         defaultX = 0,
         defaultY = -140,
         allowShiftDrag = false,
-        isHidden = function() return not mod._active end,
+        isHidden = function() return (not mod._active) or EUILootRollsInUse() end,
     })
     -- 无可见掷点条时隐藏容器并彻底禁鼠，防止副本外/副本内空锚点拦截左右键点击
     DisableContainerMouse(container)
@@ -865,7 +1045,10 @@ function mod:OnStartRoll(_, rollID, rollTime)
         return
     end
     if EUILootRollsInUse() then
-        F.PrintOnce("rollbars_yield_eui", "EUI 拾取掷点框已开启，掷点条自动让位。")
+        SkinEUILootRolls(true)
+        if _G.C_Timer and _G.C_Timer.After then
+            _G.C_Timer.After(0, function() if mod._active then SkinEUILootRolls(true) end end)
+        end
         return
     end
     EnsureContainer()
@@ -1017,12 +1200,14 @@ function mod:ShowPreview()
 end
 
 function mod:OnEnable()
+    EnableEUILootRollsBridge()
     EnsureContainer()
     EnsureNativeHooks()
     self:RegisterEvent("START_LOOT_ROLL", self.OnStartRoll)
     self:RegisterEvent("CANCEL_LOOT_ROLL", self.OnCancelRoll)
     self:RegisterEvent("CANCEL_ALL_LOOT_ROLLS", function() self:OnCancelRoll(nil, nil) end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
+        EnableEUILootRollsBridge()
         PruneStaleRolls()
         HideNativeRollFrames()
         RecoverActiveRolls()
@@ -1032,6 +1217,7 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+    RestoreEUILootRollsBridge()
     self:OnCancelRoll(nil, nil)
     if F.Motion and F.Motion.UnregisterTextTick then
         F.Motion.UnregisterTextTick(ROLL_TICK_KEY)

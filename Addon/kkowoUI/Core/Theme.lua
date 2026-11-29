@@ -862,16 +862,19 @@ local function HasEUIRoundedMasks()
     return _G.EllesmereUI ~= nil or F.IsAddOnLoaded("EllesmereUI")
 end
 
--- 读取 PrettyTooltipDB 的实时外观参数，确保玩家在 /ptip 中的改动自动同步到所有统一卡片
+-- 读取全局统一提示框透明度（默认 0.80 半透明暗玻璃），确保所有悬浮卡无纯黑实底
 local function ReadPrettyLiveMetrics()
+    local ttMod = F.Modules and F.Modules.Get and F.Modules.Get("tooltipStyle")
+    local ttDB = ttMod and ttMod.GetDB and ttMod:GetDB() or nil
     local db = _G.PrettyTooltipDB
-    local bodyA = 0.94
+    local bodyA = (ttDB and F.PlainNumber(ttDB.glassOpacity, nil)) or 0.80
+    if bodyA < 0.45 or bodyA > 0.92 then bodyA = 0.80 end
     local glowA = 0.22
-    local headTop = 0.40
+    local headTop = 0.34
     local headBot = 0.00
     if type(db) == "table" then
         local ba = F.PlainNumber(db.backdropAlpha, nil) or F.PlainNumber(db.backdropAlphaItems, nil)
-        if ba and ba >= 0.40 and ba <= 1.00 then bodyA = ba end
+        if ba and ba >= 0.45 and ba <= 0.92 then bodyA = ba end
         local ga = F.PlainNumber(db.glowAlphaItems, nil) or F.PlainNumber(db.glowAlphaUnits, nil)
         if ga and ga >= 0 and ga <= 1.50 then glowA = ga end
         local ht = F.PlainNumber(db.headerTopAlphaItems, nil) or F.PlainNumber(db.headerTopAlphaUnits, nil)

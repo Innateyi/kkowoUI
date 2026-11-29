@@ -508,6 +508,34 @@ do
         pcall(cdmNS.BuildTrackedBuffBars)
     end
 
+    -- 智能居中锁：解锁模式保存后若 CDM 条处于水平居中位置（|x| <= 2px 且点位为 CENTER/TOP/BOTTOM），
+    -- 将其存档锚点锁定为纯 CENTER 且 growDirection 归位 CENTER，杜绝图标数量变化导致居中条自动偏移。
+    function cdmPosGuard.NormalizeCenteredOnSave()
+        local EUI = _G.EllesmereUI
+        local cdmNS = GetCDMNS()
+        local internals = cdmNS and cdmNS._internals
+        local barDataByKey = (cdmNS and cdmNS.barDataByKey) or (internals and internals.barDataByKey)
+        local positions = EUI and EUI._cdmBarPositions
+        if not (type(barDataByKey) == "table" and type(positions) == "table") then return end
+        for barKey, pos in pairs(positions) do
+            local bd = barDataByKey[barKey]
+            if type(pos) == "table" and type(bd) == "table" and not IsModuleAnchoredCDM(bd)
+                and not (EUI.IsUnlockAnchored and EUI.IsUnlockAnchored("CDM_" .. tostring(barKey))) then
+                local pt = F.PlainString(pos.point, nil)
+                local px = F.PlainNumber(pos.x, nil)
+                if px and math_abs(px) <= 2.0 and (pt == "CENTER" or pt == "TOP" or pt == "BOTTOM") then
+                    pos.x = 0
+                    if bd.growDirection == "LEFT" or bd.growDirection == "RIGHT" then
+                        bd.growDirection = "CENTER"
+                    end
+                    if bd.rowGrowDirection and type(bd.rowGrowDirection) == "string" then
+                        bd.rowGrowDirection = nil
+                    end
+                end
+            end
+        end
+    end
+
     function cdmPosGuard.Install()
         local EUI = _G.EllesmereUI
         if not EUI then return end
@@ -517,6 +545,9 @@ do
                 if not mod._active or active then return end
                 C_Timer.After(0, function()
                     if not mod._active then return end
+                    if closeAction == "save" then
+                        cdmPosGuard.NormalizeCenteredOnSave()
+                    end
                     HookCDMBarFrames()
                     cdmPosGuard.VerifyAll()
                     if closeAction == "save" then
@@ -959,6 +990,187 @@ local function ApplyBlizzDurabilityVisibility()
     SetDurabilityMouseSafe(df, not wantHide)
 end
 
+----------------------------------------------------------------------
+--  6b) 呼吸条 / 疲劳条 / 假死条 / 倒计时条（MirrorTimer & TimerTracker）
+--      统一适配为 kkowoUI 圆角流光玻璃质感 + 2K PixelPerfect 1px 暗边框
+----------------------------------------------------------------------
+local mirrorSkinned = setmetatable({}, { __mode = "k" })
+local mirrorHooked = false
+
+local MIRROR_GRADIENTS = {
+    BREATH     = { 0.16, 0.56, 0.88,  0.54, 0.92, 1.00 }, -- 冰青水波蓝
+    EXHAUSTION = { 0.86, 0.44, 0.16,  1.00, 0.76, 0.34 }, -- 暖琥珀疲劳警示
+    FEIGNDEATH = { 0.52, 0.32, 0.82,  0.80, 0.64, 1.00 }, -- 暗影假死紫
+}
+
+local function SkinOneMirrorTimer(timerFrame, timerType)
+    if not timerFrame or (F.IsForbiddenFrame and F.IsForbiddenFrame(timerFrame)) then return end
+    local ST = F.StyleTokens
+    local M = F.Motion
+    if not ST then return end
+
+    local active = mod._active and mod:GetDB().modernBlizzHUD ~= false
+    local sb = timerFrame.StatusBar
+        or (timerFrame.GetName and timerFrame:GetName() and _G[timerFrame:GetName() .. "StatusBar"])
+        or nil
+    if not sb then
+        if timerFrame.GetObjectType and timerFrame:GetObjectType() == "StatusBar" then
+            sb = timerFrame
+        elseif timerFrame.GetChildren then
+            for _, ch in ipairs({ timerFrame:GetChildren() }) do
+                if ch and ch.GetObjectType and ch:GetObjectType() == "StatusBar" then
+                    sb = ch
+                    break
+                end
+            end
+        end
+    end
+    if not sb then return end
+
+    local rec = mirrorSkinned[timerFrame]
+    if not rec then
+        rec = { sb = sb }
+        mirrorSkinned[timerFrame] = rec
+    end
+
+    -- 静音原版/EUI 的纯白直角边框贴图与杂色底框
+    for _, reg in ipairs({ timerFrame:GetRegions() }) do
+        if reg and reg ~= rec.bg and reg ~= rec.sheen and reg.GetObjectType then
+            local ot = reg:GetObjectType()
+            if ot == "Texture" then
+                if active then
+                    if rec.origAlphas == nil then rec.origAlphas = {} end
+                    if rec.origAlphas[reg] == nil and reg.GetAlpha then
+                        rec.origAlphas[reg] = F.PlainNumber(reg:GetAlpha(), 1) or 1
+                    end
+                    pcall(reg.SetAlpha, reg, 0)
+                elseif rec.origAlphas and rec.origAlphas[reg] ~= nil then
+                    pcall(reg.SetAlpha, reg, rec.origAlphas[reg])
+                end
+            end
+        end
+    end
+    for _, ch in ipairs({ timerFrame:GetChildren() }) do
+        if ch and ch ~= sb and ch ~= rec.glassHost and not (F.IsForbiddenFrame and F.IsForbiddenFrame(ch)) then
+            -- 压制 EUI reskinTimerBars 挂的白边框 Frame（无 StatusBar 且非文本承载）
+            if ch.GetObjectType and ch:GetObjectType() == "Frame" and not ch.SetValue then
+                local hasBorder = ch._euiBorder or ch.TopEdge or ch.top
+                if hasBorder or (ch.GetBackdrop and ch:GetBackdrop()) then
+                    pcall(ch.SetAlpha, ch, active and 0 or 1)
+                end
+            end
+        end
+    end
+
+    if not active then
+        if rec.glassHost then rec.glassHost:Hide() end
+        if rec.flow and rec.flow.SetEnabled then rec.flow:SetEnabled(false) end
+        if ST.ClearRoundedMask then ST.ClearRoundedMask(sb) end
+        return
+    end
+
+    local h = F.PlainNumber(sb.GetHeight and sb:GetHeight(), 18) or 18
+    if h < 14 then h = 16; pcall(sb.SetHeight, sb, h) end
+    local rad = math_min(ST.GetCornerRadius(6), math_max(3, math_floor(h * 0.45)))
+
+    local wantFill = ST.GetBarFillTexture and ST.GetBarFillTexture(false) or ST.TEX.FLAT
+    pcall(sb.SetStatusBarTexture, sb, wantFill)
+
+    local tKey = F.PlainString(timerType or timerFrame.timer, nil)
+    local grad = tKey and MIRROR_GRADIENTS[tKey] or nil
+    local r1, g1, b1, r2, g2, b2
+    if grad then
+        r1, g1, b1, r2, g2, b2 = grad[1], grad[2], grad[3], grad[4], grad[5], grad[6]
+    else
+        r1, g1, b1, r2, g2, b2 = ST.GetClassGradient()
+    end
+
+    if not rec.bg then
+        local bg = sb:CreateTexture(nil, "BACKGROUND", nil, -6)
+        bg:SetAllPoints(sb)
+        bg:SetTexture(ST.TEX.FLAT)
+        rec.bg = bg
+    end
+    rec.bg:SetVertexColor(r1 * 0.14 + 0.05, g1 * 0.14 + 0.05, b1 * 0.14 + 0.07, 0.56)
+    rec.bg:Show()
+
+    if not rec.sheen then
+        local sh = sb:CreateTexture(nil, "OVERLAY", nil, 2)
+        ST.Hairline(sh)
+        sh:SetPoint("TOPLEFT", sb, "TOPLEFT", 2, -1)
+        sh:SetPoint("TOPRIGHT", sb, "TOPRIGHT", -2, -1)
+        sh:SetColorTexture(1, 1, 1, 0.16)
+        rec.sheen = sh
+    end
+    rec.sheen:Show()
+
+    ST.ClearRoundedMask(sb)
+    if rad > 0 then
+        ST.MaskTexture(sb, rec.bg, rad)
+        local fillTex = sb.GetStatusBarTexture and sb:GetStatusBarTexture() or nil
+        if fillTex then ST.MaskTexture(sb, fillTex, rad) end
+        ST.MaskTexture(sb, rec.sheen, rad)
+        ST.ApplyRoundedBorder(sb, rad, 0.05, 0.06, 0.09, 0.88, 6)
+    end
+    ST.ApplyBarGradient(sb, r1, g1, b1, r2, g2, b2, 0.98, false)
+
+    if M and M.AttachBarLivingFlow then
+        if not rec.flow then
+            rec.flow = M.AttachBarLivingFlow(sb, sb, {
+                reverse = false, period = 2.8, peakAlpha = 0.26, softAlpha = 0.14, depthAlpha = 0.20,
+            })
+        end
+        if rec.flow and rec.flow.SetEnabled then
+            rec.flow:SetEnabled(true, rad)
+        end
+    end
+
+    -- 统一文字排版（HarmonyOS Sans + 柔和投影，无厚重黑描边）
+    local txt = timerFrame.Text or (timerFrame.GetName and timerFrame:GetName() and _G[timerFrame:GetName() .. "Text"])
+    if not txt and sb.GetRegions then
+        for _, reg in ipairs({ sb:GetRegions() }) do
+            if reg and reg.GetObjectType and reg:GetObjectType() == "FontString" then
+                txt = reg
+                break
+            end
+        end
+    end
+    if txt and ST.ApplyText then
+        ST.ApplyText(txt, 11, 0.98, 0.99, 1.00, 1)
+        if txt.ClearAllPoints then
+            txt:ClearAllPoints()
+            txt:SetPoint("CENTER", sb, "CENTER", 0, 0)
+        end
+    end
+end
+
+local function SkinMirrorTimers()
+    local mtc = _G.MirrorTimerContainer
+    if mtc then
+        if not mirrorHooked and type(mtc.SetupTimer) == "function" then
+            mirrorHooked = true
+            _G.hooksecurefunc(mtc, "SetupTimer", function(self, timer)
+                if type(self.mirrorTimers) == "table" then
+                    for _, tf in ipairs(self.mirrorTimers) do
+                        SkinOneMirrorTimer(tf, tf.timer or timer)
+                    end
+                end
+            end)
+        end
+        if type(mtc.mirrorTimers) == "table" then
+            for _, tf in ipairs(mtc.mirrorTimers) do
+                SkinOneMirrorTimer(tf, tf.timer)
+            end
+        end
+    end
+    for i = 1, 3 do
+        local legacy = _G["MirrorTimer" .. i]
+        if legacy then SkinOneMirrorTimer(legacy, legacy.timer) end
+        local tt = _G["TimerTrackerTimer" .. i]
+        if tt then SkinOneMirrorTimer(tt, "COUNTDOWN") end
+    end
+end
+
 local function ApplyEUIBuiltinHUDSkinsOnce()
     local db = mod:GetDB()
     if not (mod._active and db.modernBlizzHUD ~= false) then return end
@@ -966,15 +1178,9 @@ local function ApplyEUIBuiltinHUDSkinsOnce()
     local euiDB = _G.EllesmereUIDB
     if type(euiDB) ~= "table" then return end
     db.hudSkinSeeded = true
-    -- 补齐 EUI 内置但默认关闭的两项现代 HUD 皮肤：额外技能钮 + 呼吸/疲劳/假死条
+    -- 补齐 EUI 内置额外技能钮；呼吸/疲劳条由 kkowoUI 直接接管为圆角流光玻璃风格，不再开启 EUI 白方框
     if euiDB.reskinExtraActionButton == nil then
         euiDB.reskinExtraActionButton = true
-    end
-    if euiDB.reskinTimerBars == nil then
-        euiDB.reskinTimerBars = true
-    end
-    if euiDB.timerBarsBorderTexture == "pixels-textured" then
-        euiDB.timerBarsBorderTexture = "solid"
     end
 end
 
@@ -1237,6 +1443,8 @@ MC.SkinGhostFrame = SkinGhostFrame
 MC.StripZoneAbilityStyle = StripZoneAbilityStyle
 MC.ApplyBlizzDurabilityVisibility = ApplyBlizzDurabilityVisibility
 MC.ApplyEUIBuiltinHUDSkinsOnce = ApplyEUIBuiltinHUDSkinsOnce
+MC.SkinMirrorTimers = SkinMirrorTimers
+MC.SkinOneMirrorTimer = SkinOneMirrorTimer
 MC.ApplyFlightTimerDedup = ApplyFlightTimerDedup
 MC.ApplyQuestieTownsfolkDedup = ApplyQuestieTownsfolkDedup
 MC.RestoreQuestieTownsfolkDedup = RestoreQuestieTownsfolkDedup

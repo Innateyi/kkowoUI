@@ -8,8 +8,8 @@ if not F then return end
 local CH = F._CoreHUD
 if not CH then return end
 
-local ipairs, math_floor, math_max, math_min, pairs, pcall, select, tostring, type =
-    ipairs, math.floor, math.max, math.min, pairs, pcall, select, tostring, type
+local ipairs, math_abs, math_floor, math_max, math_min, pairs, pcall, select, tostring, type =
+    ipairs, math.abs, math.floor, math.max, math.min, pairs, pcall, select, tostring, type
 local CreateFrame = CreateFrame
 local GetTime = GetTime
 local C_Timer = C_Timer
@@ -277,6 +277,10 @@ local function ManaRegenIdle()
     if mrState.overlay then
         mrState.overlay:Hide()
     end
+    local mt = CH.coreFrame and CH.coreFrame._manaTopWing
+    if mt then
+        mt:Hide()
+    end
 end
 
 local function UpdateManaRegenFullGate()
@@ -332,10 +336,28 @@ local function ArmManaRegenOverlay()
     end
     ApplyManaRegenSparkTint()
     ov:Show()
+    local imm = _G.Enum and _G.Enum.StatusBarInterpolation and _G.Enum.StatusBarInterpolation.Immediate or nil
+    local elapsedDir = _G.Enum and _G.Enum.StatusBarTimerDirection and _G.Enum.StatusBarTimerDirection.ElapsedTime or nil
     if mrState.durObj and type(ov.SetTimerDuration) == "function" then
-        local imm = _G.Enum and _G.Enum.StatusBarInterpolation and _G.Enum.StatusBarInterpolation.Immediate or nil
-        local elapsedDir = _G.Enum and _G.Enum.StatusBarTimerDirection and _G.Enum.StatusBarTimerDirection.ElapsedTime or nil
         pcall(ov.SetTimerDuration, ov, mrState.durObj, imm, elapsedDir)
+    end
+    -- 同步驱动蓝条上方右侧「5秒规则 / 2秒回蓝节拍」对称指示条（0 OnUpdate，满蓝或停用自动隐藏）
+    local mt = CH.coreFrame and CH.coreFrame._manaTopWing
+    if mt and mt._isManaTopMode and mt._bar then
+        if mrState.inWindow then
+            ApplyCachedBarGradient(mt._bar, 0.72, 0.48, 0.92, 0.96, 0.78, 1.00, 0.96, false)
+        else
+            ApplyCachedBarGradient(mt._bar, 0.22, 0.62, 0.94, 0.56, 0.96, 1.00, 0.96, false)
+        end
+        mt:Show()
+        if mrState.durObj and type(mt._bar.SetTimerDuration) == "function" then
+            pcall(mt._bar.SetTimerDuration, mt._bar, mrState.durObj, imm, elapsedDir)
+        else
+            mt._bar:SetMinMaxValues(0, 1)
+            mt._bar:SetValue(mrState.inWindow and 0.65 or 0.85)
+        end
+    elseif mt then
+        mt:Hide()
     end
 end
 
@@ -652,12 +674,19 @@ local function UpdateTargetOfTarget(instant)
     if not (CH.topTargetFrame and CH.topTargetFrame._totBar) then return end
     local tot = CH.topTargetFrame._totBar
     if not UnitExistsSafe("targettarget") then
+        local wasShown = tot:IsShown()
         tot._nameText:SetText("")
         tot:Hide()
+        if wasShown and CH.UpdateTargetAuraWidth then
+            CH.UpdateTargetAuraWidth(false)
+        end
         return
     end
     local wasShown = tot:IsShown()
     tot:Show()
+    if (not wasShown) and CH.UpdateTargetAuraWidth then
+        CH.UpdateTargetAuraWidth(true)
+    end
     local hp = _G.UnitHealth and _G.UnitHealth("targettarget")
     if type(hp) == "nil" then hp = 0 end
     local mx = _G.UnitHealthMax and _G.UnitHealthMax("targettarget")
@@ -668,13 +697,14 @@ local function UpdateTargetOfTarget(instant)
     local rawName = _G.UnitName and _G.UnitName("targettarget")
     local nm = F.PlainString(rawName, nil)
     if nm then
-        tot._nameText:SetText(nm)
+        tot._nameText:SetText("▸ " .. nm)
     elseif type(rawName) ~= "nil" then
-        pcall(tot._nameText.SetText, tot._nameText, rawName)
+        pcall(tot._nameText.SetFormattedText, tot._nameText, "▸ %s", rawName)
     else
         tot._nameText:SetText("")
     end
-    tot._nameText:SetTextColor(CH.UnitNameColor("targettarget", 0.90, 0.92, 0.96))
+    -- 胶囊内文字叠加在渐变血条上，用高对比度纯白 + 柔和阴影确保任何职业色下清晰可读
+    tot._nameText:SetTextColor(0.98, 0.99, 1.00, 1)
 end
 
 local function UpdateTopTargetHUD(instant, isTargetSwitch)
@@ -737,8 +767,11 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
             local pr1, pg1, pb1, pr2, pg2, pb2 = ST.GetPowerGradient(pType)
             ApplyCachedBarGradient(ppBar, pr1, pg1, pb1, pr2, pg2, pb2, 0.98, false)
 
-            local _, _, tgtMode = ResolveWingTextModes()
-            SetHealthText(CH.topTargetFrame._hpText, "target", tgtMode)
+            -- 目标血条固定现代双区排版：正中间显示当前血量数字，最右侧独立显示百分比（12.1 机密值全兼容）
+            SetHealthText(CH.topTargetFrame._hpText, "target", "num")
+            if CH.topTargetFrame._hpPctText then
+                SetHealthText(CH.topTargetFrame._hpPctText, "target", "pct")
+            end
             local rawName = _G.UnitName and _G.UnitName("target")
             local tName = F.PlainString(rawName, nil)
             local tLvl = _G.UnitLevel and F.PlainNumber(_G.UnitLevel("target"), nil)
@@ -924,15 +957,17 @@ end
 -- 不删除注册、不改 EUI 设置；关掉 kkowo 对应模块或打开「保留原始 EUI」就自动恢复。
 local EUI_UNLOCK_SUPPRESS_KEYS = {
     player = true, pet = true, target = true, targettarget = true,
+    target_castbar = true,
     XPBar = true, RepBar = true, ERB_ClassResource = true,
 }
 
 local function IsEUIUnitReplacedByKkowo(key)
-    if not (mod._active and mod:GetDB().keepOriginalEUI ~= true) then return false end
     local db = mod:GetDB()
+    if db.suppressExtraUnlockFrames == false then return false end
+    if not (mod._active and db.keepOriginalEUI ~= true) then return false end
     if key == "player" then return db.showCoreHUD ~= false end
     if key == "pet" then return db.showPetFrame ~= false end
-    if key == "target" or key == "targettarget" then return db.enableTopTarget ~= false end
+    if key == "target" or key == "targettarget" or key == "target_castbar" then return db.enableTopTarget ~= false end
     if key == "XPBar" or key == "RepBar" then
         local xp = F.Modules and F.Modules.Get and F.Modules.Get("xpBar")
         return (xp and xp._active == true) and true or false
@@ -943,16 +978,43 @@ local function IsEUIUnitReplacedByKkowo(key)
     return false
 end
 
+local function IsInactiveEUIPlaceholder(key, elem)
+    local db = mod:GetDB()
+    if db.suppressExtraUnlockFrames == false or db.keepOriginalEUI == true then return false end
+    if type(key) ~= "string" then return false end
+    -- 未启用的 Boss 占位或空 CDM 占位条仅在未配置任何法术且当前无实体时压制
+    if key == "boss" then
+        local EUI = _G.EllesmereUI
+        local ns = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIUnitFrames
+        local prof = ns and ns.db and ns.db.profile
+        if prof and type(prof.boss) == "table" and prof.boss.enabled == false then
+            return true
+        end
+    end
+    if key:sub(1, 4) == "CDM_" then
+        local barKey = key:sub(5)
+        local EUI = _G.EllesmereUI
+        local cdmNS = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUICooldownManager
+        local barDataByKey = cdmNS and (cdmNS.barDataByKey or (cdmNS._internals and cdmNS._internals.barDataByKey))
+        local bd = type(barDataByKey) == "table" and barDataByKey[barKey] or nil
+        if type(bd) == "table" and bd.enabled == false then
+            return true
+        end
+    end
+    return false
+end
+
 InstallEUIUnlockSuppression = function()
     local EUI = _G.EllesmereUI
     local elems = EUI and EUI._unlockRegisteredElements
     if type(elems) ~= "table" then return end
-    for key in pairs(EUI_UNLOCK_SUPPRESS_KEYS) do
-        local elem = elems[key]
-        if type(elem) == "table" and not elem._kkUnlockSuppressed then
+    for key, elem in pairs(elems) do
+        if type(elem) == "table" and not elem._kkUnlockSuppressed
+            and (EUI_UNLOCK_SUPPRESS_KEYS[key] or key == "boss" or (type(key) == "string" and key:sub(1, 4) == "CDM_")) then
             local orig = elem.isHidden
             elem.isHidden = function(k)
-                if IsEUIUnitReplacedByKkowo(key) then return true end
+                if EUI_UNLOCK_SUPPRESS_KEYS[key] and IsEUIUnitReplacedByKkowo(key) then return true end
+                if IsInactiveEUIPlaceholder(key, elem) then return true end
                 if type(orig) == "function" then return orig(k) end
                 return false
             end
@@ -1084,7 +1146,7 @@ local function ClickRegionsFor(key)
         return CH.topTargetFrame
     elseif key == "targettarget" then
         if CH.topTargetFrame and CH.topTargetFrame._totBar then
-            return CH.topTargetFrame._totBar, CH.topTargetFrame._totBar._nameText
+            return CH.topTargetFrame._totBar
         end
     end
     return nil
@@ -1218,6 +1280,122 @@ CH.SyncClickLayers = function()
     end)
 end
 
+local function ScalePx(base, factor, minV)
+    local v = math_floor(base * factor + 0.5)
+    if minV and v < minV then v = minV end
+    return v
+end
+
+local function ResolveGroupScale(db, key)
+    local raw = F.PlainNumber(db[key], nil)
+    if raw == nil then
+        raw = F.PlainNumber(db.scale, 1.0) or 1.0
+    end
+    return math_max(0.70, math_min(1.60, raw))
+end
+
+local function ApplyTargetGeometry(forceStyle)
+    local f = CH.topTargetFrame
+    if not f then return end
+    local db = mod:GetDB()
+    local userTS = ResolveGroupScale(db, "targetScale")
+    local preset = (CH.GetTargetBarScale and CH.GetTargetBarScale("target")) or 1
+    -- 解除旧版 320/256=1.25 死上限：Boss 相对放大倍率与用户独立缩放自由叠加（最高保护 2.0x）
+    local ts = math_max(0.70, math_min(2.00, userTS * preset))
+    local prevTS = f._kkTargetScale
+    if not forceStyle and prevTS and math_abs(prevTS - ts) < 0.005 then
+        return
+    end
+    f._kkTargetScale = ts
+
+    -- 真·无损几何等比缩放：框体本身锁 SetScale(1)，按倍率重算全部像素尺寸与重采样字号
+    f:SetScale(1)
+    local tW = ScalePx(256, ts, 160)
+    local tHpH = ScalePx(18, ts, 12)
+    local tPpH = ScalePx(4, ts, 3)
+    local tGap = ScalePx(2, ts, 1)
+    local tNameFont = math_max(9, math_min(20, ScalePx(11, ts, 9)))
+    local tHpFont = math_max(9, math_min(20, ScalePx(11, ts, 9)))
+    local tPctFont = math_max(8, math_min(18, ScalePx(10, ts, 8)))
+    local tTotFont = math_max(8, math_min(16, ScalePx(10, ts, 8)))
+    local tPortSz = ScalePx(34, ts, 22)
+    local tTotW = ScalePx(98, ts, 68)
+    local tTotH = ScalePx(14, ts, 10)
+    local tTotalH = tHpH + tPpH + tGap + tNameFont + ScalePx(7, ts, 5)
+
+    f:SetSize(tW, tTotalH)
+    f._ppBar:SetSize(tW, tPpH)
+    f._hpBar:SetSize(tW, tHpH)
+    f._hpBar:ClearAllPoints()
+    f._hpBar:SetPoint("BOTTOMLEFT", f._ppBar, "TOPLEFT", 0, tGap)
+
+    if f._portrait then
+        f._portrait:SetSize(tPortSz, tPortSz)
+        f._portrait:ClearAllPoints()
+        f._portrait:SetPoint("RIGHT", f._hpBar, "LEFT", ScalePx(4, ts, 2), 0)
+    end
+
+    f._hpText:ClearAllPoints()
+    f._nameText:ClearAllPoints()
+    ST.ApplyText(f._hpText, tHpFont, 0.98, 0.99, 1.00, 1)
+    ST.ApplyText(f._nameText, tNameFont, 0.98, 0.99, 1.00, 1)
+    local pctPad = ScalePx(8, ts, 5)
+    local pctW = ScalePx(52, ts, 36)
+    f._hpText:SetPoint("CENTER", f._hpBar, "CENTER", 0, 0)
+    f._hpText:SetWidth(math_max(60, tW - (pctW + pctPad) * 2))
+    f._hpText:SetJustifyH("CENTER")
+    if f._hpPctText then
+        f._hpPctText:ClearAllPoints()
+        ST.ApplyText(f._hpPctText, tPctFont, 0.94, 0.96, 1.00, 0.96)
+        f._hpPctText:SetPoint("RIGHT", f._hpBar, "RIGHT", -pctPad, 0)
+        f._hpPctText:SetWidth(pctW)
+        f._hpPctText:SetJustifyH("RIGHT")
+    end
+    f._nameText:SetPoint("BOTTOM", f._hpBar, "TOP", 0, tGap)
+    f._nameText:SetWidth(math_max(100, tW - 12))
+    f._nameText:SetJustifyH("CENTER")
+
+    if f._totBar then
+        f._totBar:SetSize(tTotW, tTotH)
+        f._totBar:ClearAllPoints()
+        f._totBar:SetPoint("TOPRIGHT", f._ppBar, "BOTTOMRIGHT", ScalePx(14, ts, 6), -ScalePx(5, ts, 3))
+        if f._totBar._nameText then
+            ST.ApplyText(f._totBar._nameText, tTotFont, 0.98, 0.99, 1.00, 1)
+        end
+    end
+
+    if f._auraHost then
+        f._auraHost:ClearAllPoints()
+        f._auraHost:SetPoint("TOPLEFT", f._ppBar, "BOTTOMLEFT", 0, -ScalePx(6, ts, 4))
+        f._auraHost:SetHeight(ScalePx(52, ts, 36))
+        if CH.UpdateTargetAuraWidth then
+            CH.UpdateTargetAuraWidth(f._totBar and f._totBar:IsShown() == true)
+        else
+            f._auraHost:SetWidth(tW)
+        end
+    end
+
+    local tr1, tg1, tb1, tr2, tg2, tb2 = ST.GetUnitGradient("target")
+    if f._hpBar._flow then f._hpBar._flow._enabled = true end
+    ApplyWingStyle(f._hpBar, tr1, tg1, tb1, tr2, tg2, tb2, GetBarRadius(tHpH))
+    local tpt = _G.UnitPowerType and F.PlainNumber(_G.UnitPowerType("target"), 0) or 0
+    local tpr1, tpg1, tpb1, tpr2, tpg2, tpb2 = ST.GetPowerGradient(tpt)
+    if f._ppBar._flow then f._ppBar._flow._enabled = true end
+    ApplyWingStyle(f._ppBar, tpr1, tpg1, tpb1, tpr2, tpg2, tpb2, GetBarRadius(tPpH))
+    local totr1, totg1, totb1, totr2, totg2, totb2 = ST.GetUnitGradient("targettarget")
+    if f._totBar._flow then f._totBar._flow._enabled = true end
+    ApplyWingStyle(f._totBar, totr1, totg1, totb1, totr2, totg2, totb2, GetBarRadius(tTotH))
+    if f._hpBar._trail then
+        f._hpBar._trail:SetDelay(db.trailDelay or 0.16)
+        f._hpBar._trail:SyncAnchor()
+    end
+    if f._hpBar._spark then f._hpBar._spark:SyncAnchor() end
+    f._hpBar._bar._kkGradCache = nil
+    f._ppBar._bar._kkGradCache = nil
+    f._totBar._bar._kkGradCache = nil
+end
+CH.ApplyTargetGeometry = ApplyTargetGeometry
+
 local function ApplyLayoutAndTheme()
     local db = mod:GetDB()
     local insideBars = (db.textInsideBars ~= false)
@@ -1225,31 +1403,38 @@ local function ApplyLayoutAndTheme()
         local show = mod._active and db.showCoreHUD ~= false
         CH.coreFrame:SetShown(show)
         if show then
-            local wingW = math_max(90, math_min(200, F.PlainNumber(db.wingWidth, 136) or 136))
-            local barH = math_max(12, math_min(26, F.PlainNumber(db.barHeight, 18) or 18))
-            local orbSz = math_max(34, math_min(58, F.PlainNumber(db.orbSize, 44) or 44))
-            local sc = math_max(0.7, math_min(1.4, F.PlainNumber(db.scale, 1.0) or 1.0))
+            local ws = ResolveGroupScale(db, "wingsScale")
+            local baseWingW = math_max(90, math_min(200, F.PlainNumber(db.wingWidth, 136) or 136))
+            local baseBarH = math_max(12, math_min(26, F.PlainNumber(db.barHeight, 18) or 18))
+            local baseOrbSz = math_max(34, math_min(58, F.PlainNumber(db.orbSize, 44) or 44))
+            local wingW = ScalePx(baseWingW, ws, 70)
+            local barH = ScalePx(baseBarH, ws, 10)
+            local orbSz = ScalePx(baseOrbSz, ws, 26)
+            local upperH = ScalePx(5, ws, 4)
 
             local orbHalfGap = math_floor(orbSz * 0.34)
-            CH.coreFrame:SetScale(sc)
-            CH.coreFrame:SetSize(wingW * 2 + orbHalfGap * 2, math_max(orbSz + 6, barH + (insideBars and 22 or 34)))
+            -- 真·无损几何缩放：核心双翼框体锁 SetScale(1.0)，绝不做模糊光栅拉伸
+            CH.coreFrame:SetScale(1)
+            CH.coreFrame:SetSize(wingW * 2 + orbHalfGap * 2, math_max(orbSz + 6, barH + ScalePx(insideBars and 22 or 34, ws, 18)))
             CH.coreFrame._hpWing:SetSize(wingW, barH)
             CH.coreFrame._ppWing:SetSize(wingW, barH)
+            local wingY = -ScalePx(6, ws, 4)
             CH.coreFrame._hpWing:ClearAllPoints()
-            CH.coreFrame._hpWing:SetPoint("RIGHT", CH.coreFrame, "CENTER", -orbHalfGap, -6)
+            CH.coreFrame._hpWing:SetPoint("RIGHT", CH.coreFrame, "CENTER", -orbHalfGap, wingY)
             CH.coreFrame._ppWing:ClearAllPoints()
-            CH.coreFrame._ppWing:SetPoint("LEFT", CH.coreFrame, "CENTER", orbHalfGap, -6)
+            CH.coreFrame._ppWing:SetPoint("LEFT", CH.coreFrame, "CENTER", orbHalfGap, wingY)
 
-            -- 数值文字位置：默认紧贴中央图标两侧内嵌到血/蓝条内部（支持条内居中与外侧两端，以及条外上方）
+            -- 数值文字位置：按真实几何倍率重采样字号，放大 1.6x 依然刀锋锐利
             local showOrb = (db.showOrb ~= false)
             local orbOverlap = showOrb and math_max(0, math_floor(orbSz * 0.5 + 0.5) - orbHalfGap) or 0
-            local innerPad = orbOverlap + (showOrb and 7 or 8)
-            local outerPad = 8
+            local innerPad = orbOverlap + ScalePx(showOrb and 7 or 8, ws, 5)
+            local outerPad = ScalePx(8, ws, 5)
             local textAnchor = db.wingTextAnchor or "inner"
             local availW = math_max(48, wingW - innerPad - outerPad)
             local centerShift = math_floor(orbOverlap * 0.5)
 
-            local inFontSz = math_max(9, math_min(12, math_floor(barH - 7)))
+            local inFontSz = math_max(9, math_min(20, math_floor(barH * 0.62 + 0.5)))
+            local outFontSz = math_max(10, math_min(22, ScalePx(12, ws, 10)))
             CH.coreFrame._hpText:ClearAllPoints()
             CH.coreFrame._ppText:ClearAllPoints()
             if insideBars then
@@ -1274,39 +1459,47 @@ local function ApplyLayoutAndTheme()
                     CH.coreFrame._ppText:SetPoint("LEFT", CH.coreFrame._ppWing, "LEFT", innerPad, 0)
                 end
             else
-                ST.ApplyText(CH.coreFrame._hpText, 12, 0.96, 0.97, 0.99, 1)
-                ST.ApplyText(CH.coreFrame._ppText, 12, 0.94, 0.96, 0.99, 1)
+                ST.ApplyText(CH.coreFrame._hpText, outFontSz, 0.96, 0.97, 0.99, 1)
+                ST.ApplyText(CH.coreFrame._ppText, outFontSz, 0.94, 0.96, 0.99, 1)
                 CH.coreFrame._hpText:SetWidth(0)
                 CH.coreFrame._ppText:SetWidth(0)
+                local outY = ScalePx(9, ws, 6)
                 if textAnchor == "outer" then
                     CH.coreFrame._hpText:SetJustifyH("LEFT")
                     CH.coreFrame._ppText:SetJustifyH("RIGHT")
-                    CH.coreFrame._hpText:SetPoint("BOTTOMLEFT", CH.coreFrame._hpWing, "TOPLEFT", 2, 9)
-                    CH.coreFrame._ppText:SetPoint("BOTTOMRIGHT", CH.coreFrame._ppWing, "TOPRIGHT", -2, 9)
+                    CH.coreFrame._hpText:SetPoint("BOTTOMLEFT", CH.coreFrame._hpWing, "TOPLEFT", 2, outY)
+                    CH.coreFrame._ppText:SetPoint("BOTTOMRIGHT", CH.coreFrame._ppWing, "TOPRIGHT", -2, outY)
                 elseif textAnchor == "center" then
                     CH.coreFrame._hpText:SetJustifyH("CENTER")
                     CH.coreFrame._ppText:SetJustifyH("CENTER")
-                    CH.coreFrame._hpText:SetPoint("BOTTOM", CH.coreFrame._hpWing, "TOP", -centerShift, 9)
-                    CH.coreFrame._ppText:SetPoint("BOTTOM", CH.coreFrame._ppWing, "TOP", centerShift, 9)
+                    CH.coreFrame._hpText:SetPoint("BOTTOM", CH.coreFrame._hpWing, "TOP", -centerShift, outY)
+                    CH.coreFrame._ppText:SetPoint("BOTTOM", CH.coreFrame._ppWing, "TOP", centerShift, outY)
                 else
                     CH.coreFrame._hpText:SetJustifyH("RIGHT")
                     CH.coreFrame._ppText:SetJustifyH("LEFT")
-                    CH.coreFrame._hpText:SetPoint("BOTTOMRIGHT", CH.coreFrame._hpWing, "TOPRIGHT", -innerPad, 9)
-                    CH.coreFrame._ppText:SetPoint("BOTTOMLEFT", CH.coreFrame._ppWing, "TOPLEFT", innerPad, 9)
+                    CH.coreFrame._hpText:SetPoint("BOTTOMRIGHT", CH.coreFrame._hpWing, "TOPRIGHT", -innerPad, outY)
+                    CH.coreFrame._ppText:SetPoint("BOTTOMLEFT", CH.coreFrame._ppWing, "TOPLEFT", innerPad, outY)
                 end
             end
 
-            CH.coreFrame._swingWing:SetSize(wingW - 4, 5)
-            CH.coreFrame._swingWing:SetShown(db.showUpperSwing ~= false)
-            if CH.coreFrame._rightTopGroove then
-                CH.coreFrame._rightTopGroove:SetSize(wingW - 4, 5)
-                ApplyWingStyle(CH.coreFrame._rightTopGroove, 0.04, 0.045, 0.06, 0.04, 0.045, 0.06, GetBarRadius(5))
+            local upperW = math_max(40, wingW - 4)
+            CH.coreFrame._swingWing:SetSize(upperW, upperH)
+            if db.showUpperSwing == false then
+                CH.coreFrame._swingWing:Hide()
             end
-            CH.coreFrame._classPips:SetSize(wingW - 4, 5)
-            CH.coreFrame._ohWing:SetSize(wingW - 4, 5)
+            if CH.coreFrame._rightTopGroove then
+                CH.coreFrame._rightTopGroove:SetSize(upperW, upperH)
+                CH.coreFrame._rightTopGroove:Hide()
+            end
+            if CH.coreFrame._manaTopWing then
+                CH.coreFrame._manaTopWing:SetSize(upperW, upperH)
+                ApplyWingStyle(CH.coreFrame._manaTopWing, 0.22, 0.62, 0.94, 0.56, 0.96, 1.00, GetBarRadius(upperH))
+            end
+            CH.coreFrame._classPips:SetSize(upperW, upperH)
+            CH.coreFrame._ohWing:SetSize(upperW, upperH)
             CH.coreFrame._orb:SetSize(orbSz, orbSz)
             if CH.coreFrame._orb._halo then
-                CH.coreFrame._orb._halo:SetSize(orbSz * 1.95, orbSz * 1.95)
+                CH.coreFrame._orb._halo:SetSize(orbSz * 1.55, orbSz * 1.55)
             end
 
             local r1, g1, b1, r2, g2, b2 = ST.GetClassGradient()
@@ -1329,11 +1522,11 @@ local function ApplyLayoutAndTheme()
             if CH.coreFrame._ppWing._spark then CH.coreFrame._ppWing._spark:SyncAnchor() end
             SyncManaRegenSpark(pType)
 
-            ApplyWingStyle(CH.coreFrame._swingWing, r1 * 0.85, g1 * 0.85, b1 * 0.85, r2, g2, b2, GetBarRadius(5))
+            ApplyWingStyle(CH.coreFrame._swingWing, r1 * 0.85, g1 * 0.85, b1 * 0.85, r2, g2, b2, GetBarRadius(upperH))
             CH.coreFrame._swingWing._lastColorKey = "class"
-            ApplyWingStyle(CH.coreFrame._ohWing, r1 * 0.72, g1 * 0.72, b1 * 0.72, r2 * 0.9, g2 * 0.9, b2 * 0.9, GetBarRadius(5))
+            ApplyWingStyle(CH.coreFrame._ohWing, r1 * 0.72, g1 * 0.72, b1 * 0.72, r2 * 0.9, g2 * 0.9, b2 * 0.9, GetBarRadius(upperH))
             if CH.coreFrame._orb._ring then
-                CH.coreFrame._orb._ring:SetVertexColor(r1 * 0.45 + 0.08, g1 * 0.45 + 0.08, b1 * 0.45 + 0.08, 0.96)
+                CH.coreFrame._orb._ring:SetVertexColor(0.08, 0.10, 0.14, 0.96)
             end
 
             if CH.coreFrame._orb._cd and CH.coreFrame._orb._cd.SetSwipeColor then
@@ -1362,24 +1555,32 @@ local function ApplyLayoutAndTheme()
     end
 
     if CH.petFrame then
-        local pScale = CH.GetHUDScale and CH.GetHUDScale(156, 190, db.scale)
-            or math_max(0.7, math_min(1.4, F.PlainNumber(db.scale, 1.0) or 1.0))
-        CH.petFrame:SetScale(pScale)
-        local pHpH = 16
-        local pPpH = 4
-        CH.petFrame:SetSize(156, 42)
-        CH.petFrame._hpBar:SetSize(130, pHpH)
-        CH.petFrame._ppBar:SetSize(130, pPpH)
+        local ps = ResolveGroupScale(db, "petScale")
+        -- 真·无损几何等比缩放：宠物框体锁 SetScale(1.0)，同步重算宽高、头像与字号
+        CH.petFrame:SetScale(1)
+        local pW = ScalePx(156, ps, 110)
+        local pBarW = ScalePx(130, ps, 90)
+        local pHpH = ScalePx(16, ps, 11)
+        local pPpH = ScalePx(4, ps, 3)
+        local pFont = math_max(9, math_min(18, ScalePx(10, ps, 9)))
+        local pTotalH = ScalePx(42, ps, 30)
+        CH.petFrame:SetSize(pW, pTotalH)
+        CH.petFrame._hpBar:SetSize(pBarW, pHpH)
+        CH.petFrame._ppBar:SetSize(pBarW, pPpH)
+        if CH.petFrame._happyBtn then
+            local hSz = ScalePx(22, ps, 16)
+            CH.petFrame._happyBtn:SetSize(hSz, hSz)
+        end
         CH.petFrame._nameText:ClearAllPoints()
         CH.petFrame._hpText:ClearAllPoints()
-        -- 统一版式：名字居中在血条上方，血量数字居中压在血条内（不再跟随「文字在条内」开关左右分列）
-        ST.ApplyText(CH.petFrame._nameText, 10, 0.96, 0.98, 1.00, 1)
-        ST.ApplyText(CH.petFrame._hpText, 10, 0.96, 0.98, 1.00, 1)
-        CH.petFrame._nameText:SetPoint("BOTTOM", CH.petFrame._hpBar, "TOP", 0, 2)
-        CH.petFrame._nameText:SetWidth(126)
+        -- 统一版式：名字居中在血条上方，血量数字居中压在血条内
+        ST.ApplyText(CH.petFrame._nameText, pFont, 0.96, 0.98, 1.00, 1)
+        ST.ApplyText(CH.petFrame._hpText, pFont, 0.96, 0.98, 1.00, 1)
+        CH.petFrame._nameText:SetPoint("BOTTOM", CH.petFrame._hpBar, "TOP", 0, ScalePx(2, ps, 1))
+        CH.petFrame._nameText:SetWidth(math_max(72, pBarW - 4))
         CH.petFrame._nameText:SetJustifyH("CENTER")
         CH.petFrame._hpText:SetPoint("CENTER", CH.petFrame._hpBar, "CENTER", 0, 0)
-        CH.petFrame._hpText:SetWidth(126)
+        CH.petFrame._hpText:SetWidth(math_max(72, pBarW - 4))
         CH.petFrame._hpText:SetJustifyH("CENTER")
         local r1, g1, b1, r2, g2, b2 = ST.GetClassGradient()
         if CH.petFrame._hpBar._flow then CH.petFrame._hpBar._flow._enabled = true end
@@ -1388,46 +1589,16 @@ local function ApplyLayoutAndTheme()
         local pr1, pg1, pb1, pr2, pg2, pb2 = ST.GetPowerGradient(pt)
         if CH.petFrame._ppBar._flow then CH.petFrame._ppBar._flow._enabled = true end
         ApplyWingStyle(CH.petFrame._ppBar, pr1, pg1, pb1, pr2, pg2, pb2, GetBarRadius(pPpH))
-        if CH.petFrame._hpBar._trail then CH.petFrame._hpBar._trail:SetDelay(db.trailDelay or 0.16) end
+        if CH.petFrame._hpBar._trail then
+            CH.petFrame._hpBar._trail:SetDelay(db.trailDelay or 0.16)
+            CH.petFrame._hpBar._trail:SyncAnchor()
+        end
         CH.petFrame._hpBar._bar._kkGradCache = nil
         CH.petFrame._ppBar._bar._kkGradCache = nil
         UpdatePetHUD(true)
     end
     if CH.topTargetFrame then
-        local tScale = CH.GetHUDScale and CH.GetHUDScale(256, 320, db.scale)
-            or math_max(0.7, math_min(1.4, F.PlainNumber(db.scale, 1.0) or 1.0))
-        local preset = CH.GetTargetBarScale and CH.GetTargetBarScale("target") or 1
-        tScale = math_min(tScale * preset, 320 / 256)
-        CH.topTargetFrame:SetScale(tScale)
-        local tHpH = 18
-        CH.topTargetFrame:SetSize(256, 42)
-        CH.topTargetFrame._hpBar:SetSize(256, tHpH)
-        CH.topTargetFrame._hpText:ClearAllPoints()
-        CH.topTargetFrame._nameText:ClearAllPoints()
-        -- 统一版式：名字居中在血条上方，血量数字居中压在血条内；头像在左侧外挂
-        ST.ApplyText(CH.topTargetFrame._hpText, 11, 0.98, 0.99, 1.00, 1)
-        ST.ApplyText(CH.topTargetFrame._nameText, 11, 0.98, 0.99, 1.00, 1)
-        CH.topTargetFrame._hpText:SetPoint("CENTER", CH.topTargetFrame._hpBar, "CENTER", 0, 0)
-        CH.topTargetFrame._hpText:SetWidth(240)
-        CH.topTargetFrame._hpText:SetJustifyH("CENTER")
-        CH.topTargetFrame._nameText:SetPoint("BOTTOM", CH.topTargetFrame._hpBar, "TOP", 0, 2)
-        CH.topTargetFrame._nameText:SetWidth(240)
-        CH.topTargetFrame._nameText:SetJustifyH("CENTER")
-        local tr1, tg1, tb1, tr2, tg2, tb2 = ST.GetUnitGradient("target")
-        if CH.topTargetFrame._hpBar._flow then CH.topTargetFrame._hpBar._flow._enabled = true end
-        ApplyWingStyle(CH.topTargetFrame._hpBar, tr1, tg1, tb1, tr2, tg2, tb2, GetBarRadius(tHpH))
-        local tpt = _G.UnitPowerType and F.PlainNumber(_G.UnitPowerType("target"), 0) or 0
-        local tpr1, tpg1, tpb1, tpr2, tpg2, tpb2 = ST.GetPowerGradient(tpt)
-        if CH.topTargetFrame._ppBar._flow then CH.topTargetFrame._ppBar._flow._enabled = true end
-        ApplyWingStyle(CH.topTargetFrame._ppBar, tpr1, tpg1, tpb1, tpr2, tpg2, tpb2, GetBarRadius(4))
-        local totr1, totg1, totb1, totr2, totg2, totb2 = ST.GetUnitGradient("targettarget")
-        if CH.topTargetFrame._totBar._flow then CH.topTargetFrame._totBar._flow._enabled = true end
-        ApplyWingStyle(CH.topTargetFrame._totBar, totr1, totg1, totb1, totr2, totg2, totb2, GetBarRadius(10))
-        if CH.topTargetFrame._hpBar._trail then CH.topTargetFrame._hpBar._trail:SetDelay(db.trailDelay or 0.16) end
-        if CH.topTargetFrame._hpBar._spark then CH.topTargetFrame._hpBar._spark:SyncAnchor() end
-        CH.topTargetFrame._hpBar._bar._kkGradCache = nil
-        CH.topTargetFrame._ppBar._bar._kkGradCache = nil
-        CH.topTargetFrame._totBar._bar._kkGradCache = nil
+        ApplyTargetGeometry(true)
         UpdateTopTargetHUD(true)
     end
     if CH.euiTrailTarget then CH.euiTrailTarget:SetDelay(db.trailDelay or 0.16) end
@@ -1701,6 +1872,7 @@ function mod:OnEnable()
         QueuePetHideSync()
     end)
     self:RegisterEvent("PLAYER_TARGET_CHANGED", function()
+        ApplyTargetGeometry(false)
         UpdateTopTargetHUD(true, true)
         UpdateUpperRightClassPower()
         SyncHiddenEUIFrames()
@@ -2015,17 +2187,54 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     y = y - h
 
     _, h = W:DualRow(parent, y, {
-        type = "toggle",
-        text = "中央技能球",
-        tooltip = "施放主动技能时在中央显示图标、计时环与职业色光波。",
-        getValue = function() return db.showOrb ~= false end,
-        setValue = function(v) db.showOrb = v == true; ApplyLayoutAndTheme() end,
+        type = "slider",
+        text = "双翼条缩放 (无损)",
+        tooltip = "真·无损几何等比缩放核心双翼血蓝条、圆球与字体，1px 边框始终锐利不发虚。",
+        min = 0.70, max = 1.60, step = 0.05,
+        disabled = function() return db.showCoreHUD == false end,
+        getValue = function() return ResolveGroupScale(db, "wingsScale") end,
+        setValue = function(v) db.wingsScale = v; ApplyLayoutAndTheme() end,
+    }, {
+        type = "slider",
+        text = "目标条缩放 (无损)",
+        tooltip = "真·无损几何等比缩放顶部目标条、头像、目标的目标与字号（Boss 相对倍率自动叠加）。",
+        min = 0.70, max = 1.60, step = 0.05,
+        disabled = function() return db.enableTopTarget == false end,
+        getValue = function() return ResolveGroupScale(db, "targetScale") end,
+        setValue = function(v) db.targetScale = v; ApplyLayoutAndTheme() end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "slider",
+        text = "宠物条缩放 (无损)",
+        tooltip = "真·无损几何等比缩放独立宠物血蓝条、快乐度徽章与字体。",
+        min = 0.70, max = 1.60, step = 0.05,
+        disabled = function() return db.showPetFrame == false end,
+        getValue = function() return ResolveGroupScale(db, "petScale") end,
+        setValue = function(v) db.petScale = v; ApplyLayoutAndTheme() end,
     }, {
         type = "toggle",
         text = "数值内嵌至条内",
         tooltip = "将血蓝、宠物名与目标信息放入条内，减少上方遮挡。",
         getValue = function() return db.textInsideBars ~= false end,
         setValue = function(v) db.textInsideBars = v == true; ApplyLayoutAndTheme() end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "中央技能球",
+        tooltip = "常显职业矢量徽标，施法/瞬发切换技能图标与学派外环（零过爆白圈）。",
+        disabled = function() return db.showCoreHUD == false end,
+        getValue = function() return db.showOrb ~= false end,
+        setValue = function(v) db.showOrb = v == true; ApplyLayoutAndTheme() end,
+    }, {
+        type = "toggle",
+        text = "解锁隐藏冗余 EUI 框",
+        tooltip = "进入 EUI 解锁模式时自动隐藏已被 kkowoUI 接管或未启用的多余占位框，关闭即全部恢复显示。",
+        getValue = function() return db.suppressExtraUnlockFrames ~= false end,
+        setValue = function(v) db.suppressExtraUnlockFrames = v == true; InstallEUIUnlockSuppression() end,
     })
     y = y - h
 
@@ -2237,16 +2446,18 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "slider",
-            text = "单翼宽度 (px)",
+            text = "单翼基准宽度 (px)",
             min = 100, max = 180, step = 4,
+            disabled = function() return db.showCoreHUD == false end,
             getValue = function() return F.PlainNumber(db.wingWidth, 136) or 136 end,
             setValue = function(v) db.wingWidth = math_floor(v + 0.5); ApplyLayoutAndTheme() end,
         }, {
             type = "slider",
-            text = "整体缩放 (倍)",
-            min = 0.75, max = 1.35, step = 0.05,
-            getValue = function() return F.PlainNumber(db.scale, 1.0) or 1.0 end,
-            setValue = function(v) db.scale = v; ApplyLayoutAndTheme() end,
+            text = "血蓝条基准高度 (px)",
+            min = 12, max = 26, step = 1,
+            disabled = function() return db.showCoreHUD == false end,
+            getValue = function() return F.PlainNumber(db.barHeight, 18) or 18 end,
+            setValue = function(v) db.barHeight = math_floor(v + 0.5); ApplyLayoutAndTheme() end,
         })
         curY = curY - rh
 

@@ -5,7 +5,7 @@
 local _, F = ...
 
 local _G = _G
-local ipairs, pcall, type = ipairs, pcall, type
+local ipairs, pairs, pcall, tostring, type = ipairs, pairs, pcall, tostring, type
 local UIParent = _G.UIParent
 local InCombatLockdown = _G.InCombatLockdown
 
@@ -32,54 +32,209 @@ end
 
 -- 解锁框体的真实视觉包围盒：从框体自身矩形出发，把已经显示的子框体/贴图/文字
 -- （例如目标条左侧头像、右侧目标的目标、下方 BUFF）一起算进去。
--- 返回 EUI 解锁模式使用的 getInsets：负值表示向外扩，不是裁掉。
+-- 关键修正：
+--   1) { obj:GetRegions() } / { obj:GetChildren() } 收集全部返回值，避免旧代码单变量截断；
+--   2) 跨 SetIgnoreParentScale 边界按 rScale / fScale 换算回 frame 本地坐标系，根治宠物框体异常放大；
+--   3) 尊重 DoesClipChildren() 裁剪边界，并跳过 MaskTexture、光晕/装饰层与隐藏节点；
+--   4) EUI getInsets 直接要求「frame 本地单位」，不再重复除以 effectiveScale。
 function Mover.ContentInsets(frame, pad)
-    if not (frame and frame.GetLeft) then return 0, 0, 0, 0 end
+    if not (frame and frame.GetLeft) or (F.IsForbiddenFrame and F.IsForbiddenFrame(frame)) then
+        return 0, 0, 0, 0
+    end
     local fl = F.PlainNumber(frame:GetLeft(), nil)
     local fr = F.PlainNumber(frame:GetRight(), nil)
     local ft = F.PlainNumber(frame:GetTop(), nil)
     local fb = F.PlainNumber(frame:GetBottom(), nil)
-    local s = F.PlainNumber(frame.GetEffectiveScale and frame:GetEffectiveScale(), 1) or 1
-    if not (fl and fr and ft and fb) or s <= 0 then return 0, 0, 0, 0 end
+    local fScale = F.PlainNumber(frame.GetEffectiveScale and frame:GetEffectiveScale(), 1) or 1
+    if not (fl and fr and ft and fb) or fScale <= 0 then return 0, 0, 0, 0 end
 
     local minL, maxR, minB, maxT = fl, fr, fb, ft
-    local function Visit(obj, depth)
-        if not obj or depth > 5 then return end
-        local regions = obj.GetRegions and obj:GetRegions() or nil
-        if regions then
-            for _, r in ipairs({ regions }) do
-                if r and (not r.IsShown or r:IsShown()) then
-                    local a = r.GetAlpha and F.PlainNumber(r:GetAlpha(), 1) or 1
-                    if a and a > 0.02 then
-                        local l = F.PlainNumber(r.GetLeft and r:GetLeft(), nil)
-                        local rr = F.PlainNumber(r.GetRight and r:GetRight(), nil)
-                        local t = F.PlainNumber(r.GetTop and r:GetTop(), nil)
-                        local b = F.PlainNumber(r.GetBottom and r:GetBottom(), nil)
-                        if l and rr and t and b and rr > l and t > b then
-                            if l < minL then minL = l end
-                            if rr > maxR then maxR = rr end
-                            if b < minB then minB = b end
-                            if t > maxT then maxT = t end
+
+    local function ReadBoundsInFrameSpace(obj, fallbackScale)
+        if not obj or (F.IsForbiddenFrame and F.IsForbiddenFrame(obj)) then return nil end
+        if not (obj.GetLeft and obj.GetRight and obj.GetTop and obj.GetBottom) then return nil end
+        local okL, rawL = pcall(obj.GetLeft, obj)
+        local okR, rawR = pcall(obj.GetRight, obj)
+        local okT, rawT = pcall(obj.GetTop, obj)
+        local okB, rawB = pcall(obj.GetBottom, obj)
+        if not (okL and okR and okT and okB) then return nil end
+        local l = F.PlainNumber(rawL, nil)
+        local rr = F.PlainNumber(rawR, nil)
+        local t = F.PlainNumber(rawT, nil)
+        local b = F.PlainNumber(rawB, nil)
+        if not (l and rr and t and b) or rr <= l or t <= b then return nil end
+        local oScale = fallbackScale
+        if obj.GetEffectiveScale then
+            local okS, sc = pcall(obj.GetEffectiveScale, obj)
+            if okS then
+                local ps = F.PlainNumber(sc, nil)
+                if ps and ps > 0 then oScale = ps end
+            end
+        end
+        local ratio = (oScale and oScale > 0) and (oScale / fScale) or 1
+        return l * ratio, rr * ratio, b * ratio, t * ratio, oScale
+    end
+
+    local function Visit(obj, depth, parentScale, clipL, clipR, clipB, clipT)
+        if not obj or depth > 5 or obj._kkMoverIgnore then return end
+        if F.IsForbiddenFrame and F.IsForbiddenFrame(obj) then return end
+
+        local objScale = parentScale
+        if obj.GetEffectiveScale then
+            local okS, sc = pcall(obj.GetEffectiveScale, obj)
+            if okS then
+                local ps = F.PlainNumber(sc, nil)
+                if ps and ps > 0 then objScale = ps end
+            end
+        end
+
+        local nextClipL, nextClipR, nextClipB, nextClipT = clipL, clipR, clipB, clipT
+        if obj.DoesClipChildren then
+            local okC, clips = pcall(obj.DoesClipChildren, obj)
+            if okC and clips == true then
+                local cl, cr, cb, ct = ReadBoundsInFrameSpace(obj, objScale)
+                if cl then
+                    if not nextClipL or cl > nextClipL then nextClipL = cl end
+                    if not nextClipR or cr < nextClipR then nextClipR = cr end
+                    if not nextClipB or cb > nextClipB then nextClipB = cb end
+                    if not nextClipT or ct < nextClipT then nextClipT = ct end
+                end
+            end
+        end
+
+        if obj.GetRegions then
+            local okReg, regions = pcall(function() return { obj:GetRegions() } end)
+            if okReg and type(regions) == "table" then
+                for i = 1, #regions do
+                    local r = regions[i]
+                    if r and not r._kkMoverIgnore and not (F.IsForbiddenFrame and F.IsForbiddenFrame(r)) then
+                        local isMask = false
+                        if r.IsObjectType then
+                            local okM, m = pcall(r.IsObjectType, r, "MaskTexture")
+                            if okM and m == true then isMask = true end
+                        end
+                        if not isMask then
+                            local shown = true
+                            if r.IsShown then
+                                local okSh, sh = pcall(r.IsShown, r)
+                                shown = okSh and (not F.IsSecret(sh)) and sh == true
+                            end
+                            if shown then
+                                local a = 1
+                                if r.GetAlpha then
+                                    local okA, av = pcall(r.GetAlpha, r)
+                                    a = okA and (F.PlainNumber(av, 1) or 1) or 1
+                                end
+                                if a > 0.02 then
+                                    local l, rr, b, t = ReadBoundsInFrameSpace(r, objScale)
+                                    if l then
+                                        if nextClipL and l < nextClipL then l = nextClipL end
+                                        if nextClipR and rr > nextClipR then rr = nextClipR end
+                                        if nextClipB and b < nextClipB then b = nextClipB end
+                                        if nextClipT and t > nextClipT then t = nextClipT end
+                                        if rr > l and t > b then
+                                            if l < minL then minL = l end
+                                            if rr > maxR then maxR = rr end
+                                            if b < minB then minB = b end
+                                            if t > maxT then maxT = t end
+                                        end
+                                    end
+                                end
+                            end
                         end
                     end
                 end
             end
         end
-        local children = obj.GetChildren and obj:GetChildren() or nil
-        if children then
-            for _, c in ipairs({ children }) do
-                if c and (not c.IsShown or c:IsShown()) then Visit(c, depth + 1) end
+
+        if obj.GetChildren then
+            local okCh, children = pcall(function() return { obj:GetChildren() } end)
+            if okCh and type(children) == "table" then
+                for i = 1, #children do
+                    local c = children[i]
+                    if c and not c._kkMoverIgnore and not (F.IsForbiddenFrame and F.IsForbiddenFrame(c)) then
+                        local shown = true
+                        if c.IsShown then
+                            local okSh, sh = pcall(c.IsShown, c)
+                            shown = okSh and (not F.IsSecret(sh)) and sh == true
+                        end
+                        local a = 1
+                        if shown and c.GetAlpha then
+                            local okA, av = pcall(c.GetAlpha, c)
+                            a = okA and (F.PlainNumber(av, 1) or 1) or 1
+                        end
+                        if shown and a > 0.02 then
+                            Visit(c, depth + 1, objScale, nextClipL, nextClipR, nextClipB, nextClipT)
+                        end
+                    end
+                end
             end
         end
     end
-    Visit(frame, 0)
+
+    Visit(frame, 0, fScale, nil, nil, nil, nil)
 
     pad = F.PlainNumber(pad, 1.5) or 1.5
-    local dl = (fl - minL) / s + pad
-    local dr = (maxR - fr) / s + pad
-    local dt = (maxT - ft) / s + pad
-    local db = (fb - minB) / s + pad
+    local dl = (fl - minL) + pad
+    local dr = (maxR - fr) + pad
+    local dt = (maxT - ft) + pad
+    local db = (fb - minB) + pad
+    if dl < 0 then dl = 0 end
+    if dr < 0 then dr = 0 end
+    if dt < 0 then dt = 0 end
+    if db < 0 then db = 0 end
     return -dl, -dr, -dt, -db
+end
+
+----------------------------------------------------------------------
+--  全局解锁静默协议：进入 EUI 解锁模式时冻结所有演示与循环动效，退出无损恢复
+----------------------------------------------------------------------
+local unlockOverride = nil
+local unlockCallbacks = {}
+local unlockBridgeInstalled = false
+
+function Mover.IsUnlocked()
+    if unlockOverride ~= nil then return unlockOverride == true end
+    local EUI = _G.EllesmereUI
+    return (EUI and EUI._unlockActive == true) == true
+end
+
+local function DispatchUnlockState(active, closeAction)
+    if F.Motion and type(F.Motion.SetUnlockQuiet) == "function" then
+        pcall(F.Motion.SetUnlockQuiet, active == true)
+    end
+    for _, cb in pairs(unlockCallbacks) do
+        if type(cb) == "function" then
+            pcall(cb, active == true, closeAction)
+        end
+    end
+end
+
+function Mover.SetUnlockOverride(state)
+    if state == nil then
+        unlockOverride = nil
+        DispatchUnlockState(Mover.IsUnlocked(), "reset")
+    else
+        unlockOverride = state == true
+        DispatchUnlockState(unlockOverride, unlockOverride and "enter" or "cancel")
+    end
+end
+
+function Mover.RegisterUnlockCallback(key, fn)
+    if key == nil then return end
+    unlockCallbacks[key] = type(fn) == "function" and fn or nil
+end
+
+local function EnsureUnlockBridge()
+    if unlockBridgeInstalled then return end
+    local EUI = _G.EllesmereUI
+    if EUI and type(EUI.RegisterUnlockModeListener) == "function" then
+        unlockBridgeInstalled = true
+        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_GlobalUnlockQuiet", function(active, closeAction)
+            unlockOverride = nil
+            DispatchUnlockState(active == true, closeAction)
+        end)
+    end
 end
 
 local registeredElements = {}
@@ -269,6 +424,7 @@ function Mover.ApplyRegistered(key)
 end
 
 function Mover.FlushRegistration()
+    EnsureUnlockBridge()
     if flushed then
         return
     end

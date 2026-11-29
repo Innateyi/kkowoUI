@@ -23,15 +23,18 @@ local ST = F.StyleTokens
 
 local mod = F.RegisterModule("polestarNav", {
     title = "北极星导航优化",
-    desc = "优先沿道路寻路，附近有任务怪时就近锁定并提醒本图副本。",
+    desc = "启用北极星地图怪点图钉与远处任务物品高亮，支持任务怪就近锁定与本图副本提醒。",
     group = "quest",
     order = 65,
     defaults = {
         enabled = true,
-        preferRoads = true,
+        preferRoads = false,
         savedRouteStyle = nil,
+        enableNativeMobMarkers = true,
+        savedMobMarkers = nil,
+        boostQuestObjectPins = true,
         nearbyQuestMob = true,
-        nearbyMobBanner = true,
+        nearbyMobBanner = false,
         autoSnapSpot = true,
         zoneDungeonAlert = true,
         zoneDungeonLevelOnly = true,
@@ -58,6 +61,9 @@ local lastMobAt = 0
 
 local scanTicker = nil
 local bootSyncDone = false
+local lastObjPinSig = nil
+local lastMobPinSig = nil
+local guideWrapPolished = setmetatable({}, { __mode = "k" })
 
 local function GetPolestar()
     local P = _G.Polestar
@@ -106,7 +112,7 @@ local function SyncRouteStyle(wantOn)
     local P = GetPolestar()
     if not (P and type(P.Get) == "function" and type(P.Set) == "function") then return end
     local db = mod:GetDB()
-    local want = (wantOn ~= nil) and wantOn or (mod._active and db.preferRoads ~= false)
+    local want = (wantOn ~= nil) and wantOn or (mod._active and db.preferRoads == true)
     if want then
         local okG, cur = pcall(P.Get, "nav.routeStyle")
         cur = okG and F.PlainString(cur, nil) or nil
@@ -122,6 +128,214 @@ local function SyncRouteStyle(wantOn)
             db.savedRouteStyle = nil
         end
     end
+end
+
+-- 自动开启北极星自带零污染地图/小地图任务怪与物品刷新点图标（修复旧存档默认关闭问题）
+local function SyncPolestarMobMarkers(wantOn)
+    local P = GetPolestar()
+    if not (P and type(P.Get) == "function" and type(P.Set) == "function") then return end
+    local db = mod:GetDB()
+    local want = (wantOn ~= nil) and wantOn or (mod._active and db.enableNativeMobMarkers ~= false)
+    if want then
+        local okE, curE = pcall(P.Get, "mobMarkers.enabled")
+        local okM, curM = pcall(P.Get, "mobMarkers.showMinimap")
+        if db.savedMobMarkers == nil then
+            db.savedMobMarkers = {
+                enabled = okE and (curE == true) or false,
+                showMinimap = okM and (curM == true) or false,
+            }
+        end
+        if not (okE and curE == true) then pcall(P.Set, "mobMarkers.enabled", true) end
+        if not (okM and curM == true) then pcall(P.Set, "mobMarkers.showMinimap", true) end
+    elseif type(db.savedMobMarkers) == "table" then
+        pcall(P.Set, "mobMarkers.enabled", db.savedMobMarkers.enabled == true)
+        pcall(P.Set, "mobMarkers.showMinimap", db.savedMobMarkers.showMinimap == true)
+        db.savedMobMarkers = nil
+    end
+end
+
+local function ClearCustomPolestarPins(layerName)
+    local P = GetPolestar()
+    local Pins = P and P.Pins
+    if Pins and type(Pins.ClearLayer) == "function" then
+        if not layerName or layerName == "kkowoQuestObjects" then
+            if lastObjPinSig ~= nil then
+                pcall(Pins.ClearLayer, "kkowoQuestObjects")
+                lastObjPinSig = nil
+            end
+        end
+        if not layerName or layerName == "kkowoNearbyMob" then
+            if lastMobPinSig ~= nil then
+                pcall(Pins.ClearLayer, "kkowoNearbyMob")
+                lastMobPinSig = nil
+            end
+        end
+    end
+end
+
+-- 为当前步骤的任务交互物品推送高对比度金边小地图边缘吸附图钉（解决稍远看不清任务物品）
+local function UpdateQuestObjectPins(P, wp, goal)
+    local db = mod:GetDB()
+    local Pins = P and P.Pins
+    if not (mod._active and db.boostQuestObjectPins ~= false and Pins and type(Pins.SetLayer) == "function") then
+        ClearCustomPolestarPins("kkowoQuestObjects")
+        return
+    end
+    if not (wp and goal) then
+        ClearCustomPolestarPins("kkowoQuestObjects")
+        return
+    end
+    local objIds = {}
+    if type(goal.object) == "number" and goal.object > 0 then
+        objIds[#objIds + 1] = goal.object
+    end
+    local X = P.Codex
+    if type(goal.item) == "number" and X and X.IsLoaded and X.IsLoaded() and type(X.Item) == "function" then
+        local okI, rec = pcall(X.Item, goal.item)
+        if okI and type(rec) == "table" and type(rec.sources) == "table" then
+            for _, src in ipairs(rec.sources) do
+                if type(src) == "table" and (src.kind == "object" or src.type == "object") then
+                    local oid = tonumber(src.object or src.id)
+                    if oid and oid > 0 then
+                        objIds[#objIds + 1] = oid
+                    end
+                end
+            end
+        end
+    end
+    if #objIds == 0 and goal.t ~= "interact" then
+        ClearCustomPolestarPins("kkowoQuestObjects")
+        return
+    end
+
+    local N = P.Names
+    local objLabel = nil
+    if #objIds > 0 and N and type(N.Object) == "function" then
+        local okO, nm = pcall(N.Object, objIds[1])
+        nm = okO and F.PlainString(nm, nil) or nil
+        if nm and nm ~= "" then objLabel = nm end
+    end
+    objLabel = objLabel or F.PlainString(goal.objName, nil) or F.PlainString(goal.itemName, nil) or "任务物品"
+
+    local pins = {}
+    local seenCoord = {}
+    local function AddPin(mapID, x, y, f)
+        if #pins >= 24 then return end
+        if not (type(mapID) == "number" and mapID > 0 and type(x) == "number" and type(y) == "number") then return end
+        local key = string_format("%d:%.1f:%.1f", mapID, x, y)
+        if seenCoord[key] then return end
+        seenCoord[key] = true
+        pins[#pins + 1] = {
+            map = mapID,
+            x = x,
+            y = y,
+            f = f,
+            icon = "Interface\\AddOns\\Polestar\\Media\\UI\\icon-collect",
+            size = 18,
+            minimapSize = 15,
+            glow = true,
+            pulse = true,
+            ring = { r = 0.99, g = 0.80, b = 0.34, a = 0.92 },
+            color = { r = 1.0, g = 0.88, b = 0.45, a = 1.0 },
+            tooltip = "任务物品 · " .. objLabel,
+        }
+    end
+
+    if type(goal.spots) == "table" then
+        for _, sp in ipairs(goal.spots) do
+            if type(sp) == "table" then
+                AddPin(sp.map or wp.map, sp.x, sp.y, sp.f or wp.f)
+            end
+        end
+    end
+    if wp.map and wp.x and wp.y then
+        AddPin(wp.map, wp.x, wp.y, wp.f)
+    end
+    if #pins < 8 and #objIds > 0 and X and X.IsLoaded and X.IsLoaded() and type(X.Object) == "function" then
+        local curMap = wp.map
+        for _, oid in ipairs(objIds) do
+            local okR, orec = pcall(X.Object, oid)
+            local spByMap = okR and type(orec) == "table" and orec.spawns
+            local list = type(spByMap) == "table" and curMap and spByMap[curMap]
+            if type(list) == "table" then
+                for _, pt in ipairs(list) do
+                    if type(pt) == "table" then
+                        AddPin(curMap, pt[1] or pt.x, pt[2] or pt.y, wp.f)
+                    end
+                end
+            end
+        end
+    end
+
+    if #pins == 0 then
+        ClearCustomPolestarPins("kkowoQuestObjects")
+        return
+    end
+    local sig = tostring(wp.map or 0) .. ":" .. tostring(objIds[1] or 0) .. ":" .. tostring(#pins) .. ":" .. objLabel
+    if sig == lastObjPinSig then return end
+    lastObjPinSig = sig
+    pcall(Pins.SetLayer, "kkowoQuestObjects", pins, {
+        world = true,
+        minimap = true,
+        edge = true,
+        scale = 1.15,
+    })
+end
+
+local function UpdateNearbyMobMapPin(P, mobName)
+    local Pins = P and P.Pins
+    if not (Pins and type(Pins.SetLayer) == "function") then return end
+    local C = P.Compat
+    if not (C and type(C.GetPlayerMapPosition) == "function") then return end
+    local okM, mapID, px, py = pcall(C.GetPlayerMapPosition)
+    mapID = okM and F.PlainNumber(mapID, nil) or nil
+    px = okM and F.PlainNumber(px, nil) or nil
+    py = okM and F.PlainNumber(py, nil) or nil
+    if not (mapID and mapID > 0 and px and py) then return end
+    -- Polestar 地图坐标使用 0..100 百分制；兼容 0..1 归一化返回
+    if px <= 1.0 and py <= 1.0 then
+        px = px * 100
+        py = py * 100
+    end
+    local sig = string_format("%d:%.1f:%.1f:%s", mapID, px, py, tostring(mobName or ""))
+    if sig == lastMobPinSig then return end
+    lastMobPinSig = sig
+    pcall(Pins.SetLayer, "kkowoNearbyMob", {
+        {
+            map = mapID,
+            x = px,
+            y = py,
+            icon = "Interface\\AddOns\\Polestar\\Media\\UI\\icon-kill",
+            size = 16,
+            minimapSize = 14,
+            glow = true,
+            ring = { r = COL_EMERALD[1], g = COL_EMERALD[2], b = COL_EMERALD[3], a = 0.92 },
+            color = { r = 0.45, g = 0.94, b = 0.72, a = 1.0 },
+            tooltip = "附近任务怪 · " .. tostring(mobName or "任务目标"),
+        },
+    }, {
+        world = true,
+        minimap = true,
+        edge = false,
+        scale = 1.10,
+    })
+end
+
+-- 修复北极星指南框体中文长行与「步骤 X」行距拥挤/裁切问题
+local function PolishPolestarGuideWrap()
+    local P = GetPolestar()
+    local gf = (P and P.UI and P.UI.GuideFrame and P.UI.GuideFrame.frame) or _G.PolestarGuideFrame
+    if not gf or IsObjForbidden(gf) or guideWrapPolished[gf] then return end
+    if gf.GetRegions then
+        local regs = { gf:GetRegions() }
+        for i = 1, #regs do
+            local r = regs[i]
+            if r and r.GetObjectType and r:GetObjectType() == "FontString" and r.SetSpacing then
+                pcall(r.SetSpacing, r, 1.5)
+            end
+        end
+    end
+    guideWrapPolished[gf] = true
 end
 
 local function ForceReplanNow()
@@ -420,14 +634,16 @@ end
 
 local function ScanNearbyQuestMobs()
     local db = mod:GetDB()
-    if not (mod._active and db.nearbyQuestMob ~= false) then
+    if not mod._active then
         HideNearbyBanner(true)
+        ClearCustomPolestarPins()
         return
     end
     if _G.IsInInstance then
         local okI, inInst = pcall(_G.IsInInstance)
         if okI and SafeBool(inInst) then
             HideNearbyBanner(true)
+            ClearCustomPolestarPins()
             return
         end
     end
@@ -436,9 +652,17 @@ local function ScanNearbyQuestMobs()
         HideNearbyBanner(true)
         return
     end
+    PolishPolestarGuideWrap()
     local wp, goal = GetActiveGoal()
+    UpdateQuestObjectPins(P, wp, goal)
+    if db.nearbyQuestMob == false then
+        HideNearbyBanner(true)
+        ClearCustomPolestarPins("kkowoNearbyMob")
+        return
+    end
     if not (wp and goal and IsMobHuntGoal(goal)) then
         HideNearbyBanner(false)
+        ClearCustomPolestarPins("kkowoNearbyMob")
         return
     end
 
@@ -453,12 +677,14 @@ local function ScanNearbyQuestMobs()
         mobName = lastMobName
     else
         HideNearbyBanner(false)
+        ClearCustomPolestarPins("kkowoNearbyMob")
         return
     end
 
     local C = P.Compat
     if not (C and type(C.GetPlayerWorldPosition) == "function" and type(C.MapToWorld) == "function") then
         HideNearbyBanner(false)
+        ClearCustomPolestarPins("kkowoNearbyMob")
         return
     end
     local okP, pc, px, py = pcall(C.GetPlayerWorldPosition)
@@ -471,6 +697,7 @@ local function ScanNearbyQuestMobs()
     ty = okT and F.PlainNumber(ty, nil) or nil
     if not (pc and tc and pc == tc and px and py and tx and ty) then
         HideNearbyBanner(false)
+        ClearCustomPolestarPins("kkowoNearbyMob")
         return
     end
     local dist = math_sqrt((tx - px) * (tx - px) + (ty - py) * (ty - py))
@@ -481,15 +708,19 @@ local function ScanNearbyQuestMobs()
     if effDist > FAR_WAYPOINT_YD then
         if TrySnapCloserSpot(P, wp, goal, pc, px, py) then
             HideNearbyBanner(false)
+            ClearCustomPolestarPins("kkowoNearbyMob")
             return
         end
-        if db.nearbyMobBanner ~= false then
+        if db.nearbyMobBanner == true then
             ShowNearbyBanner(mobName or "任务目标", effDist)
+            ClearCustomPolestarPins("kkowoNearbyMob")
         else
             HideNearbyBanner(false)
+            UpdateNearbyMobMapPin(P, mobName)
         end
     else
         HideNearbyBanner(false)
+        ClearCustomPolestarPins("kkowoNearbyMob")
     end
 end
 
@@ -839,24 +1070,45 @@ end
 --  生命周期与 /kk 面板选项
 ----------------------------------------------------------------------
 function mod:OnEnable()
+    local db = self:GetDB()
+    if not db.v2MapMarkersMigrated then
+        db.v2MapMarkersMigrated = true
+        if db.preferRoads == true and db.savedRouteStyle ~= nil then
+            db.preferRoads = false
+        end
+        if db.nearbyMobBanner == true then
+            db.nearbyMobBanner = false
+        end
+    end
     InstallBridges()
     StartTicker()
     if not bootSyncDone then
         bootSyncDone = true
         C_Timer.After(1.5, function()
-            if mod._active then SyncRouteStyle() end
+            if mod._active then
+                SyncRouteStyle()
+                SyncPolestarMobMarkers()
+                PolishPolestarGuideWrap()
+            end
         end)
     else
         SyncRouteStyle()
+        SyncPolestarMobMarkers()
+        PolishPolestarGuideWrap()
     end
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         lastZoneMap = GetCurrentOutdoorMapID()
         C_Timer.After(1.0, function()
-            if mod._active then SyncRouteStyle() end
+            if mod._active then
+                SyncRouteStyle()
+                SyncPolestarMobMarkers()
+                PolishPolestarGuideWrap()
+            end
         end)
     end)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
         HideNearbyBanner(true)
+        ClearCustomPolestarPins()
         lastMobGoal = nil
         ScheduleZoneDungeonCheck(1.2)
     end)
@@ -869,12 +1121,14 @@ end
 function mod:OnDisable()
     StopTicker()
     HideNearbyBanner(true)
+    ClearCustomPolestarPins()
     lastMobGoal = nil
     lastMobName = nil
     lastMobAt = 0
     pendingZoneMap = nil
     RemoveBridges()
     SyncRouteStyle(false)
+    SyncPolestarMobMarkers(false)
 end
 
 function mod:BuildOptions(W, parent, y, enableSlot, blank)
@@ -882,33 +1136,36 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
-        text = "优先沿大路寻路",
-        tooltip = "让北极星指南优先走大路与山路，停用后自动恢复原设置。",
-        getValue = function() return db.preferRoads ~= false end,
+        text = "开启地图怪点图标",
+        tooltip = "自动启用北极星原生零污染世界地图与小地图任务怪/物品刷新点图标，替代飘浮提示板。",
+        getValue = function() return db.enableNativeMobMarkers ~= false end,
         setValue = function(v)
-            db.preferRoads = v == true
-            SyncRouteStyle()
+            db.enableNativeMobMarkers = v == true
+            SyncPolestarMobMarkers()
         end,
     })
     y = y - h
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "附近任务怪锁定",
-        tooltip = "视野内仍有当前任务怪时阻止切去远处，附近有备选点自动切回。",
-        getValue = function() return db.nearbyQuestMob ~= false end,
+        text = "远处任务物品高亮",
+        tooltip = "为当前步骤的任务交互物品推送金色边缘吸附图钉，距离稍远也能像任务怪一样清晰可见。",
+        getValue = function() return db.boostQuestObjectPins ~= false end,
         setValue = function(v)
-            db.nearbyQuestMob = v == true
-            if not db.nearbyQuestMob then HideNearbyBanner(true) end
+            db.boostQuestObjectPins = v == true
+            if not db.boostQuestObjectPins then ClearCustomPolestarPins("kkowoQuestObjects") end
         end,
     }, {
         type = "toggle",
-        text = "附近任务怪横幅",
-        tooltip = "导航指向远处而身边已有存活任务怪时，顶部弹出简短提示。",
-        getValue = function() return db.nearbyMobBanner ~= false end,
+        text = "附近任务怪锁定",
+        tooltip = "视野内仍有当前任务怪时阻止切去远处，并在地图标注就近怪点。",
+        getValue = function() return db.nearbyQuestMob ~= false end,
         setValue = function(v)
-            db.nearbyMobBanner = v == true
-            if not db.nearbyMobBanner then HideNearbyBanner(true) end
+            db.nearbyQuestMob = v == true
+            if not db.nearbyQuestMob then
+                HideNearbyBanner(true)
+                ClearCustomPolestarPins("kkowoNearbyMob")
+            end
         end,
     })
     y = y - h
@@ -930,6 +1187,27 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     local function buildAdv(w, p, curY)
         local _, rh
+        _, rh = w:DualRow(p, curY, {
+            type = "toggle",
+            text = "强制优先走大路",
+            tooltip = "默认关闭以保留北极星自然均衡寻路；开启后强制切换为仅走大路模式。",
+            getValue = function() return db.preferRoads == true end,
+            setValue = function(v)
+                db.preferRoads = v == true
+                SyncRouteStyle()
+            end,
+        }, {
+            type = "toggle",
+            text = "旧版任务怪横幅",
+            tooltip = "默认关闭（已改用地图/小地图图标）；若怀念顶部文字横幅可单独开启。",
+            getValue = function() return db.nearbyMobBanner == true end,
+            setValue = function(v)
+                db.nearbyMobBanner = v == true
+                if not db.nearbyMobBanner then HideNearbyBanner(true) end
+            end,
+        })
+        curY = curY - rh
+
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
             text = "包含团队副本",

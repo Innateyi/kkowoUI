@@ -53,9 +53,19 @@ local CARD_WIDTH_ABBR = 132 -- EUI「缩写属性标签」开启时的窄卡片
 -- 跟随 EUI 次要属性设置：「缩写属性标签」与「数值着色」（kkowoUI 卡片替代了 EUI 原文字，
 -- 这两个开关以前只改被隐藏的 EUI 文字，于是点了只看到容器挪动、卡片毫无变化）
 local SHORT_LABELS = {
-    rap = "远攻", rcrit = "远暴", rhit = "远命", rspeed = "攻速",
-    ap = "攻强", mcrit = "暴击", mhit = "命中", armor = "护甲",
-    sp = "法强", scrit = "法暴", shit = "法命", mp5 = "回蓝", movespeed = "移速",
+    rap = "远攻", rcrit = "远暴", rhit = "远命", rspeed = "远速",
+    ap = "攻强", mcrit = "暴击", mhit = "命中", mspeed = "近速",
+    sp = "法强", heal = "治疗", scrit = "法暴", shit = "法命", mp5 = "回蓝", haste = "急速",
+    armor = "护甲", dodge = "躲闪", parry = "招架", block = "格挡", defense = "防御",
+    movespeed = "移速",
+}
+
+local ALL_STAT_ORDER = {
+    "rap", "ap", "rcrit", "mcrit", "scrit",
+    "rhit", "mhit", "shit", "rspeed", "mspeed",
+    "sp", "heal", "mp5", "haste",
+    "armor", "dodge", "parry", "block", "defense",
+    "movespeed",
 }
 
 local function EUIExtra(key)
@@ -91,6 +101,7 @@ local lastCleanStat = {}
 local euiHideHooked = false
 local euiStatsHooked = false
 local speedTicker = nil
+local UpdateAll -- 前向声明（自定义属性编辑方法在定义之前调用）
 
 local function DurabilityColor(pct)
     if pct <= 0.10 then
@@ -372,6 +383,18 @@ local STAT_GETTERS = {
             return SafeSum(bonus, modHit)
         end,
     },
+    mspeed = {
+        label = "近战攻速",
+        fmt = function(v) return string_format("%.2fs", v) end,
+        tone = "muted",
+        get = function()
+            if not _G.UnitAttackSpeed then return nil end
+            local mh = _G.UnitAttackSpeed("player")
+            mh = F.PlainNumber(mh, nil)
+            if mh and mh > 0 then return mh end
+            return nil
+        end,
+    },
     armor = {
         label = "护甲值",
         fmt = function(v) return string_format("%.0f", v) end,
@@ -379,6 +402,67 @@ local STAT_GETTERS = {
         get = function()
             if not _G.UnitArmor then return nil end
             return select(2, _G.UnitArmor("player"))
+        end,
+    },
+    dodge = {
+        label = "躲闪几率",
+        fmt = function(v) return string_format("%.2f%%", v) end,
+        tone = "clean",
+        get = function()
+            return _G.GetDodgeChance and _G.GetDodgeChance() or nil
+        end,
+    },
+    parry = {
+        label = "招架几率",
+        fmt = function(v) return string_format("%.2f%%", v) end,
+        tone = "clean",
+        get = function()
+            return _G.GetParryChance and _G.GetParryChance() or nil
+        end,
+    },
+    block = {
+        label = "格挡几率",
+        fmt = function(v) return string_format("%.2f%%", v) end,
+        tone = "clean",
+        get = function()
+            return _G.GetBlockChance and _G.GetBlockChance() or nil
+        end,
+    },
+    defense = {
+        label = "防御技能",
+        fmt = function(v) return string_format("%.0f", v) end,
+        tone = "muted",
+        get = function()
+            if not _G.UnitDefense then return nil end
+            return SafeSum(_G.UnitDefense("player"))
+        end,
+    },
+    heal = {
+        label = "治疗强度",
+        fmt = function(v) return string_format("%.0f", v) end,
+        tone = "accent",
+        get = function()
+            return _G.GetSpellBonusHealing and _G.GetSpellBonusHealing() or nil
+        end,
+    },
+    haste = {
+        label = "急速加成",
+        fmt = function(v) return string_format("%.2f%%", v) end,
+        tone = "speed",
+        get = function()
+            if _G.UnitSpellHaste then
+                local ok, v = pcall(_G.UnitSpellHaste, "player")
+                if ok then return F.PlainNumber(v, nil) end
+            end
+            if _G.GetMeleeHaste then
+                local ok, v = pcall(_G.GetMeleeHaste)
+                if ok then return F.PlainNumber(v, nil) end
+            end
+            if _G.GetHaste then
+                local ok, v = pcall(_G.GetHaste)
+                if ok then return F.PlainNumber(v, nil) end
+            end
+            return nil
         end,
     },
     sp = {
@@ -528,11 +612,78 @@ local function BuildSmartStatKeys()
     end
 end
 
+-- 按角色独立保存的自定义属性与排序（新号默认从当前职业智能预设复制一份，支持随时勾选/↑↓排序/一键重置）
+local function EnsureCharCustomStats()
+    local cdb = F.charDB
+    if type(cdb) ~= "table" then
+        cdb = {}
+        F.charDB = cdb
+    end
+    if type(cdb.customStats) ~= "table" then
+        local seed = BuildSmartStatKeys()
+        local list = {}
+        for _, k in ipairs(seed) do
+            if STAT_GETTERS[k] then list[#list + 1] = k end
+        end
+        if #list == 0 then
+            list = { "ap", "mcrit", "mhit", "movespeed" }
+        end
+        cdb.customStats = list
+    end
+    return cdb.customStats
+end
+
+function mod:GetCharCustomStats()
+    return EnsureCharCustomStats()
+end
+
+function mod:HasCustomStat(key)
+    local list = EnsureCharCustomStats()
+    for i = 1, #list do
+        if list[i] == key then return true, i end
+    end
+    return false, nil
+end
+
+function mod:ToggleCustomStat(key, on)
+    if not STAT_GETTERS[key] then return end
+    local list = EnsureCharCustomStats()
+    local exists, idx = self:HasCustomStat(key)
+    if on and not exists then
+        list[#list + 1] = key
+    elseif (not on) and exists and idx then
+        table.remove(list, idx)
+    end
+    UpdateAll()
+end
+
+function mod:MoveCustomStat(key, delta)
+    local list = EnsureCharCustomStats()
+    local _, idx = self:HasCustomStat(key)
+    if not idx then return false end
+    local target = idx + (delta or 0)
+    if target < 1 or target > #list then return false end
+    list[idx], list[target] = list[target], list[idx]
+    UpdateAll()
+    return true
+end
+
+function mod:ResetCustomStatsToPreset()
+    if type(F.charDB) == "table" then
+        F.charDB.customStats = nil
+    end
+    EnsureCharCustomStats()
+    UpdateAll()
+end
+
 local function ResolveStatKeys()
     frameStatCache.sp = nil
     frameStatCache.rap = nil
     frameStatCache.rspeed = nil
     local preset = mod:GetDB().statPreset or "smart"
+    if preset == "custom" then
+        return EnsureCharCustomStats()
+    end
     if preset == "auto" or preset == "smart" then
         return BuildSmartStatKeys()
     end
@@ -552,9 +703,16 @@ local STAT_PALETTE = {
     mhit      = { 0.46, 0.80, 1.00 },
     shit      = { 0.52, 0.82, 1.00 },
     rspeed    = { 0.42, 0.90, 0.82 },
+    mspeed    = { 0.48, 0.86, 0.78 },
     sp        = { 0.76, 0.60, 1.00 },
+    heal      = { 0.42, 0.94, 0.68 },
     mp5       = { 0.44, 0.76, 0.98 },
+    haste     = { 0.46, 0.92, 0.94 },
     armor     = { 0.74, 0.80, 0.88 },
+    dodge     = { 0.56, 0.88, 0.96 },
+    parry     = { 0.86, 0.78, 0.52 },
+    block     = { 0.72, 0.82, 0.96 },
+    defense   = { 0.70, 0.78, 0.88 },
     movespeed = { 0.44, 0.92, 0.66 },
 }
 
@@ -621,7 +779,6 @@ local function FindStatsFontString(stats)
     return nil
 end
 
-local UpdateAll
 local ScheduleUpdate
 local SyncStatsContainer -- 定义在卡片渲染段
 
@@ -1341,24 +1498,32 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "dropdown",
         text = "属性展示方案",
-        tooltip = "智能模式按职业精选属性，经典模式固定显示全部 8 项。",
+        tooltip = "智能模式按职业精选；自定义模式支持按角色自由勾选并调整上下排序。",
+        disabled = function() return db.unifiedPanel == false end,
         values = {
             smart   = "智能动态综合（全职业推荐）",
+            custom  = "自定义选择与排序（按角色独立）",
             classic = "经典全属性（近战+法术+移速+耐久）",
             ranged  = "仅远程精简",
             melee   = "仅近战精简",
             caster  = "仅法系 / 治疗",
         },
-        order = { "smart", "classic", "ranged", "melee", "caster" },
+        order = { "smart", "custom", "classic", "ranged", "melee", "caster" },
         getValue = function()
             local v = db.statPreset or "smart"
             return v == "auto" and "smart" or v
         end,
-        setValue = function(v) db.statPreset = v; UpdateAll() end,
+        setValue = function(v)
+            db.statPreset = v
+            if v == "custom" then EnsureCharCustomStats() end
+            UpdateAll()
+            if _G.EllesmereUI and _G.EllesmereUI.RefreshPage then pcall(_G.EllesmereUI.RefreshPage) end
+        end,
     }, {
         type = "slider",
         text = "底板透明度",
         tooltip = "调节背景底板浓度，0 为纯透明无边框，调高显示半透明底板。",
+        disabled = function() return db.unifiedPanel == false end,
         min = 0.0, max = 0.85, step = 0.04,
         getValue = function()
             if db.showBackdrop == false then return 0 end
@@ -1372,6 +1537,80 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         end,
     })
     y = y - h
+
+    if (db.statPreset or "smart") == "custom" and db.unifiedPanel ~= false then
+        local customList = EnsureCharCustomStats()
+        _, h = W:SectionHeader(parent, "自定义次要属性顺序（当前角色）", y)
+        y = y - h
+
+        -- 已选列表：显示序号与 上移 ↑ / 下移 ↓ 排序按钮
+        for idx, statKey in ipairs(customList) do
+            local def = STAT_GETTERS[statKey]
+            if def then
+                local k = statKey
+                _, h = W:DualRow(parent, y, {
+                    type = "labeledButton",
+                    text = tostring(idx) .. ". " .. def.label,
+                    buttonText = "上移 ↑",
+                    width = 84,
+                    disabled = function() return idx <= 1 end,
+                    onClick = function()
+                        if mod:MoveCustomStat(k, -1) and _G.EllesmereUI and _G.EllesmereUI.RefreshPage then
+                            pcall(_G.EllesmereUI.RefreshPage)
+                        end
+                    end,
+                }, {
+                    type = "labeledButton",
+                    text = "调整顺序",
+                    buttonText = "下移 ↓",
+                    width = 84,
+                    disabled = function() return idx >= #customList end,
+                    onClick = function()
+                        if mod:MoveCustomStat(k, 1) and _G.EllesmereUI and _G.EllesmereUI.RefreshPage then
+                            pcall(_G.EllesmereUI.RefreshPage)
+                        end
+                    end,
+                })
+                y = y - h
+            end
+        end
+
+        -- 全套属性勾选矩阵（双列排布）
+        local i = 1
+        while i <= #ALL_STAT_ORDER do
+            local k1 = ALL_STAT_ORDER[i]
+            local k2 = ALL_STAT_ORDER[i + 1]
+            local def1 = STAT_GETTERS[k1]
+            local def2 = k2 and STAT_GETTERS[k2] or nil
+            local leftSlot = {
+                type = "toggle",
+                text = "显示 " .. def1.label,
+                getValue = function() return (mod:HasCustomStat(k1)) == true end,
+                setValue = function(v)
+                    mod:ToggleCustomStat(k1, v == true)
+                    if _G.EllesmereUI and _G.EllesmereUI.RefreshPage then pcall(_G.EllesmereUI.RefreshPage) end
+                end,
+            }
+            local rightSlot = def2 and {
+                type = "toggle",
+                text = "显示 " .. def2.label,
+                getValue = function() return (mod:HasCustomStat(k2)) == true end,
+                setValue = function(v)
+                    mod:ToggleCustomStat(k2, v == true)
+                    if _G.EllesmereUI and _G.EllesmereUI.RefreshPage then pcall(_G.EllesmereUI.RefreshPage) end
+                end,
+            } or blank
+            _, h = W:DualRow(parent, y, leftSlot, rightSlot)
+            y = y - h
+            i = i + 2
+        end
+
+        _, h = W:WideButton(parent, "一键恢复当前职业推荐预设", y, function()
+            mod:ResetCustomStatsToPreset()
+            if _G.EllesmereUI and _G.EllesmereUI.RefreshPage then pcall(_G.EllesmereUI.RefreshPage) end
+        end)
+        y = y - h
+    end
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",

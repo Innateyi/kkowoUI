@@ -321,6 +321,17 @@ local function ApplyClassIcon(tex, style)
     if not tex then return end
     local classToken = F.GetPlayerClass()
     local chosen = style or "glyph"
+    -- 默认「简约徽印」使用 kkowoUI_Media 自绘 256×256 高清矢量感单色职业徽标 + 动态职业色着色，任意缩放无锯齿无串色
+    local ST = F.StyleTokens
+    if chosen == "glyph" and ST and type(ST.GetClassIcon) == "function" then
+        tex:SetTexture(ST.GetClassIcon(classToken))
+        tex:SetTexCoord(0, 1, 0, 1)
+        local _, _, _, r2, g2, b2 = ST.GetClassGradient(classToken)
+        tex:SetVertexColor(r2 or 1, g2 or 1, b2 or 1, 1)
+        if tex.SetSnapToPixelGrid then pcall(tex.SetSnapToPixelGrid, tex, false) end
+        return
+    end
+    tex:SetVertexColor(1, 1, 1, 1)
     local EUI = _G.EllesmereUI
     local coords = EUI and EUI.CLASS_ICON_SPRITE_COORDS and EUI.CLASS_ICON_SPRITE_COORDS[classToken]
     if chosen ~= "blizzard" and coords then
@@ -672,45 +683,20 @@ local function UpdateBarGlow(cur, max, questXP, rested)
         HideThreeSliceGlow(fx.questBloom)
     end
 
-    -- 交接处不再画 1px 硬分隔线：用 18px 双色渐变叠层把 紫/橙/双倍 三段融在一起，
-    -- 段与段之间不再出现「一刀切」的竖向割裂。
-    local function PlaceBlend(tex, x, c1, a1, c2, a2)
-        if not tex then return end
-        if not (x and x > 6 and x < w - 6) then tex:Hide(); return end
-        tex:ClearAllPoints()
-        tex:SetPoint("TOPLEFT", xpFrame, "TOPLEFT", x - 9, 0)
-        tex:SetPoint("BOTTOMLEFT", xpFrame, "BOTTOMLEFT", x - 9, 0)
-        tex:SetWidth(18)
-        local CC = _G.CreateColor
-        local ok = false
-        if CC then
-            ok = pcall(tex.SetGradient, tex, "HORIZONTAL",
-                CC(c1[1], c1[2], c1[3], a1), CC(c2[1], c2[2], c2[3], a2))
-        end
-        if not ok then tex:SetColorTexture(c2[1], c2[2], c2[3], a2) end
-        tex:Show()
-    end
-
-    local EMPTY = { 0.03, 0.04, 0.07 }
-    if showQuest then
-        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeQuestCol, 0.82)
-        if showRested and restedEndW > qEndW + 2 then
-            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 0.82, activeRestedCol, 0.26)
-            PlaceBlend(fx.blendC, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
-        else
-            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 0.82, EMPTY, 0)
-            if fx.blendC then fx.blendC:Hide() end
-        end
-    elseif showRested and restedEndW > fillW + 2 then
-        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeRestedCol, 0.26)
-        PlaceBlend(fx.blendB, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
-        if fx.blendC then fx.blendC:Hide() end
-    else
-        if fx.blendA then fx.blendA:Hide() end
-        if fx.blendB then fx.blendB:Hide() end
-        if fx.blendC then fx.blendC:Hide() end
-    end
+    -- 像素级自然衔接：弃用旧版 18px 平铺硬色块叠层（不同 UI 缩放下会在双倍/任务交界处产生脏色带与错位），
+    -- 改为 PixelPerfect 像素对齐贴合 + 仅在当前经验进度前沿叠加 4px 柔光切边，保持三段渐变通透平滑。
+    if fx.blendA then fx.blendA:Hide() end
+    if fx.blendB then fx.blendB:Hide() end
+    if fx.blendC then fx.blendC:Hide() end
     if fx.questSeam then fx.questSeam:Hide() end
+    local ST = F.StyleTokens
+    if ST and ST.SnapPixel and xpBar and xpBar.GetStatusBarTexture then
+        local snappedW = ST.SnapPixel(w, xpFrame)
+        local snappedH = ST.SnapPixel(h, xpFrame)
+        if snappedW > 10 and snappedH > 2 then
+            xpFrame:SetSize(snappedW, snappedH)
+        end
+    end
 end
 
 local function ApplyVisuals()

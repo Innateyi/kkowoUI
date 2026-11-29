@@ -48,6 +48,10 @@ local mod = F.RegisterModule("coreHUD", {
         barHeight = 18,
         orbSize = 44,
         scale = 1.0,
+        -- 3 组独立真·无损几何等比缩放（框体 SetScale 锁 1.0，实时重采样字号与物理 1px 边框）
+        wingsScale = 1.0,
+        targetScale = 1.0,
+        petScale = 1.0,
         textInsideBars = true,
         -- 双翼血/蓝文字格式（默认镜像靠内：左「血量百分比 | 血量」，右「蓝量 | 蓝量百分比」，数字贴近中央图标侧）
         wingTextFormat = "mirror",  -- "mirror" | "num_pct" | "pct_num" | "mirror_outer" | "num" | "pct"
@@ -55,6 +59,8 @@ local mod = F.RegisterModule("coreHUD", {
         v5MirrorDefaultMigrated = false,
         -- 默认启用新版即自动隐藏对应 EUI 原生框体（仅在需要同屏对比时可开启保留）
         keepOriginalEUI = false,
+        -- 进入 EUI 解锁模式时自动隐藏已被 kkowoUI 接管及未启用的冗余 EUI 占位框（关闭即恢复全部显示）
+        suppressExtraUnlockFrames = true,
         -- 双翼 / 宠物 / 目标条可点击：左键选中、右键单位菜单（安全按钮，战斗中同样可用）
         clickableHUD = true,
         -- 一键开关：打开=自身常驻/限时增益与减益统一在双翼上下显示并收起小地图左侧原生栏；
@@ -434,19 +440,10 @@ end
 
 local function GetClassCrestIcon()
     local cls = F.GetPlayerClass()
-    local classSpellIcons = {
-        HUNTER      = 132164, -- 雄鹰/猎人标志
-        MAGE        = 135812, -- 冰火法术
-        ROGUE       = 132290, -- 匕首
-        WARRIOR     = 132355, -- 剑盾
-        PRIEST      = 135940, -- 圣光
-        WARLOCK     = 136163, -- 暗影
-        PALADIN     = 135920, -- 圣盾
-        SHAMAN      = 136048, -- 闪电
-        DRUID       = 132115, -- 自然
-        DEATHKNIGHT = 135771, -- 符文
-    }
-    return classSpellIcons[cls] or ST.TEX.LOGO_FLAT
+    if ST and type(ST.GetClassIcon) == "function" then
+        return ST.GetClassIcon(cls)
+    end
+    return ST.TEX.LOGO_FLAT
 end
 
 ----------------------------------------------------------------------

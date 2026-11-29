@@ -99,6 +99,15 @@ function mod:OnEnable()
     end)
     self:RegisterEvent("TRAINER_UPDATE", MC.HandleTrainerUpdate)
     self:RegisterEvent("TRAINER_CLOSED", ResetTrainerSession)
+    self:RegisterEvent("CRAFT_SHOW", function()
+        if MC.ApplyCraftFrameFilter then
+            C_Timer.After(0, MC.ApplyCraftFrameFilter)
+            C_Timer.After(0.08, MC.ApplyCraftFrameFilter)
+        end
+    end)
+    self:RegisterEvent("CRAFT_UPDATE", function()
+        if MC.ApplyCraftFrameFilter then MC.ApplyCraftFrameFilter() end
+    end)
     self:RegisterEvent("ADDON_LOADED", function(_, _, addonName)
         if addonName == "Blizzard_TrainerUI" then
             HookTrainerFrameIfReady()
@@ -125,6 +134,18 @@ function mod:OnEnable()
     self:RegisterEvent("MAIL_SEND_INFO_UPDATE", windowPolish.HookMail)
     self:RegisterEvent("MERCHANT_SHOW", windowPolish.HookMerchant)
     self:RegisterEvent("MERCHANT_UPDATE", windowPolish.HookMerchant)
+    self:RegisterEvent("MIRROR_TIMER_START", function()
+        if MC.SkinMirrorTimers then
+            pcall(MC.SkinMirrorTimers)
+            C_Timer.After(0, function() if mod._active and MC.SkinMirrorTimers then pcall(MC.SkinMirrorTimers) end end)
+        end
+    end)
+    self:RegisterEvent("START_TIMER", function()
+        if MC.SkinMirrorTimers then
+            pcall(MC.SkinMirrorTimers)
+            C_Timer.After(0, function() if mod._active and MC.SkinMirrorTimers then pcall(MC.SkinMirrorTimers) end end)
+        end
+    end)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
         C_Timer.After(0.5, RefreshWorldRefreshBanner)
     end)

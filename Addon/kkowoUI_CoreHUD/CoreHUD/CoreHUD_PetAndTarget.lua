@@ -123,6 +123,7 @@ end
 -- 仅目标条模式：把当前目标已经由 EUI 接管的姓名板临时压透明，
 -- 目标切换/策略改变/关闭模块时立即还原；绝不碰暴雪原生受保护框体。
 local targetPlateState = nil
+local targetPlateEventFrame = nil
 local function GetEUIUnitPlate(unit)
     local EUI = _G.EllesmereUI
     local ns = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUINameplates
@@ -159,21 +160,41 @@ local function GetEUIUnitPlate(unit)
     return nil
 end
 
-local function RestoreTargetPlate()
+local function RestoreTargetPlate(forceIgnoreToken)
     local st = targetPlateState
     targetPlateState = nil
     if not st or not st.plate then return end
     local p = st.plate
+    if F.IsForbiddenFrame and F.IsForbiddenFrame(p) then return end
     local belongs = true
-    if st.token and p.unit and p.unit ~= st.token then belongs = false end
-    if st.token and p.namePlateUnitToken and p.namePlateUnitToken ~= st.token then belongs = false end
+    if not forceIgnoreToken then
+        if st.token and not F.IsSecret(p.unit) and p.unit and p.unit ~= st.token then belongs = false end
+        if st.token and not F.IsSecret(p.namePlateUnitToken) and p.namePlateUnitToken and p.namePlateUnitToken ~= st.token then belongs = false end
+    end
     if belongs and p.SetAlpha then pcall(p.SetAlpha, p, st.alpha) end
+end
+
+local function EnsureTargetPlateCleanup()
+    if targetPlateEventFrame or not _G.CreateFrame then return end
+    targetPlateEventFrame = _G.CreateFrame("Frame")
+    targetPlateEventFrame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+    targetPlateEventFrame:SetScript("OnEvent", function(_, _, removedToken)
+        local st = targetPlateState
+        if not st then return end
+        local tok = F.PlainString(removedToken, nil)
+        if tok and st.token and tok == st.token then
+            -- 副本/野外目标死亡或姓名板被回收复用前立刻还原透明度，防止新怪姓名板永久隐身
+            RestoreTargetPlate(true)
+        end
+    end)
 end
 
 function CH.SyncTargetPlateVisibility(unit, hide)
     unit = unit or "target"
     if hide then
+        EnsureTargetPlateCleanup()
         local p = GetEUIUnitPlate(unit)
+        if p and F.IsForbiddenFrame and F.IsForbiddenFrame(p) then p = nil end
         -- 同一目标、同一块姓名板的重复刷新直接返回，避免每次血条更新都重写 alpha 造成闪烁
         if targetPlateState and targetPlateState.unit == unit and targetPlateState.plate == p then return end
         RestoreTargetPlate()
@@ -185,7 +206,7 @@ function CH.SyncTargetPlateVisibility(unit, hide)
         end
         targetPlateState = {
             unit = unit,
-            token = p.unit or p.namePlateUnitToken,
+            token = F.PlainString(p.unit, nil) or F.PlainString(p.namePlateUnitToken, nil),
             plate = p,
             alpha = alpha,
         }
@@ -714,7 +735,7 @@ local function BuildTopTargetHUD()
     local hpBar = CreateWingBar(f, 256, 18, false)
     hpBar:SetPoint("BOTTOMLEFT", ppBar, "TOPLEFT", 0, 2)
     hpBar._trail = M.AttachHealthTrail(hpBar._bar, {
-        delay = 0.16, reverse = false, color = ST.COLORS.trail,
+        delay = 0.16, reverse = false, color = ST.COLORS.trail, levelOffset = -1,
     })
     hpBar._spark = M.AttachEdgeSpark(hpBar._bar, {
         reverse = false, width = 18, extraHeight = 4, a = 0.72, maskHost = hpBar,
@@ -735,10 +756,20 @@ local function BuildTopTargetHUD()
     ST.ApplyText(hpText, 11, 0.98, 0.99, 1.00, 1)
     hpText:SetShadowOffset(1, -1)
     hpText:SetPoint("CENTER", hpBar, "CENTER", 0, 0)
-    hpText:SetWidth(240)
+    hpText:SetWidth(160)
     hpText:SetJustifyH("CENTER")
     hpText:SetWordWrap(false)
     f._hpText = hpText
+
+    -- 最右侧独立百分比文字（中间数字 + 右侧百分比，12.1 机密值 C 端双通道全兼容）
+    local hpPctText = targetTextLayer:CreateFontString(nil, "OVERLAY")
+    ST.ApplyText(hpPctText, 10, 0.94, 0.96, 1.00, 0.96)
+    hpPctText:SetShadowOffset(1, -1)
+    hpPctText:SetPoint("RIGHT", hpBar, "RIGHT", -8, 0)
+    hpPctText:SetWidth(54)
+    hpPctText:SetJustifyH("RIGHT")
+    hpPctText:SetWordWrap(false)
+    f._hpPctText = hpPctText
 
     local nameText = targetTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(nameText, 11, 0.98, 0.99, 1.00, 1)
@@ -774,17 +805,24 @@ local function BuildTopTargetHUD()
     port._tex = pTex
     f._portrait = port
 
-    -- 目标的目标：贴主体右下角、悬在右侧空白区（不与下方 BUFF 网格同列，BUFF 再多也不会被压住）
-    local totBar = CreateWingBar(f, 84, 10, false)
-    totBar:SetPoint("TOPLEFT", f, "TOPRIGHT", 10, -20)
+    -- 目标的目标（方案 A · 现代 MMO 尾部下方略偏右悬垂胶囊）：
+    -- 锚定在目标蓝条右尾端下方略偏右，与左侧外挂圆形头像形成斜对角平衡；
+    -- 名称内嵌胶囊内（▸ 名字），下方目标光环在 ToT 显示时自动避让右侧胶囊区间，绝不重叠。
+    local totBar = CreateWingBar(f, 98, 14, false)
+    totBar:SetPoint("TOPRIGHT", ppBar, "BOTTOMRIGHT", 14, -5)
+    totBar:SetFrameLevel(hpBar:GetFrameLevel() + 5)
     totBar._flow = M.AttachBarLivingFlow(totBar, totBar._bar, {
-        reverse = false, period = 3.2, peakAlpha = 0.26, softAlpha = 0.14, depthAlpha = 0.20, depthSoftAlpha = 0.11,
+        reverse = false, period = 3.2, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
     })
-    -- 名字必须挂在小血条上：挂在目标条本体上时，小血条隐藏后名字仍残留上一次的内容（总显示「风蛇」）
-    local totName = totBar:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(totName, 10, 0.90, 0.92, 0.96, 1)
-    totName:SetPoint("BOTTOMLEFT", totBar, "TOPLEFT", 1, 2)
-    totName:SetWidth(90)
+    local totTextLayer = CreateFrame("Frame", nil, totBar)
+    totTextLayer:SetAllPoints(totBar)
+    totTextLayer:SetFrameLevel(totBar:GetFrameLevel() + 5)
+    totTextLayer:EnableMouse(false)
+    local totName = totTextLayer:CreateFontString(nil, "OVERLAY")
+    ST.ApplyText(totName, 10, 0.96, 0.97, 1.00, 1)
+    totName:SetShadowOffset(1, -1)
+    totName:SetPoint("LEFT", totBar, "LEFT", 6, 0)
+    totName:SetPoint("RIGHT", totBar, "RIGHT", -5, 0)
     totName:SetJustifyH("LEFT")
     totName:SetWordWrap(false)
     totBar._nameText = totName
@@ -895,12 +933,39 @@ end
 
 local function TargetAuraMetrics()
     local db = mod:GetDB()
-    local sz = math_floor(math_max(18, math_min(28, F.PlainNumber(db.targetAuraSize, 22) or 22)) + 0.5)
+    local f = CH.topTargetFrame
+    local tScale = (f and F.PlainNumber(f._kkTargetScale, 1)) or 1
+    local baseSz = F.PlainNumber(db.targetAuraSize, 22) or 22
+    local sz = math_floor(math_max(16, math_min(38, baseSz * tScale)) + 0.5)
     local rad = math_min(ST.GetCornerRadius(5), 5)
     if rad < 0 then rad = 0 end
     local wantBuffs = db.showTargetBuffs ~= false
     local wantDebuffs = db.showTargetDebuffs ~= false
-    return sz, rad, wantBuffs, wantDebuffs
+    local hostW = (f and f._auraHost and F.PlainNumber(f._auraHost:GetWidth(), nil)) or math_floor(TARGET_AURA_ROW_W * tScale + 0.5)
+    local rowW = math_max(sz * 3 + TARGET_AURA_GAP * 2, math_floor(hostW + 0.5))
+    return sz, rad, wantBuffs, wantDebuffs, rowW
+end
+
+function CH.UpdateTargetAuraWidth(totShown)
+    local f = CH.topTargetFrame
+    if not (f and f._auraHost) then return end
+    local barW = (f._hpBar and F.PlainNumber(f._hpBar:GetWidth(), nil)) or 256
+    local totW = (f._totBar and F.PlainNumber(f._totBar:GetWidth(), nil)) or 98
+    local ts = F.PlainNumber(f._kkTargetScale, 1) or 1
+    local overhang = math_floor(14 * ts + 0.5)
+    local reserve = totShown and math_max(48, (totW - overhang) + math_floor(8 * ts + 0.5)) or 0
+    local wantW = math_max(110, math_floor(barW - reserve + 0.5))
+    local curW = F.PlainNumber(f._auraHost:GetWidth(), 0) or 0
+    if math_abs(curW - wantW) >= 2 then
+        f._auraHost:SetWidth(wantW)
+        if CH.SyncTargetAuras and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+            CH.SyncTargetAuras()
+        elseif CH.SyncTargetAuras then
+            F.RunOutOfCombat("kkowoUI_CoreHUD_TargetAuraWidth", function()
+                if mod._active and CH.SyncTargetAuras then CH.SyncTargetAuras() end
+            end)
+        end
+    end
 end
 
 local function RefreshEngineTargetDivider()
@@ -1118,8 +1183,8 @@ local function EnsureTargetAuraEngine()
     local f = CH.topTargetFrame
     local host = f and f._auraHost
     if not (AK and host) or tgtAuraState.engineFailed then return false end
-    local sz, rad, wantBuffs, wantDebuffs = TargetAuraMetrics()
-    local fp = sz .. "|" .. rad
+    local sz, rad, wantBuffs, wantDebuffs, rowW = TargetAuraMetrics()
+    local fp = sz .. "|" .. rad .. "|" .. tostring(rowW or TARGET_AURA_ROW_W)
 
     if tgtAuraState.container then
         local c = tgtAuraState.container
@@ -1134,6 +1199,16 @@ local function EnsureTargetAuraEngine()
         end
         if needLayout then
             tgtAuraState.layoutFP = fp
+            local FlowDir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
+            if AK.ApplyContainerLayout then
+                pcall(AK.ApplyContainerLayout, c, {
+                    anchorPoint = "TOPLEFT",
+                    padding = { 0, 0, 0, 0 },
+                    rowWidth = (rowW or TARGET_AURA_ROW_W) + 0.4,
+                    growthH = FlowDir and FlowDir.Right or nil,
+                    growthV = FlowDir and FlowDir.Down or nil,
+                })
+            end
             AK.styles[tgtAuraState.debuffStyleKey] = BuildTargetAuraStyleTable(sz, rad, true)
             AK.styles[tgtAuraState.buffStyleKey] = BuildTargetAuraStyleTable(sz, rad, false)
             local divSpan = TARGET_AURA_DIV_GAP * 2 + 1
@@ -1208,7 +1283,7 @@ local function EnsureTargetAuraEngine()
         AK.ApplyContainerLayout(c, {
             anchorPoint = "TOPLEFT",
             padding = { 0, 0, 0, 0 },
-            rowWidth = TARGET_AURA_ROW_W + 0.4,
+            rowWidth = (rowW or TARGET_AURA_ROW_W) + 0.4,
             growthH = FlowDir and FlowDir.Right or nil,
             growthV = FlowDir and FlowDir.Down or nil,
         })
@@ -1523,7 +1598,8 @@ local function UpdateTargetAurasFallback()
         HideFallbackTargetSlots()
         return
     end
-    local sz, rad, wantBuffs, wantDebuffs = TargetAuraMetrics()
+    local sz, rad, wantBuffs, wantDebuffs, rowW = TargetAuraMetrics()
+    local maxRowW = rowW or TARGET_AURA_ROW_W
     local debuffs = wantDebuffs and CollectTargetAurasFallback("HARMFUL", 16) or {}
     local buffs = wantBuffs and CollectTargetAurasFallback("HELPFUL", TARGET_MAX_BUFFS) or {}
     local stepX = sz + TARGET_AURA_GAP
@@ -1536,7 +1612,7 @@ local function UpdateTargetAurasFallback()
 
     if #debuffs > 0 then
         for _, data in ipairs(debuffs) do
-            if xCursor > 0 and (xCursor + sz) > TARGET_AURA_ROW_W then
+            if xCursor > 0 and (xCursor + sz) > maxRowW then
                 xCursor = 0
                 yCursor = yCursor + stepY
             end
@@ -1554,7 +1630,7 @@ local function UpdateTargetAurasFallback()
     if #debuffs > 0 and #buffs > 0 then
         -- 减益末尾与增益之间：同排有空间时画竖向「|」分隔线并留 15px 距离；若已占满行则换新排并增加排距
         local lastRight = xCursor - TARGET_AURA_GAP
-        if (lastRight + divSpan + sz) <= TARGET_AURA_ROW_W then
+        if (lastRight + divSpan + sz) <= maxRowW then
             if div then
                 div:SetHeight(math_max(10, sz - 6))
                 ST.Hairline(div, true)
@@ -1574,7 +1650,7 @@ local function UpdateTargetAurasFallback()
 
     if #buffs > 0 then
         for _, data in ipairs(buffs) do
-            if xCursor > 0 and (xCursor + sz) > TARGET_AURA_ROW_W then
+            if xCursor > 0 and (xCursor + sz) > maxRowW then
                 xCursor = 0
                 yCursor = yCursor + stepY
             end

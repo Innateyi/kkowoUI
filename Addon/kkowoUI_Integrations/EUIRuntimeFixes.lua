@@ -489,9 +489,150 @@ local function EnsureMenuOverlapHooks()
     end
 end
 
+----------------------------------------------------------------------
+--  3) EUI 冷却管理器（CDM）目标减益残留清零守护（术士元素诅咒等怪死不消失）
+--     + 条发光面板灰显不可编辑图标中文悬停引导
+----------------------------------------------------------------------
+local TARGET_DEBUFF_CURSE_IDS = {
+    [1490]  = true, [11721] = true, [11722] = true, -- 元素诅咒
+    [17862] = true, [17937] = true,                 -- 暗影诅咒
+    [704]   = true, [7658]  = true, [7659]  = true, [11717] = true, -- 鲁莽诅咒
+    [1714]  = true, [11719] = true,                 -- 语言诅咒
+    [702]   = true, [1108]  = true, [6205]  = true, [7646]  = true, [11707] = true, [11708] = true, -- 虚弱诅咒
+    [980]   = true, [1014]  = true, [6217]  = true, [11711] = true, [11712] = true, [11713] = true, -- 痛苦诅咒
+    [603]   = true,                                 -- 厄运诅咒
+    [172]   = true, [6222]  = true, [6223]  = true, [7648]  = true, [11671] = true, [11672] = true, [25311] = true, -- 腐蚀术
+    [1130]  = true, [14323] = true, [14324] = true, [14325] = true, -- 猎人印记
+    [770]   = true, [778]   = true, [9749]  = true, [9907]  = true, [16857] = true, -- 精灵之火
+}
+
+local function IsTargetMissingOrDead()
+    if not _G.UnitExists then return true end
+    local okE, ex = pcall(_G.UnitExists, "target")
+    if not (okE and not F.IsSecret(ex) and ex == true) then return true end
+    if _G.UnitIsDeadOrGhost then
+        local okD, dead = pcall(_G.UnitIsDeadOrGhost, "target")
+        if okD and not F.IsSecret(dead) and dead == true then return true end
+    end
+    return false
+end
+
+local function ClearStaleCDMTargetDebuffOverlays()
+    if not mod._active then return end
+    if not IsTargetMissingOrDead() then return end
+    local EUI = _G.EllesmereUI
+    local cdmNS = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUICooldownManager
+    if type(cdmNS) ~= "table" then return end
+
+    local icons = cdmNS.cdmBarIcons
+    local fcTbl = cdmNS._ecmeFC
+    local clearedCount = 0
+    if type(icons) == "table" then
+        for _, list in pairs(icons) do
+            if type(list) == "table" then
+                for _, icon in ipairs(list) do
+                    if IsSafeFrame(icon) then
+                        local fc = type(fcTbl) == "table" and fcTbl[icon] or nil
+                        local sid = (fc and F.PlainNumber(fc.spellID, nil))
+                            or F.PlainNumber(icon.spellID, nil)
+                            or F.PlainNumber(icon.cooldownID, nil)
+                        if sid and TARGET_DEBUFF_CURSE_IDS[sid] then
+                            -- 清理 EUI FakeActive 叠层在目标死亡后残留的倒计时（如 4m 元素诅咒）
+                            local ov = icon._faOverlay or (fc and fc._faOverlay)
+                            if type(ov) == "table" then
+                                if ov.cd and ov.cd.Clear then pcall(ov.cd.Clear, ov.cd) end
+                                if ov.frame and ov.frame.SetAlpha then pcall(ov.frame.SetAlpha, ov.frame, 0) end
+                                ov._rule = nil
+                                clearedCount = clearedCount + 1
+                            end
+                            -- 同步扫子框体里属于 FakeActive 的 Cooldown 计时叠层（不碰暴雪原生真实冷却）
+                            if icon.GetChildren then
+                                local okC, children = pcall(function() return { icon:GetChildren() } end)
+                                if okC and type(children) == "table" then
+                                    for _, ch in ipairs(children) do
+                                        if IsSafeFrame(ch) and ch._faActive == true then
+                                            if ch.cd and ch.cd.Clear then pcall(ch.cd.Clear, ch.cd) end
+                                            pcall(ch.SetAlpha, ch, 0)
+                                            clearedCount = clearedCount + 1
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if clearedCount > 0 and type(cdmNS.FakeActive_QueueCdStateEval) == "function" then
+        pcall(cdmNS.FakeActive_QueueCdStateEval)
+    end
+    return clearedCount
+end
+mod.ClearStaleCDMTargetDebuffOverlays = ClearStaleCDMTargetDebuffOverlays
+
+local cdmGlowHintHooked = setmetatable({}, { __mode = "k" })
+local function AttachCDMGreyGlowHints()
+    if not mod._active then return end
+    local EUI = _G.EllesmereUI
+    local main = EUI and EUI._mainFrame
+    if not (IsSafeFrame(main) and main.IsShown and main:IsShown()) then return end
+    local function ScanForDesaturatedButtons(parent, depth)
+        if not IsSafeFrame(parent) or depth > 6 or not parent.GetChildren then return end
+        local okC, children = pcall(function() return { parent:GetChildren() } end)
+        if not (okC and type(children) == "table") then return end
+        for _, ch in ipairs(children) do
+            if IsSafeFrame(ch) and ch.IsShown and ch:IsShown() then
+                if not cdmGlowHintHooked[ch] and ch._shapeApplied and ch.GetRegions and ch.HookScript then
+                    local isDesat = false
+                    local okR, regs = pcall(function() return { ch:GetRegions() } end)
+                    if okR and type(regs) == "table" then
+                        for _, r in ipairs(regs) do
+                            if r and r.IsDesaturated then
+                                local okD, ds = pcall(r.IsDesaturated, r)
+                                if okD and ds == true then isDesat = true; break end
+                            end
+                        end
+                    end
+                    if isDesat then
+                        cdmGlowHintHooked[ch] = true
+                        ch:HookScript("OnEnter", function(self)
+                            if not mod._active then return end
+                            if EUI and type(EUI.ShowWidgetTooltip) == "function" then
+                                pcall(EUI.ShowWidgetTooltip, self,
+                                    "该技能属于无暴雪原生高亮的目标减益/直伤法术（如术士元素诅咒），EUI 条发光不支持编辑。\n建议在 /kk → 战斗 HUD → 武器特效 中启用「目标关键减益」精准追踪，怪物死亡自动 0 秒清零。")
+                            end
+                        end)
+                        ch:HookScript("OnLeave", function()
+                            if EUI and type(EUI.HideWidgetTooltip) == "function" then
+                                pcall(EUI.HideWidgetTooltip)
+                            end
+                        end)
+                    end
+                end
+                ScanForDesaturatedButtons(ch, depth + 1)
+            end
+        end
+    end
+    ScanForDesaturatedButtons(main, 0)
+end
+
+mod.ClearStaleCDMTargetDebuffOverlays = ClearStaleCDMTargetDebuffOverlays
+
 function mod:OnEnable()
     InstallEUISetCVarHook()
     EnsureMenuOverlapHooks()
+    self:RegisterEvent("PLAYER_TARGET_CHANGED", ClearStaleCDMTargetDebuffOverlays)
+    self:RegisterUnitEvent("UNIT_HEALTH", "target", function()
+        if IsTargetMissingOrDead() then ClearStaleCDMTargetDebuffOverlays() end
+    end)
+    local EUI = _G.EllesmereUI
+    if EUI and type(EUI.RefreshPage) == "function" and not mod._cdmGlowPageHooked then
+        mod._cdmGlowPageHooked = true
+        _G.hooksecurefunc(EUI, "RefreshPage", function()
+            if mod._active then C_Timer.After(0.05, AttachCDMGreyGlowHints) end
+        end)
+    end
     self:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(_, _, unit)
         local NP = _G.C_NamePlate
         if NP and NP.GetNamePlateForUnit and unit then

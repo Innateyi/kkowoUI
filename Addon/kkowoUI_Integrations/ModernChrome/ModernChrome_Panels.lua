@@ -1691,6 +1691,38 @@ do
         if IsSafeObj(title) and title.SetJustifyV then
             pcall(title.SetJustifyV, title, "MIDDLE")
         end
+
+        -- 任务追踪器首行区域标题（如「希尔斯布莱德丘陵」）防鸿蒙字体顶部 2~3px 裁切：
+        -- EUI_CustomQuestTracker 的 ScrollFrame 紧贴 y=0 裁剪，给顶缘留 4px 呼吸留白即可零改上游彻底根治。
+        local qt = _G.EUI_CustomQuestTracker
+        if IsSafeObj(qt) and qt.GetChildren then
+            for _, ch in ipairs({ qt:GetChildren() }) do
+                if IsSafeObj(ch) and ch.GetObjectType and ch:GetObjectType() == "ScrollFrame" then
+                    if not ch._kkTopPadSaved and ch.GetPoint then
+                        local okP, pt, rel, rpt, x, y = pcall(ch.GetPoint, ch, 1)
+                        if okP and pt == "TOPLEFT" and type(y) == "number" then
+                            ch._kkTopPadSaved = { pt, rel, rpt, x or 0, y }
+                        end
+                    end
+                    local sv = ch._kkTopPadSaved
+                    if sv then
+                        local _, rel, rpt, ox, oy = sv[1], sv[2], sv[3], sv[4], sv[5]
+                        local wantY = want and (oy - 4) or oy
+                        pcall(ch.SetPoint, ch, "TOPLEFT", rel, rpt, ox, wantY)
+                    end
+                    if not ch._kkClipHooked and ch.HookScript then
+                        ch._kkClipHooked = true
+                        ch:HookScript("OnShow", function()
+                            if mod._active and mod:GetDB().harmonyFontGuard ~= false then
+                                local s = ch._kkTopPadSaved
+                                if s then pcall(ch.SetPoint, ch, "TOPLEFT", s[2], s[3], s[4], s[5] - 4) end
+                            end
+                        end)
+                    end
+                    break
+                end
+            end
+        end
     end
 
     windowPolish.ApplyFontClipGuard = function()
@@ -2594,6 +2626,7 @@ local function RefreshAllModernHUD()
     pcall(StripZoneAbilityStyle)
     pcall(ApplyBlizzDurabilityVisibility)
     pcall(ApplyEUIBuiltinHUDSkinsOnce)
+    if MC.SkinMirrorTimers then pcall(MC.SkinMirrorTimers) end
     pcall(ApplyFlightTimerDedup)
     pcall(ApplyQuestieTownsfolkDedup, false)
     pcall(RefreshHDPetHappiness)

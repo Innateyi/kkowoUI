@@ -6,7 +6,7 @@ local _G = _G
 local F = _G.kkowoUI
 if not F then return end
 
-local ipairs, math_abs, pcall, tostring, type = ipairs, math.abs, pcall, tostring, type
+local ipairs, math_abs, pairs, pcall, setmetatable, tostring, type = ipairs, math.abs, pairs, pcall, setmetatable, tostring, type
 
 local UI = {}
 F._OptionsUI = UI
@@ -35,6 +35,7 @@ function F.BuildCollapsibleSection(sectionId, label, W, parent, y, builderFn, bl
             text = label or "高级选项",
             buttonText = isOpen and "收起" or "展开",
             width = 110,
+            _kkKeepInteractive = true,
             onClick = function()
                 expandedSections[sectionId] = not isOpen
                 if EUI and EUI.RefreshPage then
@@ -52,6 +53,75 @@ end
 
 function F.BuildAdvancedSection(sectionId, W, parent, y, builderFn, blank)
     return F.BuildCollapsibleSection("adv:" .. tostring(sectionId), "高级选项", W, parent, y, builderFn, blank)
+end
+
+-- 模块总开关关闭时自动将所有子级控件置灰并锁定，同时保留子级圆点原记忆位置（不强制清零）
+local function WrapChildSlot(cfg, mod, enableSlot, modOffTip)
+    if type(cfg) ~= "table" or cfg == enableSlot or cfg._kkKeepInteractive then
+        return cfg
+    end
+    local t = cfg.type
+    if t == "spacer" or (t == "label" and (not cfg.text or cfg.text == "")) then
+        return cfg
+    end
+    local copy = {}
+    for k, v in pairs(cfg) do copy[k] = v end
+    local origDisabled = cfg.disabled
+    local origDisabledTip = cfg.disabledTooltip
+    copy.disabled = function()
+        if not mod:IsEnabled() then return true end
+        if type(origDisabled) == "function" then return origDisabled() == true end
+        return origDisabled == true
+    end
+    if origDisabledTip ~= nil then
+        copy.disabledTooltip = function()
+            if not mod:IsEnabled() then return modOffTip end
+            if type(origDisabledTip) == "function" then return origDisabledTip() end
+            return origDisabledTip
+        end
+    else
+        copy.disabledTooltip = modOffTip
+    end
+    copy.rawTooltip = true
+    return copy
+end
+
+local function MakeScopedW(W, mod, enableSlot)
+    local modOffTip = "需先开启「" .. tostring(mod.title or mod.key) .. "」总开关。"
+    local proxy = {}
+    function proxy:DualRow(parent, yOffset, leftCfg, rightCfg, ...)
+        return W:DualRow(
+            parent, yOffset,
+            WrapChildSlot(leftCfg, mod, enableSlot, modOffTip),
+            WrapChildSlot(rightCfg, mod, enableSlot, modOffTip),
+            ...
+        )
+    end
+    function proxy:TripleRow(parent, yOffset, leftCfg, midCfg, rightCfg, ...)
+        return W:TripleRow(
+            parent, yOffset,
+            WrapChildSlot(leftCfg, mod, enableSlot, modOffTip),
+            WrapChildSlot(midCfg, mod, enableSlot, modOffTip),
+            WrapChildSlot(rightCfg, mod, enableSlot, modOffTip),
+            ...
+        )
+    end
+    if type(W.WideButton) == "function" then
+        function proxy:WideButton(parent, yOffset, cfg, ...)
+            return W:WideButton(parent, yOffset, WrapChildSlot(cfg, mod, enableSlot, modOffTip), ...)
+        end
+    end
+    return setmetatable(proxy, {
+        __index = function(_, key)
+            local v = W[key]
+            if type(v) == "function" then
+                return function(_, ...)
+                    return v(W, ...)
+                end
+            end
+            return v
+        end,
+    })
 end
 
 local function BuildModuleSection(modSpec, W, parent, y)
@@ -94,10 +164,11 @@ local function BuildModuleSection(modSpec, W, parent, y)
         end,
     }
 
+    local scopedW = MakeScopedW(W, mod, enableSlot)
     if slice and type(mod.BuildOptionsSection) == "function" then
-        y = mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
+        y = mod:BuildOptionsSection(slice, scopedW, parent, y, enableSlot, blank)
     elseif mod.BuildOptions then
-        y = mod:BuildOptions(W, parent, y, enableSlot, blank)
+        y = mod:BuildOptions(scopedW, parent, y, enableSlot, blank)
     else
         _, h = W:DualRow(parent, y, enableSlot, blank)
         y = y - h
@@ -109,31 +180,40 @@ local function BuildModuleSection(modSpec, W, parent, y)
 end
 
 function UI.BuildGroupPage(groupSpec, pageName, parent, yOffset)
+    if F.InstallEUIVirtualOverride then F.InstallEUIVirtualOverride() end
     local EUI = _G.EllesmereUI
     local W = EUI and EUI.Widgets
     if not W then return 0 end
     local y = yOffset or 0
     local blank = (EUI and EUI.BlankRowCfg and EUI.BlankRowCfg()) or nil
 
-    if groupSpec.isHub then
-        local hub = F.Modules.Get("controlHub")
-        if hub then
-            if pageName == "体检与守卫" and hub.BuildHealthPage then
-                y = hub:BuildHealthPage(W, parent, y, blank)
-            elseif pageName == "瘦身与高级" and hub.BuildSlimAndAdvancedPage then
-                y = hub:BuildSlimAndAdvancedPage(W, parent, y, blank)
-            elseif hub.BuildLauncherPage then
-                y = hub:BuildLauncherPage(W, parent, y, blank)
+    F._buildingKkowoOptionsPage = true
+    local ok, ret = pcall(function()
+        if groupSpec.isHub then
+            local hub = F.Modules.Get("controlHub")
+            if hub then
+                if pageName == "体检与守卫" and hub.BuildHealthPage then
+                    y = hub:BuildHealthPage(W, parent, y, blank)
+                elseif pageName == "瘦身与高级" and hub.BuildSlimAndAdvancedPage then
+                    y = hub:BuildSlimAndAdvancedPage(W, parent, y, blank)
+                elseif hub.BuildLauncherPage then
+                    y = hub:BuildLauncherPage(W, parent, y, blank)
+                end
             end
+            return math_abs(y) + 20
+        end
+
+        local keys = groupSpec.pageMap and groupSpec.pageMap[pageName] or {}
+        for _, modSpec in ipairs(keys) do
+            y = BuildModuleSection(modSpec, W, parent, y)
         end
         return math_abs(y) + 20
+    end)
+    F._buildingKkowoOptionsPage = false
+    if not ok then
+        _G.error(ret, 0)
     end
-
-    local keys = groupSpec.pageMap and groupSpec.pageMap[pageName] or {}
-    for _, modSpec in ipairs(keys) do
-        y = BuildModuleSection(modSpec, W, parent, y)
-    end
-    return math_abs(y) + 20
+    return ret
 end
 
 local function PrintStatus()
@@ -158,7 +238,7 @@ local SLIM_LIST = {
     "EllesmereUIDataBars", "YaMedia",
     "BlizzMove", "Leatrix_Maps", "WaypointUI",
     "VamoosesSlipstream", "VamoosesSlipstream_kkowo", "PrettyTooltip",
-    "TalentsForever", "ForeverFishing", "ArcAuras", "ArcAuras_Finds", "ArcAuras_LFG", "ArcUI",
+    "TalentsForever", "ArcAuras", "ArcAuras_Finds", "ArcAuras_LFG", "ArcUI",
     "EllesmereUIAuraBuffReminders", "EllesmereUIQuickdraw", "EllesmereUIMythicTimer",
     "EllesmereUIFriends", "EllesmereUIGroupFinder", "Polestar_Arcade",
     "GlowingBars", "MiniMarkers", "163UI_Info", "QuestieTrace", "BlizzMove_Debug",
@@ -171,11 +251,11 @@ UI.SLIM_GROUPS = {
     },
     {
         title = "闲置与无效目录",
-        items = "TalentsForever、ForeverFishing、ArcUI、163UI_Info、QuestieTrace、BlizzMove_Debug、Polestar_Arcade、EUI Quickdraw/MythicTimer/BuffReminders/Friends/GroupFinder",
+        items = "TalentsForever、ArcUI、163UI_Info、QuestieTrace、BlizzMove_Debug、Polestar_Arcade、EUI Quickdraw/MythicTimer/BuffReminders/Friends/GroupFinder",
     },
     {
         title = "保留核心插件",
-        items = "kkowoUI 9 目录、EUI 核心、北极星指南、任务助手、无限副本手册、装备评分、首领警报、拍卖助手、站位警报、报错口袋",
+        items = "kkowoUI 9 目录、EUI 核心、北极星指南、任务助手、无限副本手册、装备评分、首领警报、拍卖助手、站位警报、报错口袋、ForeverFishing（独立可选）",
     },
 }
 

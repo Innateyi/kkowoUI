@@ -67,7 +67,7 @@ local mod = F.RegisterModule("tooltipStyle", {
         roundedPrettyTips = true, -- 默认开启：PrettyTooltip 与全部 100% 复刻卡片统一 GPU 抗锯齿圆角
         roundedRadius = 8,        -- 圆角半径（4~12px，默认 8px）
         frostedGlass = true,      -- 仅在关闭 PrettyTooltip 全面统一时作为磨砂玻璃备用风格
-        glassOpacity = 0.82,      -- 磨砂备用浓度
+        glassOpacity = 0.80,      -- 全界面提示框统一半透明浓度（0.50~0.92，默认 0.80，杜绝黑底）
         plainWorldTipsFrosted = false, -- 默认关闭：场景牌子/草药/矿点/小地图/鸟点全部交回 PrettyTooltip 统一绘制
         v2Migrated = false,
         v3PrettyUnified = false,
@@ -623,6 +623,8 @@ local function SyncPrettyTooltipSettings()
     local ts = GetCardScale()
 
     if HasPrettyTooltip() and type(_G.PrettyTooltipDB) == "table" then
+        local unifiedAlpha = math_max(0.50, math_min(0.92, F.PlainNumber(db.glassOpacity, 0.80) or 0.80))
+        _G.PrettyTooltipDB.backdropAlpha = unifiedAlpha
         _G.PrettyTooltipDB.fontScale = fs
         _G.PrettyTooltipDB.tooltipScale = ts
         _G.PrettyTooltipDB.padding = GetPrettyPadding()
@@ -1987,28 +1989,23 @@ local function StyleHealthBar(r, g, b)
 end
 
 local function EnsureFallbackRoundMask(tip)
-    if not (tip and tip.CreateMaskTexture and tip.AddMaskTexture) then return end
+    if not (tip and tip.GetRegions) then return end
+    local ST = F.StyleTokens
+    if not (ST and ST.MaskTexture) then return end
     local want = WantRoundedPrettyTips()
-    local mask = tip._kkFallbackRoundMask
     if not want then
-        if mask then mask:Hide() end
+        ST.ClearRoundedMask(tip)
         return
     end
     local radius = GetPrettyRadius()
-    local path = EUI_ROUND_DIR_TT .. "rounded-" .. radius .. ".tga"
-    if not mask then
-        local ok, created = pcall(tip.CreateMaskTexture, tip)
-        if not (ok and created) then return end
-        mask = created
-        tip._kkFallbackRoundMask = mask
-        pcall(tip.AddMaskTexture, tip, mask)
-        pcall(mask.SetAllPoints, mask, tip)
+    for _, reg in ipairs({ tip:GetRegions() }) do
+        if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" then
+            local layer = reg.GetDrawLayer and F.PlainString(reg:GetDrawLayer(), nil) or nil
+            if layer == "BACKGROUND" or layer == "BORDER" then
+                ST.MaskTexture(tip, reg, radius)
+            end
+        end
     end
-    if mask._kkPath ~= path then
-        mask:SetTexture(path, "CLAMP", "CLAMP")
-        mask._kkPath = path
-    end
-    mask:Show()
 end
 
 local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
@@ -2019,9 +2016,7 @@ local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
     if tip.NineSlice and tip.NineSlice.SetAlpha then
         pcall(tip.NineSlice.SetAlpha, tip.NineSlice, 0)
     end
-    -- EUI/暴雪有些提示框不是 NineSlice，而是自绘方底 + 1px 方角描边。
-    -- 只盖一层卡片会被它从边缘透出来；这里直接给整个 tip 加圆角蒙版，
-    -- 连原底、描边、文字一起裁成同一个圆角，避免“卡片圆角、金框还是直角”。
+    -- 隐藏原生/EUI 实体纯黑底图并裁切圆角背景纹理，确保回退提示框同样保持半透明暗玻璃质感
     EnsureFallbackRoundMask(tip)
     if tip == GameTooltip and tip.SetScale then
         pcall(tip.SetScale, tip, GetCardScale())
@@ -2031,7 +2026,8 @@ local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
     if forceR and forceG and forceB then
         r, g, b = forceR, forceG, forceB
     end
-    F.Theme.PaintPrettyCardOverlay(tip, r, g, b, 34, { alpha = 1 })
+    local unifiedAlpha = math_max(0.50, math_min(0.92, F.PlainNumber(db.glassOpacity, 0.80) or 0.80))
+    F.Theme.PaintPrettyCardOverlay(tip, r, g, b, 34, { alpha = unifiedAlpha })
 
     local holder = EnsureFallbackIconPlate(tip)
     local plate = holder._iconPlate
@@ -2683,6 +2679,23 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             db.hideInCombat = v == true
             ApplyHideInCombatPreference()
         end,
+    }, {
+        type = "slider",
+        text = "全局提示框浓度",
+        tooltip = "统一调节所有提示框（含 PrettyTooltip、EUI 卡片、伤害/掷点提示）的半透明暗玻璃浓度（默认 0.80，杜绝黑底）。",
+        min = 0.50, max = 0.92, step = 0.02,
+        getValue = function() return math_max(0.50, math_min(0.92, F.PlainNumber(db.glassOpacity, 0.80) or 0.80)) end,
+        setValue = function(v)
+            db.glassOpacity = math_max(0.50, math_min(0.92, v))
+            if type(_G.PrettyTooltipDB) == "table" then
+                _G.PrettyTooltipDB.backdropAlpha = db.glassOpacity
+            end
+            RefreshAllEUICards()
+            RefreshNativeTipFrost()
+            if not HasPrettyTooltip() then PaintFallbackTooltip(GameTooltip) end
+            local dm = F.Modules and F.Modules.Get and F.Modules.Get("damageMeterSkin")
+            if dm and dm._active and dm.OnThemeChanged then pcall(dm.OnThemeChanged, dm) end
+        end,
     })
     y = y - h
 
@@ -2807,33 +2820,6 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                         _G.PrettyTooltipDB.minimapPanels = usePretty
                         _G.PrettyTooltipDB.taxiPanels = usePretty
                     end
-                    RefreshAllEUICards()
-                    RefreshNativeTipFrost()
-                end,
-            }, {
-                type = "slider",
-                text = "磨砂浓度",
-                tooltip = "仅在磨砂玻璃风格下生效，数值越大越不透明，默认 0.82。",
-                min = 0.50, max = 0.95, step = 0.02,
-                disabled = function() return db.unifyEUICards ~= false or db.frostedGlass == false end,
-                getValue = function() return GetGlassAlpha() end,
-                setValue = function(v)
-                    db.glassOpacity = v
-                    RefreshAllEUICards()
-                    RefreshNativeTipFrost()
-                end,
-            })
-            curY = curY - rh
-        else
-            _, rh = w:DualRow(p, curY, {
-                type = "slider",
-                text = "磨砂浓度",
-                tooltip = "仅在磨砂玻璃风格下生效，数值越大越不透明，默认 0.82。",
-                min = 0.50, max = 0.95, step = 0.02,
-                disabled = function() return db.unifyEUICards ~= false or db.frostedGlass == false end,
-                getValue = function() return GetGlassAlpha() end,
-                setValue = function(v)
-                    db.glassOpacity = v
                     RefreshAllEUICards()
                     RefreshNativeTipFrost()
                 end,

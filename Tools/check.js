@@ -3,6 +3,8 @@
 //       4) 禁止向暴雪核心全局框体表写字段 5) 顶层 local 数量上限
 //       6) 禁止读取未声明的 math_*/string_*/table_*/bit_* 本地别名
 //       7) 禁止 x and not F.IsSecret(x) 倒置机密值判断顺序
+//       8) 禁止 local x = obj:GetRegions()/GetChildren() 裸接多返回值（应包成 { obj:GetRegions() }）
+//       9) 禁止 DualRow 缺少第 4 参（应显式传 rightCfg 或 blank）
 'use strict';
 
 const fs = require('fs');
@@ -189,10 +191,32 @@ function checkFile(filePath) {
 
     switch (node.type) {
       case 'LocalStatement':
+        // 检查多返回值被单变量静默截断：local x = f:GetRegions() / f:GetChildren()
+        if (node.variables && node.variables.length === 1 && node.init && node.init.length === 1) {
+          const rhs = node.init[0];
+          if (rhs && rhs.type === 'CallExpression' && rhs.base && rhs.base.type === 'MemberExpression'
+            && rhs.base.identifier && rhs.base.identifier.type === 'Identifier'
+            && (rhs.base.identifier.name === 'GetRegions' || rhs.base.identifier.name === 'GetChildren')) {
+            errors.push(`${rel}:${rhs.loc.start.line}: ${rhs.base.identifier.name}() 返回多值，禁止裸赋给单个 local（应写成 { ...:${rhs.base.identifier.name}() }）`);
+          }
+        }
         // 先检查 init，再声明 variables
         visit(node.init);
         for (const v of node.variables) declareLocal(v.name);
         return;
+
+      case 'CallExpression': {
+        // 检查 DualRow 缺少第 4 个槽位参数（易导致半行右侧异常）
+        if (node.base && node.base.type === 'MemberExpression' && node.base.indexer === ':'
+          && node.base.identifier && node.base.identifier.type === 'Identifier'
+          && node.base.identifier.name === 'DualRow'
+          && node.arguments && node.arguments.length < 4) {
+          warnings.push(`${rel}:${node.loc.start.line}: DualRow 仅传了 ${node.arguments.length} 个参数，建议显式补全第 4 参 blank`);
+        }
+        visit(node.base);
+        visit(node.arguments);
+        return;
+      }
 
       case 'FunctionDeclaration': {
         if (node.isLocal && node.identifier) {

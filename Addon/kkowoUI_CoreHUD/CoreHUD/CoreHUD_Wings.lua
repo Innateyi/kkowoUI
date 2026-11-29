@@ -235,75 +235,65 @@ local function UpdateOrbAmbientGlow()
     local castR, castG, castB, castMajor = ResolveCastOrbStyle(now)
     local energized = inCombat or orbState.castActive or (now < (orbState.lastSpellUntil or 0))
 
+    local unlockOn = (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) == true
+    local ringR, ringG, ringB, ringA
+    local st = ORB_STATE_STYLE[orbStateKey]
+    if isCastState and castR then
+        ringR, ringG, ringB = castR, castG, castB
+        ringA = castMajor and 0.98 or 0.92
+    elseif st then
+        ringR, ringG, ringB, ringA = st[1], st[2], st[3], st[4]
+    else
+        ringR, ringG, ringB = r2, g2, b2
+        ringA = inCombat and 0.84 or 0.62
+    end
+
+    -- 柔和背光晕：跟随技能学派/职业色，克制透明度，彻底告别多叠 ADD 过爆纯白圈
     if orb._halo then
-        orb._halo:SetVertexColor(r2, g2, b2, 1)
-        if orb._haloAG and orb._haloAG._al then
-            orb._haloAG._al:SetFromAlpha(energized and 0.34 or 0.16)
-            orb._haloAG._al:SetToAlpha(energized and 0.66 or 0.32)
-            if not orb._haloAG:IsPlaying() then orb._haloAG:Play() end
+        orb._halo:SetVertexColor(ringR, ringG, ringB, 1)
+        if unlockOn then
+            if orb._haloAG and orb._haloAG:IsPlaying() then orb._haloAG:Stop() end
+            orb._halo:SetAlpha(0.14)
+        else
+            if orb._haloAG and orb._haloAG._al then
+                orb._haloAG._al:SetFromAlpha(energized and 0.14 or 0.08)
+                orb._haloAG._al:SetToAlpha(energized and 0.28 or 0.16)
+                if not orb._haloAG:IsPlaying() then orb._haloAG:Play() end
+            end
         end
         orb._halo:Show()
     end
-    -- 非战斗待机：两层流光环停转收起，只留柔和呼吸光晕（画面更沉稳，也省 GPU）
+    -- 彻底收起双层 ADD 旋转纯白过爆环，改为单层高饱和技能学派外环 + 清晰圆弧计时
     if orb._spinArc then
-        orb._spinArc:SetVertexColor(r2, g2, b2, 0.92)
-        orb._spinArc:SetShown(energized)
-        if orb._spinAG then
-            -- 重施法转得更快一点，读条/引导的节奏更直观；平时仍保持慢转。
-            orb._spinAG._rot:SetDuration(isCastState and (castMajor and 1.2 or 1.55) or 2.0)
-            if energized then
-                if not orb._spinAG:IsPlaying() then orb._spinAG:Play() end
-            elseif orb._spinAG:IsPlaying() then
-                orb._spinAG:Stop()
-            end
-        end
+        orb._spinArc:Hide()
+        if orb._spinAG and orb._spinAG:IsPlaying() then orb._spinAG:Stop() end
     end
     if orb._spinArc2 then
-        orb._spinArc2:SetVertexColor(r1 * 0.5 + 0.5, g1 * 0.5 + 0.5, b1 * 0.5 + 0.5, 0.54)
-        orb._spinArc2:SetShown(energized)
-        if orb._spinAG2 then
-            orb._spinAG2._rot:SetDuration(3.6)
-            if energized then
-                if not orb._spinAG2:IsPlaying() then orb._spinAG2:Play() end
-            elseif orb._spinAG2:IsPlaying() then
-                orb._spinAG2:Stop()
-            end
-        end
+        orb._spinArc2:Hide()
+        if orb._spinAG2 and orb._spinAG2:IsPlaying() then orb._spinAG2:Stop() end
     end
     if orb._burstRing then
-        orb._burstRing:SetVertexColor(r2, g2, b2, 1)
+        orb._burstRing:SetVertexColor(ringR, ringG, ringB, 0.72)
     end
-    -- 外圈状态色：待机职业色、挥砍暖金、远程冰青、施法按 PrettyTooltip 学派色。
-    -- 只改环，不动图标本体，保持现有流光玻璃质感。
+    if orb._flash then
+        orb._flash:SetVertexColor(ringR, ringG, ringB, 0.36)
+    end
+    -- 单层清晰外环（BLEND 非过爆）：待机职业色、挥砍暖金、远程冰青、施法按 PrettyTooltip 学派色
     if orb._stateRing then
-        local st = ORB_STATE_STYLE[orbStateKey]
-        local sr, sg, sb, sa
-        if isCastState and castR then
-            sr, sg, sb = castR, castG, castB
-            sa = castMajor and 1.00 or 0.94
-        elseif st then
-            sr, sg, sb, sa = st[1], st[2], st[3], st[4]
-        else
-            sr, sg, sb = r2, g2, b2
-            sa = inCombat and 0.74 or 0.48
-        end
         if orb._stateKey ~= orbStateKey or orb._stateCombat ~= inCombat
-            or orb._stateR ~= sr or orb._stateG ~= sg or orb._stateB ~= sb
-            or orb._stateA ~= sa then
+            or orb._stateR ~= ringR or orb._stateG ~= ringG or orb._stateB ~= ringB
+            or orb._stateA ~= ringA then
             orb._stateKey = orbStateKey
             orb._stateCombat = inCombat
-            orb._stateR, orb._stateG, orb._stateB, orb._stateA = sr, sg, sb, sa
-            orb._stateRing:SetVertexColor(sr, sg, sb, sa)
+            orb._stateR, orb._stateG, orb._stateB, orb._stateA = ringR, ringG, ringB, ringA
+            orb._stateRing:SetVertexColor(ringR, ringG, ringB, ringA)
         end
         orb._stateRing:SetShown(true)
     end
-    -- 重施法（读条 >= 2.4s）额外加一圈同学派色的外环，普通瞬发/短读条不显示。
+    -- 重施法（读条 >= 2.4s）外加一圈克制的同学派色强调环，无纯白过爆
     if orb._majorRing then
-        if isCastState and castMajor and castR then
-            local mr = castR * 0.70 + 0.30
-            local mg = castG * 0.70 + 0.30
-            local mb = castB * 0.70 + 0.30
-            orb._majorRing:SetVertexColor(mr, mg, mb, 0.58)
+        if isCastState and castMajor and castR and not unlockOn then
+            orb._majorRing:SetVertexColor(castR, castG, castB, 0.68)
             orb._majorRing:Show()
         else
             orb._majorRing:Hide()
@@ -333,11 +323,22 @@ SetCombatBadge = function(on, animate)
     end
 end
 
+local function IsVectorClassEmblem(iconPath)
+    if iconPath == ST.TEX.LOGO_FLAT then return true end
+    if type(iconPath) == "string" and iconPath:find("Icons\\Classes\\Class_", 1, true) then
+        return true
+    end
+    return false
+end
+
 local function SetOrbTexCoords(texObj, iconPath)
-    if iconPath == ST.TEX.LOGO_FLAT then
+    if IsVectorClassEmblem(iconPath) then
         texObj:SetTexCoord(0, 1, 0, 1)
+        local _, _, _, r2, g2, b2 = ST.GetClassGradient()
+        texObj:SetVertexColor(r2, g2, b2, 0.96)
     else
         texObj:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        texObj:SetVertexColor(1, 1, 1, 1)
     end
 end
 
@@ -1683,25 +1684,32 @@ local function SyncUpperSwingVisual()
     end
 
     local ohActive = swingState.ohEnd > now and swingState.ohDur > 0
+    local db = mod:GetDB()
+    local showSwing = db.showUpperSwing ~= false
     if not s and not ohActive then
         sw._bar:SetValue(0)
         if sw._spark then sw._spark:SetShown(false) end
         if sw._aimZone then sw._aimZone:Hide() end
-        if not (_G.InCombatLockdown and _G.InCombatLockdown()) and not swingState.autoRepeat then
-            sw:SetAlpha(0.30)
-        end
+        if sw._flow then sw._flow:SetEnabled(false) end
+        -- 空闲时彻底收起上方左翼挥砍条，不残留突兀的半透明空灰槽
+        sw:Hide()
         if CH.coreFrame._ohWing and CH.coreFrame._ohWing._isOHMode then
             CH.coreFrame._ohWing._bar:SetValue(0)
             if CH.coreFrame._ohWing._flow then CH.coreFrame._ohWing._flow:SetEnabled(false) end
+            CH.coreFrame._ohWing:Hide()
         end
-        if sw._flow then sw._flow:SetEnabled(false) end
         CH.swingTicker:Hide()
         UpdateOrbAmbientGlow()
         return
     end
 
-    sw:SetAlpha(1.0)
-    if sw._flow and not sw._flow._enabled then sw._flow:SetEnabled(true) end
+    if showSwing and s and d and d > 0.01 then
+        sw:SetAlpha(1.0)
+        sw:Show()
+        if sw._flow and not sw._flow._enabled then sw._flow:SetEnabled(true) end
+    else
+        sw:Hide()
+    end
     if s and d and d > 0.01 then
         local prog = math_max(0, math_min(1, (now - s) / d))
         local rem = e - now
@@ -1748,23 +1756,35 @@ local function SyncUpperSwingVisual()
         end
     end
 
-    if ohActive and CH.coreFrame._ohWing and CH.coreFrame._ohWing._isOHMode then
+    if ohActive and CH.coreFrame._ohWing and CH.coreFrame._ohWing._isOHMode and db.showUpperClassPower ~= false then
         local ohProg = math_max(0, math_min(1, (now - swingState.ohStart) / swingState.ohDur))
+        CH.coreFrame._ohWing:SetAlpha(1.0)
+        CH.coreFrame._ohWing:Show()
         CH.coreFrame._ohWing._bar:SetMinMaxValues(0, 1)
         CH.coreFrame._ohWing._bar:SetValue(ohProg)
         if CH.coreFrame._ohWing._flow and not CH.coreFrame._ohWing._flow._enabled then
             CH.coreFrame._ohWing._flow:SetEnabled(true)
         end
-    elseif CH.coreFrame._ohWing and CH.coreFrame._ohWing._flow and CH.coreFrame._ohWing._flow._enabled then
-        CH.coreFrame._ohWing._flow:SetEnabled(false)
+    elseif CH.coreFrame._ohWing and CH.coreFrame._ohWing._isOHMode then
+        CH.coreFrame._ohWing:Hide()
+        if CH.coreFrame._ohWing._flow and CH.coreFrame._ohWing._flow._enabled then
+            CH.coreFrame._ohWing._flow:SetEnabled(false)
+        end
     end
 end
 
-CH.swingTicker:SetScript("OnUpdate", function()
+local swingTickAccum = 0
+CH.swingTicker:SetScript("OnUpdate", function(_, elapsed)
     if not mod._active then
         CH.swingTicker:Hide()
         return
     end
+    if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then
+        return
+    end
+    swingTickAccum = swingTickAccum + (elapsed or 0.016)
+    if swingTickAccum < 0.016 then return end
+    swingTickAccum = 0
     SyncUpperSwingVisual()
 end)
 
@@ -1826,17 +1846,28 @@ local function UpdateUpperRightClassPower()
             local _, oh = _G.UnitAttackSpeed("player")
             ohSpeed = F.PlainNumber(oh, nil)
         end
+        local manaTop = CH.coreFrame._manaTopWing
         if show and ohWing and ohSpeed and ohSpeed > 0.1 then
             ohWing._isOHMode = true
-            ohWing:Show()
+            local now = GetTime()
+            ohWing:SetShown(swingState.ohEnd > now and swingState.ohDur > 0)
+            if manaTop then manaTop._isManaTopMode = false; manaTop:Hide() end
             if CH.coreFrame._rightTopGroove then CH.coreFrame._rightTopGroove:Hide() end
         else
             if ohWing then
                 ohWing._isOHMode = false
                 ohWing:Hide()
             end
+            -- 有蓝职业：上方右翼自适应为「5秒回蓝规则 / 2秒回蓝节拍」精致指示条（满蓝闲置自动隐藏，不留空灰槽）
+            local pType = _G.UnitPowerType and F.PlainNumber(_G.UnitPowerType("player"), 0) or 0
+            local useManaTop = show and manaTop ~= nil and (db.manaRegenSpark ~= "off") and pType == 0
+                and cls ~= "WARRIOR" and cls ~= "ROGUE" and cls ~= "DEATHKNIGHT"
+            if manaTop then
+                manaTop._isManaTopMode = useManaTop == true
+                if not useManaTop then manaTop:Hide() end
+            end
             if CH.coreFrame._rightTopGroove then
-                CH.coreFrame._rightTopGroove:SetShown(db.showUpperSwing ~= false)
+                CH.coreFrame._rightTopGroove:Hide()
             end
         end
     end
@@ -1892,11 +1923,11 @@ local function BuildCoreHUD()
     })
     f._ppWing = ppWing
 
-    -- 3) 上方左翼极细挥砍/自动射击条（初始值 0，静默暗槽不抢眼）
+    -- 3) 上方左翼极细挥砍/自动射击条（仅平砍/平射激活时显示，闲置自动收起不留空灰槽）
     local swingWing = CreateWingBar(f, wingW - 4, 5, false)
     swingWing:SetPoint("BOTTOMRIGHT", hpWing, "TOPRIGHT", 0, 2)
     swingWing._bar:SetValue(0)
-    swingWing:SetAlpha(0.35)
+    swingWing:Hide()
     local aimZone = swingWing._bar:CreateTexture(nil, "ARTWORK", nil, 2)
     aimZone:SetPoint("TOPRIGHT", swingWing._bar, "TOPRIGHT", 0, 0)
     aimZone:SetPoint("BOTTOMRIGHT", swingWing._bar, "BOTTOMRIGHT", 0, 0)
@@ -1912,12 +1943,19 @@ local function BuildCoreHUD()
     })
     f._swingWing = swingWing
 
-    -- 4) 上方右翼副资源分格 / 副手挥砍条 / 对称暗色空槽
+    -- 4) 上方右翼语义自适应条：连击点分格 / 双持副手挥砍 / 有蓝职业 5秒规则+2秒回蓝节拍条（无空灰槽残留）
     local rightGroove = CreateWingBar(f, wingW - 4, 5, false)
     rightGroove:SetPoint("BOTTOMLEFT", ppWing, "TOPLEFT", 0, 2)
     rightGroove._bar:SetValue(0)
-    rightGroove:SetAlpha(0.35)
+    rightGroove:Hide()
     f._rightTopGroove = rightGroove
+
+    local manaTopWing = CreateWingBar(f, wingW - 4, 5, false)
+    manaTopWing:SetPoint("BOTTOMLEFT", ppWing, "TOPLEFT", 0, 2)
+    manaTopWing._bar:SetMinMaxValues(0, 1)
+    manaTopWing._bar:SetValue(0)
+    manaTopWing:Hide()
+    f._manaTopWing = manaTopWing
 
     local pipsHolder = CreateFrame("Frame", nil, f)
     pipsHolder:SetSize(wingW - 4, 5)
@@ -1979,15 +2017,16 @@ local function BuildCoreHUD()
     orb:SetFrameLevel(f:GetFrameLevel() + 10)
     orb:EnableMouse(false)
 
-    -- 球体背后柔和职业色呼吸光晕
+    -- 球体背后柔和学派/职业色呼吸光晕（克制透明度，不参与解锁框体包围盒扩张）
     local orbHalo = orb:CreateTexture(nil, "BACKGROUND", nil, -5)
-    orbHalo:SetSize(orbSz * 1.95, orbSz * 1.95)
+    orbHalo:SetSize(orbSz * 1.55, orbSz * 1.55)
     orbHalo:SetPoint("CENTER", orb, "CENTER", 0, 0)
     orbHalo:SetTexture(ST.TEX.SOFT_GLOW)
     orbHalo:SetBlendMode("ADD")
-    orbHalo:SetAlpha(0.26)
+    orbHalo:SetAlpha(0.14)
+    orbHalo._kkMoverIgnore = true
     orb._halo = orbHalo
-    orb._haloAG = M.EnsurePulseAlpha(orbHalo, 0.18, 0.36, 2.2)
+    orb._haloAG = M.EnsurePulseAlpha(orbHalo, 0.08, 0.18, 2.4)
 
     local orbBg = orb:CreateTexture(nil, "BACKGROUND", nil, -2)
     orbBg:SetAllPoints()
@@ -2037,56 +2076,60 @@ local function BuildCoreHUD()
     cd:Hide()
     orb._cd = cd
 
-    -- 主外圈顺时针旋转发光弧
+    -- 保留兼容性字段（默认停播隐藏，彻底去除双层 ADD 纯白过爆环）
     local spinArc = orb:CreateTexture(nil, "OVERLAY", nil, 4)
-    spinArc:SetPoint("TOPLEFT", orb, "TOPLEFT", -5, 5)
-    spinArc:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 5, -5)
+    spinArc:SetPoint("TOPLEFT", orb, "TOPLEFT", -3, 3)
+    spinArc:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 3, -3)
     spinArc:SetTexture(ST.TEX.CIRCLE_ARC)
-    spinArc:SetBlendMode("ADD")
+    spinArc:SetBlendMode("BLEND")
+    spinArc._kkMoverIgnore = true
+    spinArc:Hide()
     orb._spinArc = spinArc
     orb._spinAG = M.EnsureSpinRing(spinArc, 2.4, false)
 
-    -- 副外圈逆时针流光弧（双层反向能量环）
     local spinArc2 = orb:CreateTexture(nil, "OVERLAY", nil, 3)
-    spinArc2:SetPoint("TOPLEFT", orb, "TOPLEFT", -7, 7)
-    spinArc2:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 7, -7)
+    spinArc2:SetPoint("TOPLEFT", orb, "TOPLEFT", -5, 5)
+    spinArc2:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 5, -5)
     spinArc2:SetTexture(ST.TEX.CIRCLE_ARC)
-    spinArc2:SetBlendMode("ADD")
+    spinArc2:SetBlendMode("BLEND")
+    spinArc2._kkMoverIgnore = true
+    spinArc2:Hide()
     orb._spinArc2 = spinArc2
     orb._spinAG2 = M.EnsureSpinRing(spinArc2, 4.6, true)
 
-    -- 切技能外扩光波环（零硬跳淡出）
+    -- 切技能外扩光波环（克制技能色淡出）
     local burstRing = orb:CreateTexture(nil, "OVERLAY", nil, 6)
     burstRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -2, 2)
     burstRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 2, -2)
     burstRing:SetTexture(ST.TEX.CIRCLE_ARC)
-    burstRing:SetBlendMode("ADD")
+    burstRing:SetBlendMode("BLEND")
+    burstRing._kkMoverIgnore = true
     burstRing:Hide()
     orb._burstRing = burstRing
 
     local orbRing = orb:CreateTexture(nil, "OVERLAY", nil, 5)
     orbRing:SetAllPoints()
     orbRing:SetTexture(ST.TEX.CIRCLE_RING)
-    orbRing:SetVertexColor(0.10, 0.12, 0.16, 0.96)
+    orbRing:SetVertexColor(0.08, 0.10, 0.14, 0.96)
     orb._ring = orbRing
 
-    -- 状态外环：覆盖在深色结构环上，用暖金/冰青/柔紫区分挥砍、远程、施法。
-    -- ADD 只提亮环线，不改变中间的技能图标与玻璃底。
+    -- 单层高饱和技能学派外环（BLEND 替代 ADD，饱和通透、零纯白过爆）
     local stateRing = orb:CreateTexture(nil, "OVERLAY", nil, 6)
     stateRing:SetAllPoints()
     stateRing:SetTexture(ST.TEX.CIRCLE_RING)
-    stateRing:SetBlendMode("ADD")
-    stateRing:SetVertexColor(0.30, 0.32, 0.38, 0.55)
+    stateRing:SetBlendMode("BLEND")
+    stateRing:SetVertexColor(0.30, 0.32, 0.38, 0.72)
     orb._stateRing = stateRing
     orb._stateKey = nil
 
-    -- 重施法外环：读条 >= 2.4s 时出现，颜色跟学派走，比状态环更宽一档。
+    -- 重施法外环（读条 >= 2.4s，BLEND 同学派色强调环）
     local majorRing = orb:CreateTexture(nil, "OVERLAY", nil, 7)
-    majorRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -4, 4)
-    majorRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 4, -4)
+    majorRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -3, 3)
+    majorRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 3, -3)
     majorRing:SetTexture(ST.TEX.CIRCLE_RING)
-    majorRing:SetBlendMode("ADD")
-    majorRing:SetVertexColor(0.55, 0.55, 0.62, 0.58)
+    majorRing:SetBlendMode("BLEND")
+    majorRing:SetVertexColor(0.55, 0.55, 0.62, 0.68)
+    majorRing._kkMoverIgnore = true
     majorRing:Hide()
     orb._majorRing = majorRing
 

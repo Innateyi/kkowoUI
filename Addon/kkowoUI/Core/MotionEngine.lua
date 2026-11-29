@@ -171,6 +171,51 @@ loadWatchFrame:SetScript("OnEvent", function()
     end
 end)
 
+local unlockQuiet = false
+local livingFlowRegistry = setmetatable({}, { __mode = "k" })
+
+function M.IsUnlockQuiet()
+    if unlockQuiet then return true end
+    local EUI = _G.EllesmereUI
+    return (EUI and EUI._unlockActive == true) == true
+end
+
+function M.SetUnlockQuiet(active)
+    local want = active == true
+    if unlockQuiet == want then return end
+    unlockQuiet = want
+    if want then
+        for ag in pairs(loopAnimRegistry) do
+            if ag and ag.Stop then pcall(ag.Stop, ag) end
+        end
+        for flow in pairs(livingFlowRegistry) do
+            if flow and flow._clip and flow._clip.Hide then pcall(flow._clip.Hide, flow._clip) end
+            if flow and flow._ag and flow._ag.Stop then pcall(flow._ag.Stop, flow._ag) end
+            if flow and flow._agDepth and flow._agDepth.Stop then pcall(flow._agDepth.Stop, flow._agDepth) end
+            if flow then flow._active = false end
+        end
+    else
+        for flow in pairs(livingFlowRegistry) do
+            if flow and type(flow.Refresh) == "function" then
+                pcall(flow.Refresh, flow)
+            end
+        end
+        for ag, checkFn in pairs(loopAnimRegistry) do
+            if ag and ag.Play then
+                local okPlay = true
+                if type(checkFn) == "function" then
+                    local ok, res = pcall(checkFn, ag)
+                    okPlay = ok and res == true
+                end
+                if okPlay then
+                    if ag.Stop then pcall(ag.Stop, ag) end
+                    pcall(ag.Play, ag)
+                end
+            end
+        end
+    end
+end
+
 function M.RegisterLoopAnim(ag, isActiveFn)
     if not ag then return end
     loopAnimRegistry[ag] = isActiveFn or true
@@ -796,6 +841,7 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
     local clip = CreateFrame("Frame", nil, statusBar)
     clip:SetClipsChildren(true)
     clip:EnableMouse(false)
+    clip._kkMoverIgnore = true
     local lvl = F.PlainNumber(statusBar.GetFrameLevel and statusBar:GetFrameLevel(), 10) or 10
     clip:SetFrameLevel(lvl + (opts.levelOffset or 2))
 
@@ -870,6 +916,7 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
     }
 
     local function IsFlowWantPlay()
+        if M.IsUnlockQuiet() then return false end
         if not ctrl._enabled then return false end
         if not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_barFlow", ctrl._fxOverride)) then
             return false
@@ -1025,6 +1072,10 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
     -- 只重排尺寸/圆角，不 Stop/Play 动画组。目标条每次换目标都会走 ApplyWingStyle，
     -- 之前用 Refresh 会把流光从第一帧重新开始，看起来就是“闪一下再重来”。
     function ctrl:RefreshLayout(rad)
+        if M.IsUnlockQuiet() then
+            self:Refresh(rad)
+            return
+        end
         local want = self._enabled and (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_barFlow", self._fxOverride)) == true
         if not want or not self._active then
             self:Refresh(rad)
@@ -1077,7 +1128,7 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
             self._clip:ClearAllPoints()
             self._clip:SetAllPoints(target)
         end
-        if self._active then
+        if self._active and not M.IsUnlockQuiet() then
             self._clip:Show()
             self._mover1:Show()
             self._mover2:Show()
@@ -1090,6 +1141,8 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         self._period = math_max(0.85, period or 3.0)
         if self._active then self:Refresh(self._maskedRad >= 0 and self._maskedRad or nil) end
     end
+
+    livingFlowRegistry[ctrl] = true
 
     if (not ctrl._noHooks) and statusBar.HookScript then
         pcall(statusBar.HookScript, statusBar, "OnSizeChanged", function()
@@ -2083,6 +2136,7 @@ function M.PlayBarArriveGlide(bar, cur, maxVal, trailCtrl, opts)
     end
     st.gen = st.gen + 1
     st.armedGen = st.gen
+    st.startVal = startVal
     st.targetVal = hp
     st.targetMax = mx
     st.trail = trailCtrl
@@ -2095,7 +2149,7 @@ function M.PlayBarArriveGlide(bar, cur, maxVal, trailCtrl, opts)
         override = override,
         instant = true,
     })
-    -- 拖尾同步到起点值，确保向上滑入期间不会露出假掉血段
+    -- 拖尾保持隐藏/与起点同步，绝不在滑入结束前提前跳到终点值，彻底消除切目标右侧白色竖缝残影
     if trailCtrl and trailCtrl.SetValue then
         trailCtrl:SetValue(startVal, mx, true)
     end
@@ -2105,6 +2159,7 @@ function M.PlayBarArriveGlide(bar, cur, maxVal, trailCtrl, opts)
             st.pending = false
             if st.gen ~= st.armedGen then return end
             if not bar:IsVisible() then return end
+            local snapGen = st.gen
             M.SetBarValue(bar, st.targetVal, {
                 fxKey = "fx_smoothMain",
                 override = st.override,
@@ -2112,7 +2167,16 @@ function M.PlayBarArriveGlide(bar, cur, maxVal, trailCtrl, opts)
                 instant = false,
             })
             if st.trail and st.trail.SetValue then
-                st.trail:SetValue(st.targetVal, st.targetMax, true)
+                -- 滑入过程中拖尾停在起点下方（完全被填充遮住），待 0.20s 滑入到位后再无感对齐终点
+                st.trail:SetValue(st.startVal or 0, st.targetMax, true)
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.20, function()
+                        if st.gen ~= snapGen then return end
+                        if st.trail and st.trail.SetValue then
+                            st.trail:SetValue(st.targetVal, st.targetMax, true)
+                        end
+                    end)
+                end
             end
         end
     end

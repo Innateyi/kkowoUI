@@ -309,12 +309,15 @@ local function SkinBreakdownTooltip(tt)
         bgHost:Show()
         local ar, ag, ab = F.Theme.GetAccent()
         local rad = GetTooltipRadius()
+        local ttMod = F.Modules and F.Modules.Get and F.Modules.Get("tooltipStyle")
+        local ttDB = ttMod and ttMod.GetDB and ttMod:GetDB() or nil
+        local unifiedAlpha = (ttDB and F.PlainNumber(ttDB.glassOpacity, nil)) or 0.80
         F.Theme.PaintPrettyCardOverlay(bgHost, ar, ag, ab, 28, {
             rounded = true,
             radius = rad,
-            alpha = 0.94,
+            alpha = unifiedAlpha,
             haloAlpha = 0.22,
-            headerTopAlpha = 0.34,
+            headerTopAlpha = 0.30,
         })
         if tt._bg and tt._bg.SetAlpha then pcall(tt._bg.SetAlpha, tt._bg, 0) end
         if tt._hdrBg and tt._hdrBg.SetAlpha then pcall(tt._hdrBg.SetAlpha, tt._hdrBg, 0) end
@@ -512,55 +515,172 @@ local function RefreshAll()
 end
 
 -- ---------------------------------------------------------------------------
--- 3) 威胁统计窗（EllesmereUIThreatMeterFrame）：与伤害统计同一套圆角进度条与图标圆角
---    EUI 的 ThreatMeter 是独立窗口（不走 DamageMeters 的 _windows），此前完全没进皮肤链路，
---    所以左下威胁条一直是原生平条 + 方角，与右上伤害统计的流光玻璃观感割裂。
+-- 3) 威胁统计窗（EllesmereUIThreatMeterFrame）：
+--    • 与伤害统计完全统一：隐藏 EUI 固定高度空黑大框，改为紧贴实际可见行的动态半透明圆角玻璃壳（0 行时自动隐藏）
+--    • 隐藏外凸纯白 row.self 竖条，改为圆角条内柔和自身高光内框，彻底消除割裂感
+--    • 监听行显隐与副本威胁事件，动态新建第 3~N 行实时同步圆角与玻璃高度
 -- ---------------------------------------------------------------------------
 local threatWindows = setmetatable({}, { __mode = "k" })
 
+local function UpdateThreatDynamicGlass(f)
+    local rec = threatWindows[f]
+    if not (rec and IsSafe(f)) then return end
+    local glass = rec.glass
+    if not glass then return end
+    if not (mod._active and mod:GetDB().roundMainBars ~= false) then
+        glass:Hide()
+        return
+    end
+    local firstRow, lastRow = nil, nil
+    local visCount = 0
+    if type(f.rows) == "table" then
+        for _, row in ipairs(f.rows) do
+            if type(row) == "table" and row.IsShown and row:IsShown() then
+                visCount = visCount + 1
+                if not firstRow then firstRow = row end
+                lastRow = row
+            end
+        end
+    end
+    if visCount == 0 then
+        glass:Hide()
+        return
+    end
+    local topAnchor = (f.header and f.header.IsShown and f.header:IsShown()) and f.header or firstRow
+    glass:ClearAllPoints()
+    glass:SetPoint("TOPLEFT", topAnchor, "TOPLEFT", -4, 4)
+    glass:SetPoint("TOPRIGHT", topAnchor, "TOPRIGHT", 4, 4)
+    glass:SetPoint("BOTTOMLEFT", lastRow, "BOTTOMLEFT", -4, -4)
+    glass:SetPoint("BOTTOMRIGHT", lastRow, "BOTTOMRIGHT", 4, -4)
+    local rad = GetBarRadius()
+    local ttMod = F.Modules and F.Modules.Get and F.Modules.Get("tooltipStyle")
+    local ttDB = ttMod and ttMod.GetDB and ttMod:GetDB() or nil
+    local glassA = math_min(0.76, (ttDB and F.PlainNumber(ttDB.glassOpacity, nil)) or 0.72)
+    local ar, ag, ab = F.Theme.GetAccent()
+    F.Theme.PaintPrettyCardOverlay(glass, ar, ag, ab, 20, {
+        rounded = true,
+        radius = math_max(6, rad),
+        alpha = glassA,
+        haloAlpha = 0.14,
+        headerTopAlpha = 0.20,
+        headerBottomAlpha = 0.00,
+    })
+    glass:Show()
+end
+
+local function SkinThreatRow(f, row, rad, rec)
+    if type(row) ~= "table" or not row.fill then return end
+    ApplyRoundedStatusBar(row.fill, true, rad, true)
+    if row.bg and ST and ST.MaskTexture then
+        ST.MaskTexture(row, row.bg, rad)
+    end
+    if row.classIcon then
+        ApplyRoundedIcon(row, row.classIcon, true, math_min(rad, 4), 18)
+    end
+    if row.petIcon then
+        ApplyRoundedIcon(row, row.petIcon, true, math_min(rad, 4), 18)
+    end
+    -- 隐藏左侧外凸纯白竖条 row.self，替换为圆角条内柔和自身高亮柔边
+    if row.self then
+        if row.self.SetAlpha then pcall(row.self.SetAlpha, row.self, 0) end
+        if not row._kkSelfGlow and row.fill.CreateTexture then
+            local gl = row.fill:CreateTexture(nil, "OVERLAY", nil, 3)
+            gl:SetAllPoints(row.fill)
+            gl:SetTexture(ST and ST.TEX and ST.TEX.FLAT or "Interface\\Buttons\\WHITE8x8")
+            gl:SetBlendMode("ADD")
+            gl:SetVertexColor(1, 1, 1, 0.14)
+            if ST and ST.MaskTexture then ST.MaskTexture(row.fill, gl, rad) end
+            gl:Hide()
+            row._kkSelfGlow = gl
+        end
+        if row._kkSelfGlow then
+            local own = (row._own == true) or (row.self.IsShown and row.self:IsShown() == true)
+            row._kkSelfGlow:SetShown(own)
+            if ST and ST.MaskTexture then ST.MaskTexture(row.fill, row._kkSelfGlow, rad) end
+        end
+    end
+    if not row._kkThreatRowHooked and row.HookScript then
+        row._kkThreatRowHooked = true
+        row:HookScript("OnShow", function()
+            if mod._active then
+                UpdateThreatDynamicGlass(f)
+                if row._kkSelfGlow and row.self then
+                    row._kkSelfGlow:SetShown((row._own == true) or (row.self.IsShown and row.self:IsShown() == true))
+                end
+            end
+        end)
+        row:HookScript("OnHide", function()
+            if mod._active then UpdateThreatDynamicGlass(f) end
+        end)
+    end
+    rec.rows[#rec.rows + 1] = row
+end
+
 local function SkinThreatWindowImpl(f)
     if not (mod._active and IsSafe(f) and type(f.rows) == "table") then return end
-    SkinWindowShell(f)
     local rad = GetBarRadius()
     local rec = threatWindows[f]
     if not rec then
         rec = { rows = {} }
         threatWindows[f] = rec
     end
+    -- 压制 EUI 固定高度空黑大框，由紧贴可见行的动态半透明玻璃壳接管（仍保留原 bg/border 供停用还原）
+    if f.bg and f.bg.SetAlpha then pcall(f.bg.SetAlpha, f.bg, 0) end
+    if f.border and f.border.SetAlpha then pcall(f.border.SetAlpha, f.border, 0) end
+    if f.header and f.header.bg and f.header.bg.SetAlpha then pcall(f.header.bg.SetAlpha, f.header.bg, 0) end
+    if f.header and f.header.line and f.header.line.SetAlpha then pcall(f.header.line.SetAlpha, f.header.line, 0) end
+
+    if not rec.glass then
+        local g = CreateFrame("Frame", nil, f)
+        g:SetFrameLevel(math_max(0, (F.PlainNumber(f:GetFrameLevel(), 2) or 2) - 1))
+        g:EnableMouse(false)
+        g:Hide()
+        rec.glass = g
+    end
+
     rec.rows = {}
     for _, row in ipairs(f.rows) do
-        if type(row) == "table" and row.fill then
-            ApplyRoundedStatusBar(row.fill, true, rad, true)
-            if row.bg and ST and ST.MaskTexture then
-                ST.MaskTexture(row, row.bg, rad)
-            end
-            if row.classIcon then
-                ApplyRoundedIcon(row, row.classIcon, true, math_min(rad, 4), 18)
-            end
-            if row.petIcon then
-                ApplyRoundedIcon(row, row.petIcon, true, math_min(rad, 4), 18)
-            end
-            rec.rows[#rec.rows + 1] = row
-        end
+        SkinThreatRow(f, row, rad, rec)
     end
+    UpdateThreatDynamicGlass(f)
+
     if not rec.hooked and f.HookScript then
         rec.hooked = true
         f:HookScript("OnShow", function()
             if mod._active then SkinThreatWindow(f) end
+        end)
+        f:HookScript("OnHide", function()
+            if rec.glass then rec.glass:Hide() end
         end)
     end
 end
 
 SkinThreatWindow = SkinThreatWindowImpl
 mod.SkinThreatWindow = SkinThreatWindowImpl  -- 供测试/外部窗口重刷直接调用（幂等）
+mod.GetThreatGlass = function(f)
+    local rec = f and threatWindows[f]
+    return rec and rec.glass or nil
+end
 
 local function UnskinThreatWindows()
     for f, rec in pairs(threatWindows) do
+        if rec.glass then
+            F.Theme.HidePrettyCardOverlay(rec.glass)
+            rec.glass:Hide()
+        end
+        if IsSafe(f) then
+            if f.bg and f.bg.SetAlpha then pcall(f.bg.SetAlpha, f.bg, 1) end
+            if f.border and f.border.SetAlpha then pcall(f.border.SetAlpha, f.border, 1) end
+            if f.header and f.header.bg and f.header.bg.SetAlpha then pcall(f.header.bg.SetAlpha, f.header.bg, 1) end
+            if f.header and f.header.line and f.header.line.SetAlpha then pcall(f.header.line.SetAlpha, f.header.line, 1) end
+        end
         for _, row in ipairs(rec.rows or {}) do
             if row.fill then ApplyRoundedStatusBar(row.fill, false, 4, false) end
             if ST and ST.ClearRoundedMask then ST.ClearRoundedMask(row) end
             if row.classIcon then ApplyRoundedIcon(row, row.classIcon, false, 4, 18) end
             if row.petIcon then ApplyRoundedIcon(row, row.petIcon, false, 4, 18) end
+            if row.self and row.self.SetAlpha then pcall(row.self.SetAlpha, row.self, 0.95) end
+            if row._kkSelfGlow then row._kkSelfGlow:Hide() end
         end
         rec.rows = {}
     end
@@ -569,6 +689,14 @@ end
 function mod:OnEnable()
     if not F.IsAddOnLoaded("EllesmereUIDamageMeters") and not F.IsAddOnLoaded("EllesmereUIForeverEssentials") then return end
     RefreshAll()
+    local QueueThreatReskin = F.Debounce(0.08, function()
+        if not mod._active then return end
+        local threat = _G.EllesmereUIThreatMeterFrame
+        if threat and threat:IsShown() then SkinThreatWindow(threat) end
+    end)
+    self:RegisterEvent("UNIT_THREAT_LIST_UPDATE", QueueThreatReskin)
+    self:RegisterEvent("PLAYER_TARGET_CHANGED", QueueThreatReskin)
+    self:RegisterEvent("GROUP_ROSTER_UPDATE", QueueThreatReskin)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         RefreshAll()
         C_Timer.After(1.0, function() if mod._active then RefreshAll() end end)

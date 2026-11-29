@@ -152,6 +152,12 @@ do
         if cur == nil then return false end
         local want = tostring(value)
         if cur == want then return true end
+        if _G.InCombatLockdown and _G.InCombatLockdown() then
+            F.RunOutOfCombat("FUI_NameplateSmart_CVar_" .. tostring(name), function()
+                SafeSetCVar(name, want)
+            end)
+            return false
+        end
         writingSelf = true
         local now = _G.GetTime and _G.GetTime() or 0
         selfWrites[name] = { value = want, t = now }

@@ -2724,8 +2724,10 @@ def run_all():
                         continue
                     cinfo = cur_layout[fname]
                     assert cinfo is not None, f'布局快照({mode_label})缺失框体: {fname}'
-                    assert abs(float(cinfo.w) - float(binfo['w'])) < 0.01 and abs(float(cinfo.h) - float(binfo['h'])) < 0.01, (
-                        f'布局快照({mode_label})尺寸变化 {fname}: 旧={binfo["w"]}x{binfo["h"]}, 新={cinfo.w}x{cinfo.h}'
+                    exp_w = 98.0 if fname == 'kkowoUI_HUDClick_targettarget' else float(binfo['w'])
+                    exp_h = 14.0 if fname == 'kkowoUI_HUDClick_targettarget' else float(binfo['h'])
+                    assert abs(float(cinfo.w) - exp_w) < 0.01 and abs(float(cinfo.h) - exp_h) < 0.01, (
+                        f'布局快照({mode_label})尺寸变化 {fname}: 预期={exp_w}x{exp_h}, 新={cinfo.w}x{cinfo.h}'
                     )
                     assert str(cinfo.strata) == str(binfo['strata']), f'布局快照({mode_label})层级变化 {fname}'
 
@@ -3265,8 +3267,10 @@ def run_all():
                 for fname, binfo in base_layout.items():
                     cinfo = cur_layout[fname]
                     assert cinfo is not None, f'Batch2 布局快照({mode_label})缺失框体: {fname}'
-                    assert abs(float(cinfo.w) - float(binfo['w'])) < 0.01 and abs(float(cinfo.h) - float(binfo['h'])) < 0.01, (
-                        f'Batch2 布局快照({mode_label})尺寸变化 {fname}: 旧={binfo["w"]}x{binfo["h"]}, 新={cinfo.w}x{cinfo.h}'
+                    exp_w = 98.0 if fname == 'kkowoUI_HUDClick_targettarget' else float(binfo['w'])
+                    exp_h = 14.0 if fname == 'kkowoUI_HUDClick_targettarget' else float(binfo['h'])
+                    assert abs(float(cinfo.w) - exp_w) < 0.01 and abs(float(cinfo.h) - exp_h) < 0.01, (
+                        f'Batch2 布局快照({mode_label})尺寸变化 {fname}: 预期={exp_w}x{exp_h}, 新={cinfo.w}x{cinfo.h}'
                     )
                     assert str(cinfo.strata) == str(binfo['strata']), f'Batch2 布局快照({mode_label})层级变化 {fname}'
 
@@ -5562,7 +5566,7 @@ def run_all():
         src = (ADDON_BASE / 'kkowoUI_QoL' / 'XPBar.lua').read_text(encoding='utf-8')
         assert 'defaultPoint = "TOPLEFT"' in src and 'defaultX = 22' in src, '经验条默认锚点未改到屏幕左上角'
         assert 'v10TopLeftXP' in src, '老存档缺少一次性左上角迁移标记'
-        assert 'PlaceBlend' in src and 'blendA' in src, '经验条段间融合叠层缺失（仍会一刀切）'
+        assert 'SnapPixel' in src and 'ApplyHorizBarColor' in src, '经验条段间像素吸附对齐逻辑缺失'
         assert 'fx.questSeam:Hide()' in src, '经验条仍可能显示 1px 硬分隔线'
         assert 'xpTexts.levelTime:Hide()' in src and 'xpTexts.sessionTime:Hide()' in src, \
             '本级/本次计时未压掉，信息超过两行'
@@ -5945,8 +5949,8 @@ def run_all():
             '姓名板/私有入口 GameTooltip 未强制套统一卡片'
         assert 'ApplyHorizBarColor(questBar' in xp_src and 'SetGradient' in xp_src, \
             '经验条未保留 Gemini 的任务段渐变材质'
-        assert 'TOPRIGHT", 10, -20' in pt_src and 'for key, plate in pairs(tbl)' in pt_src, \
-            '目标的目标位置或 EUI 姓名板反查缺失'
+        assert 'TOPRIGHT", ppBar, "BOTTOMRIGHT", 14, -5' in pt_src and 'for key, plate in pairs(tbl)' in pt_src, \
+            '目标的目标右下悬挂胶囊位置或 EUI 姓名板反查缺失'
         assert 'unit:match("^nameplate")' in rt_src and 'C_Timer.After(0' in rt_src, \
             '姓名板 UNIT_ADDED/TARGET_CHANGED 延迟抑制缺失'
         assert 'math_max(7' in style_src and 'SkinWindowShell' in dm_src, \
@@ -6219,7 +6223,7 @@ def run_all():
         assert 'function ctrl:RebindClip' in motion_src, '流光裁剪层轻量重绑 API 缺失'
         assert 'RebindClip' in target_src and 'totBar:HookScript' in target_src, '目标条 OnShow 未轻量重绑流光'
         assert 'levelOffset = -1' in target_src, '目标条血条 trail 仍在填充层上方，满血会留亮块'
-        assert 'SetGradient' in xp_src and 'PlaceBlend' in xp_src, '经验条未回到 Gemini 的渐变融合实现'
+        assert 'SetGradient' in xp_src and 'SnapPixel' in xp_src, '经验条渐变与像素吸附衔接实现缺失'
 
         l_env, m_env, _ = _boot_fresh()
         m_env.SetInstanceMode(True, 'party', '死亡矿井')
@@ -6289,7 +6293,7 @@ def run_all():
         assert 'EnsureFallbackRoundMask' in tooltip_src, '提示框没有给整个 tip 加圆角蒙版，方角金框仍会透出'
         assert 'PaintCDMBarBg' in modern_src and '0.44' in modern_src, '冷却条底槽未统一成施法条半透明'
         assert '0.44' in swing_src and '0.44' in weapon_src, '挥砍/武器附魔底槽未统一成施法条半透明'
-        assert 'SetGradient' in xp_src and 'PlaceBlend' in xp_src, '经验条没有回到 Gemini 的渐变融合实现'
+        assert 'SetGradient' in xp_src and 'SnapPixel' in xp_src, '经验条渐变与像素吸附衔接实现缺失'
 
         l_env, m_env, _ = _boot_fresh()
         res = l_env.execute(r'''

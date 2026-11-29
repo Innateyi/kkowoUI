@@ -27,9 +27,40 @@ local GetTime = GetTime
 local C_Timer = C_Timer
 
 local rawIsSecret = _G.issecretvalue
+local rawIsSecretTable = _G.issecrettable
 
 function F.IsSecret(v)
-    return rawIsSecret ~= nil and rawIsSecret(v) or false
+    local fnVal = rawIsSecret or _G.issecretvalue
+    if fnVal ~= nil and fnVal(v) then
+        return true
+    end
+    if type(v) == "table" then
+        local fnTbl = rawIsSecretTable or _G.issecrettable
+        if fnTbl ~= nil and fnTbl(v) then
+            return true
+        end
+    end
+    return false
+end
+
+function F.IsForbiddenFrame(obj)
+    if obj == nil then return true end
+    if F.IsSecret(obj) then return true end
+    if obj.IsForbidden then
+        local ok, forb = pcall(obj.IsForbidden, obj)
+        if not ok or forb == true then
+            return true
+        end
+    end
+    return false
+end
+
+function F.SafeIsShown(obj)
+    if F.IsForbiddenFrame(obj) or type(obj.IsShown) ~= "function" then
+        return false
+    end
+    local ok, shown = pcall(obj.IsShown, obj)
+    return ok and (not F.IsSecret(shown)) and shown == true
 end
 
 function F.PlainNumber(v, fallback)

@@ -26,8 +26,8 @@ BACKUP_ROOT = os.environ.get(
     'WOW_BACKUP_ROOT',
     os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'backups')),
 )
-MARK = '[kkowo-polestar-nav v3]'
-OLD_MARKS = ('[kkowo-polestar-nav v1]', '[kkowo-polestar-nav v2]')
+MARK = '[kkowo-polestar-nav v4]'
+OLD_MARKS = ('[kkowo-polestar-nav v1]', '[kkowo-polestar-nav v2]', '[kkowo-polestar-nav v3]')
 
 
 def wow_running():
@@ -48,7 +48,7 @@ FILE_PATCHES = [
         [
             (
                 '## Title: Polestar\n',
-                '# [kkowo-polestar-nav v3]\n## Title: Polestar by kkowo\n',
+                '# [kkowo-polestar-nav v4]\n## Title: Polestar by kkowo\n',
             ),
             (
                 '## Title-zhCN: Polestar\n',
@@ -70,20 +70,20 @@ local ASK_EVERY = 2         -- seconds between asks for the same goal
 local ASK_FAR, ASK_FAR_EVERY = 2000, 10 -- yards left along the path past which a stray is asked again at most this often
 local GOAL_MOVED = 1        -- yards: the goal is another one
 local FAIL_RETRY, FAIL_MOVED, FAIL_AGAIN = 15, 5, 2 -- a failed search is asked again this late, this far away; a refusal for no policy reason once this soon''',
-                '''local STRAY = 18            -- [kkowo-polestar-nav v3] yards off the path: ask again (原 25)
-local JOIN = 30             -- [kkowo-polestar-nav v3] yards from a path's start (原 50，避免斜穿山坡)
-local ASK_EVERY = 1.0       -- [kkowo-polestar-nav v3] seconds between asks for the same goal (原 2)
-local ASK_FAR, ASK_FAR_EVERY = 2000, 2.5 -- [kkowo-polestar-nav v3] 长路偏离后最快 2.5s 重算（原 10s）
+                '''local STRAY = 25            -- [kkowo-polestar-nav v4] yards off the path: ask again (回调至自然容差 25，避免路线抖动折返)
+local JOIN = 45             -- [kkowo-polestar-nav v4] yards from a path's start (温和接入大路)
+local ASK_EVERY = 1.8       -- [kkowo-polestar-nav v4] seconds between asks for the same goal
+local ASK_FAR, ASK_FAR_EVERY = 2000, 4.0 -- [kkowo-polestar-nav v4] 长路偏离后 4.0s 重算
 local GOAL_MOVED = 1        -- yards: the goal is another one
-local FAIL_RETRY, FAIL_MOVED, FAIL_AGAIN = 4, 4, 1.5 -- [kkowo-polestar-nav v3] 寻路失败后更快重试（原 15, 5, 2）''',
+local FAIL_RETRY, FAIL_MOVED, FAIL_AGAIN = 6, 4, 1.8 -- [kkowo-polestar-nav v4] 寻路失败后适度加快重试''',
             ),
             (
                 '''\tlocal every = lastLeft > ASK_FAR and ASK_FAR_EVERY or ASK_EVERY
 \tif fstate.off > STRAY and not fstate.sighted and token == nil and not wanted and GetTime() - askedAt >= every then ask(P, pc, px, py) end
 \treturn pc, ax, ay, lastLeft''',
                 '''\tlocal every = lastLeft > ASK_FAR and ASK_FAR_EVERY or ASK_EVERY
-\t-- [kkowo-polestar-nav v3] 偏离超过 32 码时无视 fstate.sighted 强制重算，走上正确山路后立刻贴合新路线
-\tif (fstate.off > 32 or (fstate.off > STRAY and not fstate.sighted)) and token == nil and not wanted and GetTime() - askedAt >= every then ask(P, pc, px, py) end
+\t-- [kkowo-polestar-nav v4] 偏离超过 42 码时再无视 fstate.sighted 重算，避免正常绕障触发折返
+\tif (fstate.off > 42 or (fstate.off > STRAY and not fstate.sighted)) and token == nil and not wanted and GetTime() - askedAt >= every then ask(P, pc, px, py) end
 \treturn pc, ax, ay, lastLeft''',
             ),
         ],
@@ -94,20 +94,20 @@ local FAIL_RETRY, FAIL_MOVED, FAIL_AGAIN = 4, 4, 1.5 -- [kkowo-polestar-nav v3] 
             (
                 '''local PAD = 20         -- yards: path points this close to the line to the aim lie on the way (a road's wiggles)
 local CORNER_PAD = 10  -- yards: how far the aim may cut inside a real corner''',
-                '''local PAD = 12         -- [kkowo-polestar-nav v3] 收紧道路走廊容差（原 20），减少山路切弯
-local CORNER_PAD = 6   -- [kkowo-polestar-nav v3] 减少拐角内切（原 10）''',
+                '''local PAD = 16         -- [kkowo-polestar-nav v4] 温和道路走廊容差（原 20），兼顾顺滑与山路
+local CORNER_PAD = 8   -- [kkowo-polestar-nav v4] 温和拐角内切（原 10）''',
             ),
             (
                 '''local OPEN = 100       -- yards beside the path the player may run with the arrow aiming ahead by sight (open ground)
 local SIGHT_AHEAD = 150 -- yards along the path past the projection the sight aim may lie''',
-                '''local OPEN = 45        -- [kkowo-polestar-nav v3] 缩小允许离路直瞄的范围（原 100），避免走上另一条路不重算
-local SIGHT_AHEAD = 75 -- [kkowo-polestar-nav v3] 缩短直线前瞻距离（原 150），贴合弯道与山路''',
+                '''local OPEN = 85        -- [kkowo-polestar-nav v4] 保留开阔地自然直瞄（原 100），避免强行绕回大路
+local SIGHT_AHEAD = 120 -- [kkowo-polestar-nav v4] 自然前瞻距离（原 150）''',
             ),
             (
                 '''local LOOK_AHEAD = 40  -- yards along the path the aim may lie ahead on it, at a point the player can walk to straight (open ground)
 local SMOOTH_SPAN = 150 -- yards: the longest straightened line''',
-                '''local LOOK_AHEAD = 32  -- [kkowo-polestar-nav v3] 路上直线前瞻（原 40）
-local SMOOTH_SPAN = 65 -- [kkowo-polestar-nav v3] 限制路径拉直跨度（原 150），保留山路与盘山拐弯''',
+                '''local LOOK_AHEAD = 38  -- [kkowo-polestar-nav v4] 路上直线前瞻（原 40）
+local SMOOTH_SPAN = 120 -- [kkowo-polestar-nav v4] 温和路径平滑跨度（原 150），消除碎折线''',
             ),
         ],
     ),
@@ -122,13 +122,13 @@ local SMOOTH_SPAN = 65 -- [kkowo-polestar-nav v3] 限制路径拉直跨度（原
 \tABOVE = 1, -- levels above the player a spot's mobs may be
 \tDWELL = 7, -- seconds in a place with no progress before the arrow moves on
 \tSTILL = 10, -- yards the player may move while a dwell is counted''',
-                '''ns._kkowoNavOpt = true -- [kkowo-polestar-nav v3]
+                '''ns._kkowoNavOpt = true -- [kkowo-polestar-nav v4]
 local Spots = {
-\tSWITCH = 25, -- [kkowo-polestar-nav v3] yards (原 40，更灵敏切换就近怪区)
+\tSWITCH = 25, -- [kkowo-polestar-nav v4] yards (原 40，更灵敏切换就近怪区)
 \tLEAVE = 4, -- yards past the arrival radius
-\tFORGET = 90, -- [kkowo-polestar-nav v3] seconds (原 300，缩短拉黑时长)
-\tABOVE = 3, -- [kkowo-polestar-nav v3] levels (原 1，避免怪高 2 级就跳过脚下怪区)
-\tDWELL = 20, -- [kkowo-polestar-nav v3] seconds (原 7，避免喝水/找怪/等刷新 7 秒被踢去别区)
+\tFORGET = 90, -- [kkowo-polestar-nav v4] seconds (原 300，缩短拉黑时长)
+\tABOVE = 3, -- [kkowo-polestar-nav v4] levels (原 1，避免怪高 2 级就跳过脚下怪区)
+\tDWELL = 20, -- [kkowo-polestar-nav v4] seconds (原 7，避免喝水/找怪/等刷新 7 秒被踢去别区)
 \tSTILL = 10, -- yards the player may move while a dwell is counted''',
             ),
             (
@@ -157,6 +157,106 @@ local Spots = {
 \t\tif not (moveOn and s == cur) and (manual or not s.alt) and not (cap and (s.lvl or lvl or 0) > cap) then''',
                 '''\tlocal function fresh(s)
 \t\tif Spots.isLeft(goal, s, now) then return false end
+\t\t-- [kkowo-polestar-nav v4] 仅对 spread 巡逻搜索点按 workedNear 跳过；普通刷怪营地刚打过怪说明此地有怪，不拉黑
+\t\tif spread and not exact and Own.workedNear(goal, s, now) then
+\t\t\tlocal d = not moveOn and c and Spots.edge(goal, s, c, px, py)
+\t\t\tif not (d and d <= reach + Spots.SWITCH) then return false end
+\t\tend
+\t\tlocal t = (spread or moveOn) and Spots.seen[s]
+\t\tif not t or now - t > Spots.FORGET then return true end
+\t\tif moveOn or not c or exact then return false end
+\t\tlocal d = Spots.edge(goal, s, c, px, py)
+\t\treturn d ~= nil and d <= reach
+\tend
+\t-- Nearest fresh spot (unknown distances rank after known ones, in order
+\t-- from the current spot); with none fresh, the one visited longest ago.
+\tlocal at = 0
+\tfor i, s in ipairs(spots) do
+\t\tif s == cur then at = i end
+\tend
+\tlocal best, bestKey, old, oldT
+\tfor i, s in ipairs(spots) do
+\t\t-- [kkowo-polestar-nav v4] 玩家正位于或紧邻备选怪区（alt，<= 48 码）时纳入自动候选，不再硬拖去远处主点
+\t\tlocal altNear = s.alt and not moveOn and c and (Spots.edge(goal, s, c, px, py) or 1e9) <= reach + 40
+\t\tif not (moveOn and s == cur) and (manual or not s.alt or altNear) and not (cap and (s.lvl or lvl or 0) > cap) then''',
+            ),
+            (
+                '''\tif Own.workedNear(goal, place, now) then return false end
+\tif now - st.since < Spots.DWELL then return false end
+\tSpots.left[place], Spots.seen[place] = now, now''',
+                '''\tif Own.workedNear(goal, place, now) then return false end
+\t-- [kkowo-polestar-nav v4] 周围视野/目标存在存活任务怪时重置停留计时，绝不把玩家从怪堆里赶走
+\tif type(_G.kkowoUI_PolestarHasNearbyQuestMob) == "function" then
+\t\tlocal okNear, hasMob = pcall(_G.kkowoUI_PolestarHasNearbyQuestMob, goal)
+\t\tif okNear and not (issecretvalue and issecretvalue(hasMob)) and hasMob == true then
+\t\t\tst.since, st.x, st.y = now, px, py
+\t\t\treturn false
+\t\tend
+\tend
+\tif now - st.since < Spots.DWELL then return false end
+\tSpots.left[place], Spots.seen[place] = now, now''',
+            ),
+        ],
+    ),
+]
+
+
+# 支持从 v2/v3 原地无损升级至 v4（清理旧注释并回调过激参数）
+LEGACY_UPGRADES = [
+    {
+        'Polestar.toc': [
+            ('# [kkowo-polestar-nav v3]\n## Title: Polestar by kkowo\n', '# [kkowo-polestar-nav v4]\n## Title: Polestar by kkowo\n'),
+        ],
+        'Nav/Walk.lua': [
+            (
+                '''local STRAY = 18            -- [kkowo-polestar-nav v3] yards off the path: ask again (原 25)
+local JOIN = 30             -- [kkowo-polestar-nav v3] yards from a path's start (原 50，避免斜穿山坡)
+local ASK_EVERY = 1.0       -- [kkowo-polestar-nav v3] seconds between asks for the same goal (原 2)
+local ASK_FAR, ASK_FAR_EVERY = 2000, 2.5 -- [kkowo-polestar-nav v3] 长路偏离后最快 2.5s 重算（原 10s）
+local GOAL_MOVED = 1        -- yards: the goal is another one
+local FAIL_RETRY, FAIL_MOVED, FAIL_AGAIN = 4, 4, 1.5 -- [kkowo-polestar-nav v3] 寻路失败后更快重试（原 15, 5, 2）''',
+                FILE_PATCHES[1][1][0][1],
+            ),
+            (
+                '''\tlocal every = lastLeft > ASK_FAR and ASK_FAR_EVERY or ASK_EVERY
+\t-- [kkowo-polestar-nav v3] 偏离超过 32 码时无视 fstate.sighted 强制重算，走上正确山路后立刻贴合新路线
+\tif (fstate.off > 32 or (fstate.off > STRAY and not fstate.sighted)) and token == nil and not wanted and GetTime() - askedAt >= every then ask(P, pc, px, py) end
+\treturn pc, ax, ay, lastLeft''',
+                FILE_PATCHES[1][1][1][1],
+            ),
+        ],
+        'Nav/Follow.lua': [
+            (
+                '''local PAD = 12         -- [kkowo-polestar-nav v3] 收紧道路走廊容差（原 20），减少山路切弯
+local CORNER_PAD = 6   -- [kkowo-polestar-nav v3] 减少拐角内切（原 10）''',
+                FILE_PATCHES[2][1][0][1],
+            ),
+            (
+                '''local OPEN = 45        -- [kkowo-polestar-nav v3] 缩小允许离路直瞄的范围（原 100），避免走上另一条路不重算
+local SIGHT_AHEAD = 75 -- [kkowo-polestar-nav v3] 缩短直线前瞻距离（原 150），贴合弯道与山路''',
+                FILE_PATCHES[2][1][1][1],
+            ),
+            (
+                '''local LOOK_AHEAD = 32  -- [kkowo-polestar-nav v3] 路上直线前瞻（原 40）
+local SMOOTH_SPAN = 65 -- [kkowo-polestar-nav v3] 限制路径拉直跨度（原 150），保留山路与盘山拐弯''',
+                FILE_PATCHES[2][1][2][1],
+            ),
+        ],
+        'Core/Engine.lua': [
+            (
+                '''ns._kkowoNavOpt = true -- [kkowo-polestar-nav v3]
+local Spots = {
+\tSWITCH = 25, -- [kkowo-polestar-nav v3] yards (原 40，更灵敏切换就近怪区)
+\tLEAVE = 4, -- yards past the arrival radius
+\tFORGET = 90, -- [kkowo-polestar-nav v3] seconds (原 300，缩短拉黑时长)
+\tABOVE = 3, -- [kkowo-polestar-nav v3] levels (原 1，避免怪高 2 级就跳过脚下怪区)
+\tDWELL = 20, -- [kkowo-polestar-nav v3] seconds (原 7，避免喝水/找怪/等刷新 7 秒被踢去别区)
+\tSTILL = 10, -- yards the player may move while a dwell is counted''',
+                FILE_PATCHES[3][1][0][1],
+            ),
+            (
+                '''\tlocal function fresh(s)
+\t\tif Spots.isLeft(goal, s, now) then return false end
 \t\t-- [kkowo-polestar-nav v3] 仅对 spread 巡逻搜索点按 workedNear 跳过；普通刷怪营地刚打过怪说明此地有怪，不拉黑
 \t\tif spread and not exact and Own.workedNear(goal, s, now) then
 \t\t\tlocal d = not moveOn and c and Spots.edge(goal, s, c, px, py)
@@ -179,11 +279,9 @@ local Spots = {
 \t\t-- [kkowo-polestar-nav v3] 玩家正位于或紧邻备选怪区（alt，<= 48 码）时纳入自动候选，不再硬拖去远处主点
 \t\tlocal altNear = s.alt and not moveOn and c and (Spots.edge(goal, s, c, px, py) or 1e9) <= reach + 40
 \t\tif not (moveOn and s == cur) and (manual or not s.alt or altNear) and not (cap and (s.lvl or lvl or 0) > cap) then''',
+                FILE_PATCHES[3][1][1][1],
             ),
             (
-                '''\tif Own.workedNear(goal, place, now) then return false end
-\tif now - st.since < Spots.DWELL then return false end
-\tSpots.left[place], Spots.seen[place] = now, now''',
                 '''\tif Own.workedNear(goal, place, now) then return false end
 \t-- [kkowo-polestar-nav v3] 周围视野/目标存在存活任务怪时重置停留计时，绝不把玩家从怪堆里赶走
 \tif type(_G.kkowoUI_PolestarHasNearbyQuestMob) == "function" then
@@ -195,55 +293,52 @@ local Spots = {
 \tend
 \tif now - st.since < Spots.DWELL then return false end
 \tSpots.left[place], Spots.seen[place] = now, now''',
+                FILE_PATCHES[3][1][2][1],
             ),
         ],
-    ),
-]
-
-
-# 支持从 v2 原地无损升级至 v3（清理残留 v1/v2 注释并加入 12.x issecretvalue 守卫）
-V2_UPGRADES = {
-    'Polestar.toc': [
-        ('# [kkowo-polestar-nav v2]\n## Title: Polestar by kkowo\n', '# [kkowo-polestar-nav v3]\n## Title: Polestar by kkowo\n'),
-    ],
-    'Nav/Walk.lua': [
-        (
-            '''local STRAY = 18            -- [kkowo-polestar-nav v2] yards off the path: ask again (原 25)
+    },
+    {
+        'Polestar.toc': [
+            ('# [kkowo-polestar-nav v2]\n## Title: Polestar by kkowo\n', '# [kkowo-polestar-nav v4]\n## Title: Polestar by kkowo\n'),
+        ],
+        'Nav/Walk.lua': [
+            (
+                '''local STRAY = 18            -- [kkowo-polestar-nav v2] yards off the path: ask again (原 25)
 local JOIN = 30             -- [kkowo-polestar-nav v2] yards from a path's start (原 50，避免斜穿山坡)
 local ASK_EVERY = 1.0       -- [kkowo-polestar-nav v2] seconds between asks for the same goal (原 2)
 local ASK_FAR, ASK_FAR_EVERY = 2000, 2.5 -- [kkowo-polestar-nav v2] 长路偏离后最快 2.5s 重算（原 10s）
 local GOAL_MOVED = 1        -- yards: the goal is another one
 local FAIL_RETRY, FAIL_MOVED, FAIL_AGAIN = 4, 4, 1.5 -- [kkowo-polestar-nav v2] 寻路失败后更快重试（原 15, 5, 2）''',
-            FILE_PATCHES[1][1][0][1],
-        ),
-        (
-            '''\tlocal every = lastLeft > ASK_FAR and ASK_FAR_EVERY or ASK_EVERY
+                FILE_PATCHES[1][1][0][1],
+            ),
+            (
+                '''\tlocal every = lastLeft > ASK_FAR and ASK_FAR_EVERY or ASK_EVERY
 \t-- [kkowo-polestar-nav v1] 偏离超过 32 码时无视 fstate.sighted 强制重算，走上正确山路后立刻贴合新路线
 \tif (fstate.off > 32 or (fstate.off > STRAY and not fstate.sighted)) and token == nil and not wanted and GetTime() - askedAt >= every then ask(P, pc, px, py) end
 \treturn pc, ax, ay, lastLeft''',
-            FILE_PATCHES[1][1][1][1],
-        ),
-    ],
-    'Nav/Follow.lua': [
-        (
-            '''local PAD = 12         -- [kkowo-polestar-nav v2] 收紧道路走廊容差（原 20），减少山路切弯
+                FILE_PATCHES[1][1][1][1],
+            ),
+        ],
+        'Nav/Follow.lua': [
+            (
+                '''local PAD = 12         -- [kkowo-polestar-nav v2] 收紧道路走廊容差（原 20），减少山路切弯
 local CORNER_PAD = 6   -- [kkowo-polestar-nav v2] 减少拐角内切（原 10）''',
-            FILE_PATCHES[2][1][0][1],
-        ),
-        (
-            '''local OPEN = 45        -- [kkowo-polestar-nav v1] 缩小允许离路直瞄的范围（原 100），避免走上另一条路不重算
+                FILE_PATCHES[2][1][0][1],
+            ),
+            (
+                '''local OPEN = 45        -- [kkowo-polestar-nav v1] 缩小允许离路直瞄的范围（原 100），避免走上另一条路不重算
 local SIGHT_AHEAD = 75 -- [kkowo-polestar-nav v1] 缩短直线前瞻距离（原 150），贴合弯道与山路''',
-            FILE_PATCHES[2][1][1][1],
-        ),
-        (
-            '''local LOOK_AHEAD = 32  -- [kkowo-polestar-nav v1] 路上直线前瞻（原 40）
+                FILE_PATCHES[2][1][1][1],
+            ),
+            (
+                '''local LOOK_AHEAD = 32  -- [kkowo-polestar-nav v1] 路上直线前瞻（原 40）
 local SMOOTH_SPAN = 65 -- [kkowo-polestar-nav v1] 限制路径拉直跨度（原 150），保留山路与盘山拐弯''',
-            FILE_PATCHES[2][1][2][1],
-        ),
-    ],
-    'Core/Engine.lua': [
-        (
-            '''ns._kkowoNavOpt = true -- [kkowo-polestar-nav v2]
+                FILE_PATCHES[2][1][2][1],
+            ),
+        ],
+        'Core/Engine.lua': [
+            (
+                '''ns._kkowoNavOpt = true -- [kkowo-polestar-nav v2]
 local Spots = {
 \tSWITCH = 25, -- [kkowo-polestar-nav v2] yards (原 40，更灵敏切换就近怪区)
 \tLEAVE = 4, -- yards past the arrival radius
@@ -251,10 +346,10 @@ local Spots = {
 \tABOVE = 3, -- [kkowo-polestar-nav v2] levels (原 1，避免怪高 2 级就跳过脚下怪区)
 \tDWELL = 20, -- [kkowo-polestar-nav v2] seconds (原 7，避免喝水/找怪/等刷新 7 秒被踢去别区)
 \tSTILL = 10, -- yards the player may move while a dwell is counted''',
-            FILE_PATCHES[3][1][0][1],
-        ),
-        (
-            '''\tlocal function fresh(s)
+                FILE_PATCHES[3][1][0][1],
+            ),
+            (
+                '''\tlocal function fresh(s)
 \t\tif Spots.isLeft(goal, s, now) then return false end
 \t\t-- [kkowo-polestar-nav v1] 仅对 spread 巡逻搜索点按 workedNear 跳过；普通刷怪营地刚打过怪说明此地有怪，不拉黑
 \t\tif spread and not exact and Own.workedNear(goal, s, now) then
@@ -278,10 +373,10 @@ local Spots = {
 \t\t-- [kkowo-polestar-nav v1] 玩家正位于或紧邻备选怪区（alt，<= 48 码）时纳入自动候选，不再硬拖去远处主点
 \t\tlocal altNear = s.alt and not moveOn and c and (Spots.edge(goal, s, c, px, py) or 1e9) <= reach + 40
 \t\tif not (moveOn and s == cur) and (manual or not s.alt or altNear) and not (cap and (s.lvl or lvl or 0) > cap) then''',
-            FILE_PATCHES[3][1][1][1],
-        ),
-        (
-            '''\tif Own.workedNear(goal, place, now) then return false end
+                FILE_PATCHES[3][1][1][1],
+            ),
+            (
+                '''\tif Own.workedNear(goal, place, now) then return false end
 \t-- [kkowo-polestar-nav v1] 周围视野/目标存在存活任务怪时重置停留计时，绝不把玩家从怪堆里赶走
 \tif type(_G.kkowoUI_PolestarHasNearbyQuestMob) == "function" then
 \t\tlocal okNear, hasMob = pcall(_G.kkowoUI_PolestarHasNearbyQuestMob, goal)
@@ -292,10 +387,11 @@ local Spots = {
 \tend
 \tif now - st.since < Spots.DWELL then return false end
 \tSpots.left[place], Spots.seen[place] = now, now''',
-            FILE_PATCHES[3][1][2][1],
-        ),
-    ],
-}
+                FILE_PATCHES[3][1][2][1],
+            ),
+        ],
+    },
+]
 
 
 def get_version(root):
@@ -349,13 +445,19 @@ def run(addon_dir=None, check_only=False):
             if os.path.exists(src):
                 text, crlf, has_bom = read_text(src)
             else:
-                up = V2_UPGRADES.get(rel)
-                if up and all(text.count(o) == 1 for o, _ in up):
-                    for o, n in up:
-                        text = text.replace(o, n, 1)
-                    if all(new in text for _, new in hunks) and not any(m in text for m in OLD_MARKS):
-                        pending_writes.append((rel, path, text, crlf, has_bom))
-                        continue
+                upgraded = False
+                for up_map in LEGACY_UPGRADES:
+                    up = up_map.get(rel)
+                    if up and all(text.count(o) == 1 for o, _ in up):
+                        cand = text
+                        for o, n in up:
+                            cand = cand.replace(o, n, 1)
+                        if all(new in cand for _, new in hunks) and not any(m in cand for m in OLD_MARKS):
+                            pending_writes.append((rel, path, cand, crlf, has_bom))
+                            upgraded = True
+                            break
+                if upgraded:
+                    continue
                 return ('APPLIED_LEGACY', f'{rel} 已含旧版补丁 (v{ver})；下次 Polestar 更新后自动应用新版 {MARK}')
         for idx, (old, new) in enumerate(hunks, 1):
             cnt = text.count(old)

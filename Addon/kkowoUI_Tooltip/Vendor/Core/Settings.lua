@@ -90,7 +90,7 @@ local DEFAULTS = {
     sectionSpacing = 1,
     headerTopAlpha = nil,
     headerBottomAlpha = nil,
-    backdropAlpha = .9,
+    backdropAlpha = .80,
     glowAlpha = 1,
     restyle = true,
 }

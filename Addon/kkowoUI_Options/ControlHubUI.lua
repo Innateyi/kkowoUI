@@ -152,6 +152,10 @@ local function CollectHealthReport()
         end
     end
 
+    if (F.IsAddOnLoaded("BigWigs") or F.IsAddOnLoaded("LittleWigs")) and not F.IsAddOnLoaded("LittleWigs_Classic") then
+        configWarnings[#configWarnings + 1] = "已启用 BigWigs/LittleWigs 但缺少 LittleWigs_Classic（经典五人本进本将提示缺少插件且无首领计时）"
+    end
+
     return {
         patches = patches,
         missingPatches = missingPatches,
@@ -337,11 +341,11 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         end,
     }, {
         type = "labeledButton",
-        text = "综合体检报告",
-        buttonText = "运行",
+        text = "界面对齐验收",
+        buttonText = "预览",
         width = 110,
-        tooltip = "在聊天框核验加速模块、残留插件、联动开关与本次报错数。",
-        onClick = function() mod:PrintHealthReport() end,
+        tooltip = "一键展示全部条类、呼吸条、目标/宠物框体与经验条衔接状态（/kktest ui）。",
+        onClick = function() F.RunSlashCommand("/kktest", "ui") end,
     })
     y = y - h
 
@@ -550,7 +554,16 @@ function mod:BuildHealthPage(W, parent, y, blank)
         onClick = function()
             if F.DisableDeadAddons then F.DisableDeadAddons(true) end
         end,
-    }, blank)
+    }, {
+        type = "toggle",
+        text = "屏蔽缺 LittleWigs 弹窗",
+        tooltip = "可选：进本时若仅安装了 BigWigs 未装 LittleWigs_Classic，屏蔽其顶部缺插件提示（默认关闭，推荐装全 LittleWigs_Classic）。",
+        getValue = function() return db.muteBigWigsMissingPopup == true end,
+        setValue = function(v)
+            db.muteBigWigsMissingPopup = v == true
+            if F.InstallBigWigsMissingPopupGuard then F.InstallBigWigsMissingPopupGuard() end
+        end,
+    })
     y = y - h
     return y
 end
