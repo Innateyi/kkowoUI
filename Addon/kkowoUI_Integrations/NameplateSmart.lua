@@ -80,6 +80,46 @@ do
         end
     end
 
+    -- 玩家在暴雪设置里手动改过的友方名字/姓名板值：永久优先于“主城隐藏”快照。
+    -- 没有它时，旧快照会在切图时把玩家刚关掉的名字又还原成 1。
+    local function AliasesFor(cvar)
+        if cvar == "nameplateShowFriends" or cvar == "nameplateShowFriendlyPlayers" then
+            return { "nameplateShowFriends", "nameplateShowFriendlyPlayers" }
+        end
+        if cvar == "nameplateShowFriendlyNPCs" or cvar == "nameplateShowFriendlyNpcs" then
+            return { "nameplateShowFriendlyNPCs", "nameplateShowFriendlyNpcs" }
+        end
+        return { cvar }
+    end
+
+    local function RememberFriendlyChoice(db, cvar, value)
+        if value == nil then return end
+        if type(db.userFriendly) ~= "table" then db.userFriendly = {} end
+        for _, k in ipairs(AliasesFor(cvar)) do
+            db.userFriendly[k] = value
+            -- 同步旧快照，避免同一次停留里 RestoreCVars 又用旧值覆盖
+            if type(db.savedFriendly) == "table" and db.savedFriendly[k] ~= nil then
+                db.savedFriendly[k] = value
+            end
+            if type(db.savedGuild) == "table" and db.savedGuild[k] ~= nil then
+                db.savedGuild[k] = value
+            end
+            if type(db.savedNpcPlates) == "table" and db.savedNpcPlates[k] ~= nil then
+                db.savedNpcPlates[k] = value
+            end
+        end
+    end
+
+    local function IsFriendlyChoiceCVar(cvar)
+        for _, name in ipairs(FRIENDLY_NAME_CVARS) do
+            if name == cvar then return true end
+        end
+        for _, name in ipairs(FRIENDLY_EXTRA_CVARS) do
+            if name == cvar then return true end
+        end
+        return false
+    end
+
     local function ArmEUIGuard(seconds)
         local now = _G.GetTime and _G.GetTime() or 0
         local untilT = now + (seconds or 4.5)
@@ -204,19 +244,37 @@ do
             db.savedGuild = nil
         end
 
+        if type(db.userFriendly) ~= "table" then db.userFriendly = {} end
+        local function ManualWantsOn(name)
+            return manualOverrides[name] or db.userFriendly[name] == "1"
+        end
+        local function ApplyRemembered(name)
+            local want = db.userFriendly[name]
+            if want == nil and type(db.savedFriendly) == "table" then
+                want = db.savedFriendly[name]
+            end
+            if want ~= nil and not manualOverrides[name] then
+                SafeSetCVar(name, want)
+            end
+        end
+
         if shouldHide then
             db.savedFriendly = SnapshotCVars(db.savedFriendly, FRIENDLY_NAME_CVARS)
             if db.hideGuildTitle ~= false and not alwaysGuild then
                 db.savedFriendly = SnapshotCVars(db.savedFriendly, FRIENDLY_EXTRA_CVARS)
             end
             for _, name in ipairs(FRIENDLY_NAME_CVARS) do
-                if not manualOverrides[name] then
+                if ManualWantsOn(name) then
+                    SafeSetCVar(name, "1")
+                else
                     SafeSetCVar(name, "0")
                 end
             end
             if db.hideGuildTitle ~= false then
                 for _, name in ipairs(FRIENDLY_EXTRA_CVARS) do
-                    if not manualOverrides[name] then
+                    if ManualWantsOn(name) then
+                        SafeSetCVar(name, "1")
+                    else
                         SafeSetCVar(name, "0")
                     end
                 end
@@ -230,8 +288,10 @@ do
                     end
                 end
             end
-        elseif db.savedFriendly then
-            RestoreCVars(db.savedFriendly)
+        else
+            -- 先应用玩家手动偏好，再回退到快照；两者都没有才保持现状
+            for _, name in ipairs(FRIENDLY_NAME_CVARS) do ApplyRemembered(name) end
+            for _, name in ipairs(FRIENDLY_EXTRA_CVARS) do ApplyRemembered(name) end
             db.savedFriendly = nil
         end
 
@@ -368,50 +428,46 @@ do
         -- 战斗中被推迟的 ApplyAll 已由 F.RunOutOfCombat 在 PLAYER_REGEN_ENABLED 统一补跑，无需每次脱战再查一遍 CVar
         self:RegisterEvent("CVAR_UPDATE", function(_, _, cvar, val)
             if not WATCHED_NP_CVARS[cvar] then return end
+            local written = F.PlainString(val, nil) or SafeGetCVar(cvar)
             local pendingSelf = selfWrites[cvar]
             selfWrites[cvar] = nil
             if writingSelf then return end
-            if pendingSelf then
-                local written = F.PlainString(val, nil) or SafeGetCVar(cvar)
-                local age = (_G.GetTime and _G.GetTime() or 0) - pendingSelf.t
-                if written == pendingSelf.value and age < 2 then return end
+            if pendingSelf and written == pendingSelf.value
+                and ((_G.GetTime and _G.GetTime() or 0) - pendingSelf.t) < 2 then
+                return
             end
             local db = npMod:GetDB()
+
+            -- 玩家手动改友方名字/姓名板：永久记住，任何切图/快照/EUI 写回都不能覆盖。
+            if IsFriendlyChoiceCVar(cvar) and written ~= nil then
+                RememberFriendlyChoice(db, cvar, written)
+                for _, k in ipairs(AliasesFor(cvar)) do
+                    manualOverrides[k] = (written == "1") or nil
+                end
+                if written == "1" and (db.friendlyMode or "city_hide") ~= "keep" and lastShouldHide then
+                    F.PrintOnce("np_manual_override",
+                        "已保留你手动开启的友方姓名/姓名板设置（本次已暂停主城自动隐藏）。如需永久交由游戏设置管理，请在 /kk → 姓名板与主城减卡优化 选「不干预」，或输入 /kk friendly keep。")
+                end
+                return
+            end
+
             local settingsOpen = _G.SettingsPanel and _G.SettingsPanel.IsShown and _G.SettingsPanel:IsShown()
             local euiOpen = _G.EllesmereUI and _G.EllesmereUI._mainFrame
                 and _G.EllesmereUI._mainFrame.IsShown and _G.EllesmereUI._mainFrame:IsShown()
             local now = _G.GetTime and _G.GetTime() or 0
             local inGuardWindow = (now <= euiGuardUntil) or euiOpen
 
-            -- 玩家在暴雪「选项 → 姓名板」点击勾选框，或平时按 Shift+V 等快捷键修改：
-            -- 绝不自动取消勾选，同步记录到快照并在本次停留期间放行
             if settingsOpen or not inGuardWindow then
-                local cur = F.PlainString(val, nil) or SafeGetCVar(cvar)
-                if cur ~= nil then
-                    local aliases = (cvar == "nameplateShowFriends" or cvar == "nameplateShowFriendlyPlayers")
-                        and { "nameplateShowFriends", "nameplateShowFriendlyPlayers" }
-                        or (cvar == "nameplateShowFriendlyNPCs" or cvar == "nameplateShowFriendlyNpcs")
-                        and { "nameplateShowFriendlyNPCs", "nameplateShowFriendlyNpcs" }
-                        or { cvar }
-                    for _, k in ipairs(aliases) do
-                        if type(db.savedFriendly) == "table" and db.savedFriendly[k] ~= nil then
-                            db.savedFriendly[k] = cur
-                        end
+                if written ~= nil then
+                    for _, k in ipairs(AliasesFor(cvar)) do
                         if type(db.savedNpcPlates) == "table" and db.savedNpcPlates[k] ~= nil then
-                            db.savedNpcPlates[k] = cur
+                            db.savedNpcPlates[k] = written
                         end
-                        if type(db.savedGuild) == "table" and db.savedGuild[k] ~= nil then
-                            db.savedGuild[k] = cur
-                        end
-                        if cur == "1" then
+                        if written == "1" then
                             manualOverrides[k] = true
                         else
                             manualOverrides[k] = nil
                         end
-                    end
-                    if cur == "1" and (db.friendlyMode or "city_hide") ~= "keep" and lastShouldHide then
-                        F.PrintOnce("np_manual_override",
-                            "已保留你手动开启的友方姓名/姓名板设置（本次已暂停主城自动隐藏）。如需永久交由游戏设置管理，请在 /kk → 姓名板与主城减卡优化 选「不干预」，或输入 /kk friendly keep。")
                     end
                 end
                 return

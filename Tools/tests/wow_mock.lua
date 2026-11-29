@@ -6,6 +6,8 @@ local _inCombat = false
 local _inInstance = false
 local _instanceType = "none"
 local _instanceName = "Kalimdor"
+local _resting = false
+local _cvarEvents = false
 local _aurasSecret = false
 local _secretAPIs = {}
 local _zeroReturnAPIs = {}
@@ -1263,7 +1265,7 @@ function IsInGroup() return false end
 function IsInRaid() return false end
 function IsInInstance() return _inInstance == true, _instanceType or "none" end
 function GetInstanceInfo() return _instanceName or "Kalimdor", _instanceType or "none", 0, "", 0, 0, false, 1 end
-function IsResting() return false end
+function IsResting() return _resting == true end
 function GetZoneText() return "杜隆塔尔" end
 function GetSubZoneText() return "森金村" end
 function GetBuildInfo() return "1.15.8", "60000", "Nov 2026", 16001 end
@@ -1285,7 +1287,14 @@ function ClearCursor() end
 function PlaySoundFile() return true end
 function PlaySound() return true end
 function GetCVar(k) return _cvars[k] end
-function SetCVar(k, v) _cvars[k] = tostring(v); return true end
+function SetCVar(k, v)
+    local old = _cvars[k]
+    _cvars[k] = tostring(v)
+    if _cvarEvents and old ~= _cvars[k] then
+        M.FireEvent("CVAR_UPDATE", k, _cvars[k])
+    end
+    return true
+end
 function GetCVarBool(k) return _cvars[k] == "1" or _cvars[k] == "true" end
 function IsAddOnLoaded(n) return _loadedAddons[n] == true, _loadedAddons[n] == true end
 function LoadAddOn(n) return C_AddOns.LoadAddOn(n) end
@@ -1650,6 +1659,17 @@ function M.SetInstanceMode(inInst, instType, instName)
     _instanceType = instType or (inInst and "party" or "none")
     _instanceName = instName or (inInst and "死亡矿井" or "Kalimdor")
 end
+function M.SetResting(v)
+    _resting = v == true
+    M.FireEvent("PLAYER_UPDATE_RESTING")
+end
+function M.SetCVarEvents(v) _cvarEvents = v ~= false end
+function M.SetCVarValue(k, v, fire)
+    local old = _cvars[k]
+    _cvars[k] = tostring(v)
+    if fire and old ~= _cvars[k] then M.FireEvent("CVAR_UPDATE", k, _cvars[k]) end
+end
+function M.GetCVarValue(k) return _cvars[k] end
 function M.SetAurasSecret(v) _aurasSecret = v == true end
 function M.SetSecretAPIs(map)
     _secretAPIs = {}

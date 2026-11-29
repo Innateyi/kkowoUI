@@ -37,6 +37,9 @@ LOAD_ORDER = [
 ]
 LOD_ADDONS = {'kkowoUI_Options', 'kkowoUI_KeybindBoard'}
 
+# 各 addon 加载时传入的私有命名空间（测试里用于直接检查 ptNS.ui 等内部状态）
+NS_TABLES = {}
+
 
 def parse_toc(addon_name):
     toc_path = ADDON_BASE / addon_name / f'{addon_name}.toc'
@@ -67,11 +70,13 @@ def create_env(pre_sv_lua=None):
         lua.execute(pre_sv_lua)
 
     loaded_tables = {}
+    NS_TABLES.clear()
 
     def load_addon(addon_name, skip_vendor=True, file_overrides=None):
         lod, files = parse_toc(addon_name)
         ns = lua.table()
         loaded_tables[addon_name] = ns
+        NS_TABLES[addon_name] = ns
         mock.SetAddonLoaded(addon_name, True)
         overrides = file_overrides or {}
         for rel in files:
@@ -5285,6 +5290,272 @@ def run_all():
         return f'全EUI框体黑暗深渊({total_events}事件)0报错回放 + 20轮战斗机密值/大小写路径0冗余换图 + WeaponProcs引擎行({stress.wpInfo})全部通过'
 
     check('综合回归-15：全框体副本 1200 事件回放与战斗机密值/武器特效引擎压力测试', t_reg_15_dungeon_full_frames_stress)
+
+    def t_nameplate_manual_pref_matrix():
+        """#4 友方名字手动关闭后，切图/进城/副本/重载/EUI 断言都不得把它翻回 1。"""
+        lua, mock, load_addon = create_env()
+        cvars = ('UnitNameFriendlyPlayerName', 'nameplateShowFriendlyPlayers', 'nameplateShowFriends')
+        for c in cvars:
+            lua.execute(f'SetCVar("{c}", "1")')
+        for name in LOAD_ORDER:
+            load_addon(name)
+        mock.FireEvent('PLAYER_LOGIN')
+        mock.FireEvent('PLAYER_ENTERING_WORLD', True, False)
+        mock.AdvanceTime(6.0)
+        mock.SetCVarEvents(True)
+
+        # 旧会话在主城留下的快照（值为 1）：正是“切图后又被打开”的来源
+        lua.execute('''kkowoUIDB.modules.nameplateSmart.savedFriendly = {
+            UnitNameFriendlyPlayerName = "1",
+            nameplateShowFriendlyPlayers = "1",
+            nameplateShowFriends = "1",
+        }''')
+
+        # 切图后立刻手动关闭（处于 EUI 保护窗内）
+        mock.SetInstanceMode(False, 'none', 'Kalimdor')
+        mock.FireEvent('ZONE_CHANGED_NEW_AREA')
+        mock.SetCVarValue('UnitNameFriendlyPlayerName', '0', True)
+        mock.AdvanceTime(0.8)
+        assert lua.eval('GetCVar("UnitNameFriendlyPlayerName")') == '0', \
+            '切图保护窗内手动关闭友方名字，被旧快照还原为 1'
+
+        # 手动偏好必须落库
+        pref = lua.eval('kkowoUIDB.modules.nameplateSmart.userFriendly')
+        assert pref is not None, '手动关闭未持久化为 userFriendly'
+        assert lua.eval('kkowoUIDB.modules.nameplateSmart.userFriendly.UnitNameFriendlyPlayerName') == '0', \
+            'userFriendly 未记录关闭值'
+
+        # 主城 -> 副本 -> 野外 -> 重载，全程保持关闭
+        for resting, inst, name in ((True, False, 'Kalimdor'), (False, True, '死亡矿井'),
+                                    (False, False, 'Kalimdor'), (True, False, 'Kalimdor')):
+            mock.SetResting(resting)
+            mock.SetInstanceMode(inst, 'party' if inst else 'none', name)
+            mock.FireEvent('ZONE_CHANGED_NEW_AREA')
+            mock.AdvanceTime(1.2)
+            assert lua.eval('GetCVar("UnitNameFriendlyPlayerName")') == '0', \
+                f'切图后友方名字被重新打开 (resting={resting}, instance={inst})'
+
+        # EUI 的 CastState 断言（已由 EUIRuntimeFixes 包装）
+        lua.execute('EllesmereUI.SetCVar("UnitNameFriendlyPlayerName", 1, "EllesmereUINameplates")')
+        assert lua.eval('GetCVar("UnitNameFriendlyPlayerName")') == '0', \
+            'EUI 再次断言 UnitNameFriendlyPlayerName=1 未被拦截'
+
+        return '手动关闭在全状态矩阵中保持 0，userFriendly 已落库'
+
+    check('回归-16：友方名字手动偏好跨主城/副本/野外矩阵不被还原（#4）', t_nameplate_manual_pref_matrix)
+
+    # 回归-17：#2 删除与 EUI 重复的「跟随鼠标显示」，并验证「战斗中隐藏提示」对 Pretty 面板生效
+    def t_tooltip_duplicate_switch_and_combat_hide():
+        style_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipStyle.lua').read_text(encoding='utf-8')
+        layout_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Vendor' / 'Panel' / 'Layout.lua').read_text(encoding='utf-8')
+
+        # 静态契约：重复开关与二次 SetOwner 必须彻底移除；hideInCombat 必须保留并接入 Pretty 面板
+        assert 'anchorCursor' not in style_src, '提示框仍残留与 EUI tooltipAnchorCursor 重复的 anchorCursor 开关'
+        assert 'ANCHOR_CURSOR_RIGHT' not in style_src, '提示框仍在 GameTooltip_SetDefaultAnchor 里强行二次 SetOwner（卡顿+覆盖 EUI 锚点）'
+        assert 'text = "跟随鼠标显示"' not in style_src, '「跟随鼠标显示」重复开关未删除'
+        assert 'text = "战斗中隐藏提示"' in style_src, '「战斗中隐藏提示」被误删'
+        assert 'ui.hideInCombat' in layout_src and 'OnShow' in layout_src, \
+            'PrettyTooltip 面板未接入 hideInCombat（战斗中只隐藏原生提示 = 用户看到的「开关没用」）'
+
+        l_env, m_env, _ = _boot_fresh()
+        pt_ns = NS_TABLES['kkowoUI_Tooltip']
+        l_env.globals().__kkpt_ns = pt_ns
+        l_env.execute(r'''
+            local ns = __kkpt_ns
+            ns.ui = ns.ui or {}
+            ns.ui.panels = ns.ui.panels or {}
+            __kk_fake_panel = { hidden = false, Hide = function(self) self.hidden = true end }
+            ns.ui.panels.__fake = __kk_fake_panel
+
+            local mod = kkowoUI.Modules.Get("tooltipStyle")
+            __kk_tooltip_mod = mod
+            local toggles = {}
+            local fakeW = {
+                DualRow = function(_, _, _, a, b)
+                    if type(a) == "table" and a.text then toggles[a.text] = a end
+                    if type(b) == "table" and b.text then toggles[b.text] = b end
+                    return nil, 32
+                end,
+            }
+            mod:BuildOptions(fakeW, UIParent, 0, { type = "toggle", text = "启用" })
+            __kk_tooltip_toggles = toggles
+        ''')
+        toggles = l_env.globals().__kk_tooltip_toggles
+        assert toggles['战斗中隐藏提示'] is not None, 'BuildOptions 未生成「战斗中隐藏提示」'
+        assert toggles['跟随鼠标显示'] is None, 'BuildOptions 仍在生成重复的「跟随鼠标显示」'
+
+        m_env.SetInCombat(True)
+        l_env.execute('__kk_tooltip_toggles["战斗中隐藏提示"].setValue(true)')
+        assert l_env.eval('kkowoUIDB.modules.tooltipStyle.hideInCombat') is True, '开启后 hideInCombat 未落库'
+        assert l_env.eval('__kk_fake_panel.hidden') is True, '战斗中开启后已展开的 Pretty 面板没有被收起'
+        assert l_env.eval('__kkpt_ns.ui.hideInCombat') is True, 'ptNS.ui.hideInCombat 未同步（新面板仍会弹出）'
+
+        l_env.execute('__kk_tooltip_toggles["战斗中隐藏提示"].setValue(false)')
+        assert l_env.eval('kkowoUIDB.modules.tooltipStyle.hideInCombat') is False, '关闭后 hideInCombat 未复位'
+        assert l_env.eval('__kkpt_ns.ui.hideInCombat') is False, 'ptNS.ui.hideInCombat 未复位'
+
+        return '重复开关已删/二次 SetOwner 已移除/战斗中隐藏对 Pretty 面板与后续新面板均生效'
+
+    check('回归-17：提示框重复开关去重与战斗中隐藏（#2）', t_tooltip_duplicate_switch_and_combat_hide)
+
+    # 回归-18：#1 Scales 长右值只修排版、不改数值：去冗余后缀 + 右对齐到面板右缘，不越界压字
+    def t_scales_right_value_layout():
+        pre = r'''
+            local tip = GameTooltip
+            tip._n, tip._w = 0, 300
+            function tip:NumLines() return self._n end
+            function tip:GetWidth() return self._w end
+            function tip:SetWidth(w) self._w = w end
+            function tip:GetTop() return 1000 end
+            for i = 1, 6 do
+                tip:CreateFontString("GameTooltipTextLeft" .. i)
+                tip:CreateFontString("GameTooltipTextRight" .. i)
+            end
+        '''
+        l_env, m_env, _ = _boot_fresh(pre_setup_lua=pre)
+        res = l_env.execute(r'''
+            local tip = GameTooltip
+            local function line(i, right)
+                return _G["GameTooltipText" .. (right and "Right" or "Left") .. i]
+            end
+            local media = "Interface\\AddOns\\Scales\\Media\\Logo:14|t"
+            tip._n = 2
+            tip._w = 300
+            line(1):SetText(" ")
+            line(1, true):SetText("")
+            line(2):SetText("|T" .. media .. " Scales 升级")
+            line(2, true):SetText("|cff00ff00+18233.3% 对比已装备|r")
+            tip:AddDoubleLine("|T" .. media .. " Scales 升级", "|cff00ff00+18233.3% 对比已装备|r")
+
+            local r1, l2, r2 = line(1, true), line(2), line(2, true)
+            local pt = r1._points and r1._points[1]
+            local out = {
+                left1 = line(1):GetText(),
+                right1 = r1:GetText(),
+                left2 = l2:GetText(),
+                right2 = r2:GetText(),
+                left2Shown = l2:IsShown(),
+                rightX = pt and pt[1] or "",
+                anchorToTip = (pt and pt[2] == tip) and true or false,
+                width = tip._w,
+            }
+
+            -- 短值不应被误删后缀
+            tip._n = 2
+            line(1):SetText(" ")
+            line(1, true):SetText("")
+            line(2):SetText("|T" .. media .. " Scales 升级")
+            line(2, true):SetText("+12.5%")
+            tip:AddDoubleLine("|T" .. media .. " Scales 升级", "+12.5%")
+            out.shortRight = line(1, true):GetText()
+            return out
+        ''')
+        assert 'Scales' in str(res.left1), f'Scales 标题未上移填空行: {res.left1!r}'
+        assert '对比已装备' not in str(res.right1), f'长右值未去掉冗余「对比已装备」后缀: {res.right1!r}'
+        assert '+18233.3%' in str(res.right1), f'右值数值被误改: {res.right1!r}'
+        assert str(res.left2) == '' and not res.left2Shown, f'Scales 源行未清空隐藏: {res.left2!r} shown={res.left2Shown}'
+        assert str(res.rightX) == 'TOPRIGHT' and res.anchorToTip, f'右值未右对齐到面板右缘: {res.rightX!r} anchorToTip={res.anchorToTip}'
+        assert str(res.shortRight).strip() == '+12.5%', f'短右值被误删: {res.shortRight!r}'
+        return '长值去冗余后缀且数值原样、右列 TOPRIGHT 对齐面板右缘、短值不受影响'
+
+    check('回归-18：Scales 长右值排版不越界（#1）', t_scales_right_value_layout)
+
+    # 回归-19：#3 ROLL 条真实按钮点击（需求/贪婪/放弃 × BoP/非BoP/机密）
+    def t_rollbars_real_button_clicks():
+        def boot(mode):
+            l_env, m_env, _ = _boot_fresh()
+            l_env.execute(r'''
+                local glc = CreateFrame("Frame", "GroupLootContainer", UIParent)
+                glc:SetSize(277, 84); glc:EnableMouse(true); glc:Show()
+                local glf1 = CreateFrame("Frame", "GroupLootFrame1", glc)
+                glf1:SetSize(277, 84); glf1:EnableMouse(true); glf1:Show()
+                glc.rollFrames = { glf1 }; glc.maxIndex = 4
+                _G.GroupLootContainer = glc; _G.GroupLootFrame1 = glf1
+                _G.__RB_ROLLS_SENT = {}
+                _G.RollOnLoot = function(id, rt) _G.__RB_ROLLS_SENT[id] = rt end
+                local rb = kkowoUI.Modules.Get("rollBars")
+                rb:SetEnabled(false); rb:SetEnabled(true)
+            ''')
+            if mode == 'secret':
+                m_env.SetSecretAPIs(l_env.table_from({'GetLootRollItemInfo': True}))
+            return l_env, m_env
+
+        # --- A) 普通/副本：3 条同时掷点，点第一条需求，只允许它自己按规则变化 ---
+        l_env, m_env = boot('normal')
+        now = l_env.globals().GetTime()
+        m_env.SetActiveRolls(l_env.table_from({
+            101: l_env.table_from({'name': '拾取绑定紫装', 'quality': 4, 'bop': True, 'canNeed': True, 'canGreed': True, 'endAt': now + 60}),
+            102: l_env.table_from({'name': '绿色随机副手', 'quality': 2, 'bop': False, 'canNeed': True, 'canGreed': True, 'endAt': now + 60}),
+            103: l_env.table_from({'name': '蓝色胸甲', 'quality': 3, 'bop': True, 'canNeed': True, 'canGreed': True, 'endAt': now + 60}),
+        }))
+        for rid in (101, 102, 103):
+            m_env.FireEvent('START_LOOT_ROLL', rid, 60000)
+        m_env.StepTime(0.4, 2)
+
+        l_env.execute(r'''
+            function __kk_bar(id)
+                local c = _G.kkowoUI_RollBars
+                if not c then return nil end
+                for _, ch in ipairs({ c:GetChildren() }) do
+                    if ch.rollID == id and ch:IsShown() then return ch end
+                end
+            end
+            function __kk_shown()
+                local c = _G.kkowoUI_RollBars
+                local n = 0
+                if c and c:IsShown() then
+                    for _, ch in ipairs({ c:GetChildren() }) do
+                        if ch:IsShown() and ch.rollID then n = n + 1 end
+                    end
+                end
+                return n
+            end
+        ''')
+
+        # 需求 BoP：必须等确认弹窗，条不能提前消失，其余两条更不能受牵连
+        l_env.execute('__kk_bar(101).btnNeed:Click()')
+        assert l_env.eval('__kk_shown()') == 3, '点需求（BoP）后条数变化：应 3 条全在，等待 ConfirmLootRoll'
+        assert l_env.eval('__kk_bar(101) ~= nil'), '点需求（BoP）后第一条被提前收起（副本单条消失根因）'
+        assert l_env.eval('_G.__RB_ROLLS_SENT[101]') == 1, '需求没有真正发给 RollOnLoot'
+
+        # 确认后才收第一条
+        l_env.execute('ConfirmLootRoll(101, 1)')
+        m_env.StepTime(0.1, 1)
+        assert l_env.eval('__kk_shown()') == 2, 'ConfirmLootRoll 后应只收 101，剩余 2 条'
+
+        # 非 BoP 贪婪：立刻收自己，另一条不受影响
+        l_env.execute('__kk_bar(102).btnGreed:Click()')
+        assert l_env.eval('__kk_shown()') == 1 and l_env.eval('__kk_bar(103) ~= nil'), \
+            '点贪婪（非 BoP）只应收起自己，103 必须保留'
+
+        # BoP 放弃：立刻收自己
+        l_env.execute('__kk_bar(103).btnPass:Click()')
+        assert l_env.eval('__kk_shown()') == 0, '放弃（BoP）后应立刻收起最后一条'
+
+        # --- B) 副本+机密：绑定标记读不到时必须保守等待，不得点一下就消失 ---
+        l_env2, m_env2 = boot('secret')
+        now2 = l_env2.globals().GetTime()
+        m_env2.SetActiveRolls(l_env2.table_from({
+            201: l_env2.table_from({'name': '机密绑定装', 'quality': 4, 'bop': True, 'canNeed': True, 'canGreed': True, 'endAt': now2 + 60}),
+        }))
+        m_env2.FireEvent('START_LOOT_ROLL', 201, 60000)
+        m_env2.StepTime(0.4, 2)
+        l_env2.execute(r'''
+            function __kk_bar(id)
+                local c = _G.kkowoUI_RollBars
+                for _, ch in ipairs({ c:GetChildren() }) do
+                    if ch.rollID == id and ch:IsShown() then return ch end
+                end
+            end
+        ''')
+        l_env2.execute('__kk_bar(201).btnNeed:Click()')
+        assert l_env2.eval('__kk_bar(201) ~= nil'), '机密绑定标记被当成非 BoP：点需求即消失（副本根因）'
+        l_env2.execute('__kk_bar(201).btnPass:Click()')
+        assert l_env2.eval('__kk_bar(201) == nil'), '机密场景点放弃后应立刻收条'
+
+        return 'BoP需求等确认/非BoP贪婪即时收自己/放弃即时收自己/机密绑定保守等待，全程不影响其余条'
+
+    check('回归-19：ROLL 条真实按钮点击 BoP/非BoP/机密矩阵（#3）', t_rollbars_real_button_clicks)
 
     print(f'\n离线测试汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

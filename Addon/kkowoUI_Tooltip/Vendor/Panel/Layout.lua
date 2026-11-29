@@ -326,6 +326,16 @@ local function getPanel(tooltip)
     local host = CreateFrame("Frame", nil, UIParent)
     panel = createPanel(host)
     panel.host = host
+    -- 战斗中隐藏提示（kkowoUI 提示框设置）：对 PrettyTooltip 的主卡片同样生效，
+    -- 与原生 GameTooltip 的 hideInCombat 行为保持一致，而不是只隐藏原生提示。
+    if panel.HookScript then
+        panel:HookScript("OnShow", function(self)
+            local ui = ns.ui
+            if ui and ui.hideInCombat and _G.InCombatLockdown and _G.InCombatLockdown() then
+                self:Hide()
+            end
+        end)
+    end
     panels[tooltip] = panel
     return panel
 end

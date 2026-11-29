@@ -57,7 +57,6 @@ local mod = F.RegisterModule("tooltipStyle", {
         bodyFontSize = 13,
         showItemIcon = true,
         showDividers = true,
-        anchorCursor = false,
         showTargetOfTarget = true,
         slimHealthBar = true,
         hideHealthBar = false,
@@ -2079,13 +2078,8 @@ local function SetupTooltipHooks()
     if fallbackHooked then return end
     fallbackHooked = true
 
-    if _G.GameTooltip_SetDefaultAnchor then
-        _G.hooksecurefunc("GameTooltip_SetDefaultAnchor", function(tip, parent)
-            if mod._active and mod:GetDB().anchorCursor and tip and parent and IsSafeTooltip(tip) then
-                pcall(tip.SetOwner, tip, parent, "ANCHOR_CURSOR_RIGHT", 14, 14)
-            end
-        end)
-    end
+    -- 锚点交还 EUI：跟随鼠标由 EllesmereUI 的 tooltipAnchorCursor 统一控制，kkowoUI 不再二次 SetOwner
+    -- （旧实现每次悬浮在 EUI 之后重复 SetOwner，既多余又把 EUI 的固定锚点强行改成跟随光标）。
 
     if HasPrettyTooltip() then
         -- PrettyTooltip 接管主提示，仅保留可选的战斗中隐藏钩子，绝不干扰其面板绘制与锚点
@@ -2214,8 +2208,51 @@ do
         if sR and sR.Hide then pcall(sR.Hide, sR) end
     end
 
-    local function HandleScalesRow(tip, leftArg, rightArg)
-        if not mod._active or not IsSafeFrame(tip) then return end
+    -- Scales 的右值（如「+18233.3% 对比已装备」）比普通数值长得多，AddDoubleLine 之后
+    -- 再改写文字不会触发 Blizzard/EUI 重新测量行宽，右列会越过面板右缘压到旁边对比框。
+    -- 这里只修排版：先去掉 Scales 自带的冗余「对比已装备」后缀（数值原样保留），
+    -- 再把右值重新右对齐到面板右缘；极端长值才适度加宽面板，绝不改数值。
+    local function FitScalesValue(tip, idx)
+        local lfs = GetTipLineFS(tip, idx, false)
+        local rfs = GetTipLineFS(tip, idx, true)
+        if not (rfs and rfs.GetStringWidth and rfs.GetText) then return end
+        local okTW, tw = pcall(tip.GetWidth, tip)
+        tw = okTW and F.PlainNumber(tw, 0) or 0
+        local okRW, rw = pcall(rfs.GetStringWidth, rfs)
+        rw = okRW and F.PlainNumber(rw, 0) or 0
+        if rw <= 0 then return end
+        local lw = 0
+        if lfs and lfs.GetStringWidth then
+            local okLW, n = pcall(lfs.GetStringWidth, lfs)
+            lw = okLW and F.PlainNumber(n, 0) or 0
+        end
+        local pad = 14
+        if tw > 0 and lw + rw + pad * 2 > tw then
+            local okT, txt = pcall(rfs.GetText, rfs)
+            if okT and type(txt) == "string" then
+                local shorter = txt:gsub("对比已装备", ""):gsub("%s*[Vv][Ss]%.?%s*[Ee]quipped%s*", "")
+                if shorter ~= txt then
+                    pcall(rfs.SetText, rfs, shorter)
+                    local okRW2, rw2 = pcall(rfs.GetStringWidth, rfs)
+                    rw = okRW2 and F.PlainNumber(rw2, rw) or rw
+                end
+            end
+        end
+        if lfs and lfs.GetTop and rfs.ClearAllPoints and rfs.SetPoint then
+            local okTop, top = pcall(lfs.GetTop, lfs)
+            local okTT, ttop = pcall(tip.GetTop, tip)
+            if okTop and okTT and top and ttop then
+                pcall(rfs.ClearAllPoints, rfs)
+                pcall(rfs.SetPoint, rfs, "TOPRIGHT", tip, "TOPRIGHT", -pad, top - ttop)
+                if rfs.SetJustifyH then pcall(rfs.SetJustifyH, rfs, "RIGHT") end
+            end
+        end
+        if tw > 0 and lw + rw + pad * 2 + 8 > tw and tip.SetWidth then
+            pcall(tip.SetWidth, tip, math_min(lw + rw + pad * 2 + 8, 640))
+        end
+    end
+
+    local function HandleScalesRow(tip, leftArg, rightArg)        if not mod._active or not IsSafeFrame(tip) then return end
         local left = F.PlainString(leftArg, nil)
         if not left then return end
         local isScalesHeader = (left:find("Interface\\AddOns\\Scales\\Media\\", 1, true) ~= nil)
@@ -2241,12 +2278,15 @@ do
             -- 吞掉 Scales 自己插在前面的空行（AddLine(" ")），消除「隔行」空洞
             CopyLine(tip, n, n - 1, fixedL, fixedR)
             scalesGapIdx[tip] = n
+            FitScalesValue(tip, n - 1)
         elseif isScalesFollow and gap then
             CopyLine(tip, n, gap, fixedL, fixedR)
             scalesGapIdx[tip] = n
+            FitScalesValue(tip, gap)
         else
             if lfs and lfs.SetText and fixedL ~= curL then pcall(lfs.SetText, lfs, fixedL) end
             if rfs and rfs.SetText and fixedR ~= curR then pcall(rfs.SetText, rfs, fixedR) end
+            FitScalesValue(tip, n)
         end
     end
 
@@ -2276,8 +2316,32 @@ do
     end
 end
 
+local function ApplyHideInCombatPreference()
+    local db = mod:GetDB()
+    local on = db.hideInCombat == true
+    if type(ptNS) == "table" and type(ptNS.ui) == "table" then
+        ptNS.ui.hideInCombat = on
+        if on and _G.InCombatLockdown and _G.InCombatLockdown() then
+            for _, panel in pairs(ptNS.ui.panels or {}) do
+                if panel and panel.Hide then pcall(panel.Hide, panel) end
+            end
+        end
+    end
+    if on and _G.InCombatLockdown and _G.InCombatLockdown() and GameTooltip and GameTooltip.Hide then
+        pcall(GameTooltip.Hide, GameTooltip)
+    end
+end
+
 function mod:OnEnable()
     local db = self:GetDB()
+    if type(ptNS) == "table" and type(ptNS.ui) == "table" then
+        ptNS.ui.hideInCombat = db.hideInCombat == true
+    end
+    -- 战斗中隐藏提示：进入战斗的瞬间收起已展开的 PrettyTooltip 卡片，而不是只等下一次 OnShow
+    self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+        if not mod._active then return end
+        ApplyHideInCombatPreference()
+    end)
     if not db.v2Migrated then
         db.v2Migrated = true
         if db.scale == 0.90 then db.scale = 1.0 end
@@ -2553,16 +2617,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "跟随鼠标显示",
-        tooltip = "让提示框跟随光标右上方显示。",
-        getValue = function() return db.anchorCursor == true end,
-        setValue = function(v) db.anchorCursor = v == true end,
-    }, {
-        type = "toggle",
         text = "战斗中隐藏提示",
-        tooltip = "进入战斗后自动隐藏提示框，脱战恢复。",
+        tooltip = "进入战斗后自动隐藏提示框（含 PrettyTooltip 卡片），脱战恢复。",
         getValue = function() return db.hideInCombat == true end,
-        setValue = function(v) db.hideInCombat = v == true end,
+        setValue = function(v)
+            db.hideInCombat = v == true
+            ApplyHideInCombatPreference()
+        end,
     })
     y = y - h
 

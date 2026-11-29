@@ -472,9 +472,10 @@ local function CreateRollButton(bar, host, iconFile, color, tip, rollAction, off
     btn:SetScript("OnClick", function()
         if bar.rollID and _G.RollOnLoot then
             local rid = bar.rollID
-            local isBoP = bar.bop == true
+            -- nil = 绑定状态未知（机密值/接口未给）：保守按拾取绑定处理，等 ConfirmLootRoll 或 CANCEL_LOOT_ROLL 收条，
+            -- 只有明确非绑定（false）或点「放弃」才立刻收起自己这一条，绝不影响其余掷点条。
+            local isBoP = bar.bop ~= false
             local ok = pcall(_G.RollOnLoot, rid, rollAction)
-            -- 放弃或非拾取绑定物品：立刻收起该条，无需干等服务端延迟；拾取绑定由确认弹窗 ConfirmLootRoll 或 CANCEL_LOOT_ROLL 收起
             if ok and (rollAction == 0 or not isBoP) then
                 CloseBar(bar)
                 LayoutBars()
@@ -877,7 +878,14 @@ function mod:OnStartRoll(_, rollID, rollTime)
     end
     local dispName = F.PlainString(name, nil) or ("战利品 #" .. tostring(F.PlainNumber(rollID, 0) or ""))
     local safeTex = (not F.IsSecret(texture) and (type(texture) == "number" or type(texture) == "string")) and texture or 134400
-    local safeBop = SafeBool(bindOnPickUp, false)
+    local safeBop
+    if F.IsSecret(bindOnPickUp) or bindOnPickUp == nil then
+        -- 副本/团队中 GetLootRollItemInfo 的绑定标记可能是机密值或 nil：此时绝不能当成「非绑定」，
+        -- 否则点需求/贪婪会在确认弹窗出现前就把整条收起（12.x 副本掷点条消失的根因）。
+        safeBop = nil
+    else
+        safeBop = (bindOnPickUp == true)
+    end
     local safeNeed = SafeBool(canNeed, true)
     local safeGreed = SafeBool(canGreed, true)
     local safeDis = SafeBool(canDisenchant, false)
