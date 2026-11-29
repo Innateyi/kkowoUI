@@ -395,13 +395,31 @@ end
 -- 对 surface.bg / header.bg 加同一套遮罩，并补细边。
 local shellSkinned = setmetatable({}, { __mode = "k" })
 local function SkinWindowShell(w)
-    local surf = type(w) == "table" and (w.surface or (w.bg and w)) or nil
-    local f = type(w) == "table" and (w.frame or (surf and surf.bg and w)) or nil
-    if not f or not surf then return end
+    if type(w) ~= "table" then return end
+    local surf = w.surface
+    local f = w.frame or (surf and surf.bg and w) or (w.bg and w) or nil
+    if not f then return end
     if not mod._active or mod:GetDB().roundMainBars == false then return end
     local rad = GetBarRadius()
-    if surf.bg and ST and ST.MaskTexture then ST.MaskTexture(f, surf.bg, rad) end
-    if surf.header and surf.header.bg and ST and ST.MaskTexture then ST.MaskTexture(f, surf.header.bg, rad) end
+    local bodyBg = (surf and surf.bg) or f._bg or f.bg or w._bg
+    local headerBg = (surf and surf.header and surf.header.bg)
+        or (w.header and (w.header._hdrBg or w.header.bg))
+    if bodyBg and ST and ST.MaskTexture then ST.MaskTexture(f, bodyBg, rad) end
+    if headerBg and ST and ST.MaskTexture then ST.MaskTexture(f, headerBg, rad) end
+    -- EUI 的窗口描边是独立 windowBorderTarget 上的四条贴图/线；
+    -- 只遮底图时，描边四角仍是直角，看起来就像“没圆角”。逐条贴图一起裁。
+    local borderHost = w.windowBorderTarget or w.borderTarget
+    if borderHost and borderHost.GetRegions and ST and ST.MaskTexture then
+        -- GetRegions() 返回多返回值，不是数组；必须包成表再遍历。
+        local ok, regions = pcall(function() return { borderHost:GetRegions() } end)
+        if ok and type(regions) == "table" then
+            for _, region in ipairs(regions) do
+                if region and region.AddMaskTexture then
+                    ST.MaskTexture(f, region, rad)
+                end
+            end
+        end
+    end
     if ST and ST.ApplyRoundedBorder and not shellSkinned[f] then
         shellSkinned[f] = true
         ST.ApplyRoundedBorder(f, rad, 0.05, 0.06, 0.09, 0.86, 6)
@@ -450,6 +468,7 @@ local function SkinWindowBars(w)
         end)
     end
 end
+mod.SkinWindow = SkinWindowBars  -- 供测试/其它统计窗口直接重刷（幂等）
 
 local SkinThreatWindow  -- 前置声明：RefreshAll 先于威胁窗皮肤定义
 

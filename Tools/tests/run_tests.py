@@ -5636,7 +5636,29 @@ def run_all():
         assert res.first == res.second, f'威胁条重复刷皮肤叠加遮罩: {res.first} -> {res.second}'
         assert res.hooked is True, '威胁条 OnShow 钩子未挂上'
 
-        return f'威胁窗 row.fill 遮罩 {res.first} 个、重复刷不叠加、OnShow 已挂'
+        # 伤害统计的普通窗口是 W = { frame, header, windowBorderTarget }，没有 surface；
+        # 治疗/承伤/总体等所有面板都必须命中同一套外壳圆角。
+        res2 = l_env.execute(r'''
+            local f = CreateFrame("Frame", "EllesmereUIDMFrame1", UIParent)
+            f._bg = f:CreateTexture(nil, "BACKGROUND")
+            local header = CreateFrame("Frame", nil, f)
+            header._hdrBg = header:CreateTexture(nil, "BACKGROUND")
+            local bt = CreateFrame("Frame", nil, f)
+            local line = bt:CreateTexture(nil, "OVERLAY")
+            local w = { frame = f, header = header, windowBorderTarget = bt, rowPool = {} }
+            local mod = kkowoUI.Modules.Get("damageMeterSkin")
+            mod.SkinWindow(w)
+            return {
+                body = f._bg._masks and #f._bg._masks or 0,
+                hdr = header._hdrBg._masks and #header._hdrBg._masks or 0,
+                border = line._masks and #line._masks or 0,
+            }
+        ''')
+        assert res2.body >= 1, f'伤害统计窗口底图未圆角: {res2.body}'
+        assert res2.hdr >= 1, f'伤害统计窗口标题未圆角: {res2.hdr}'
+        assert res2.border >= 1, f'伤害统计窗口描边未圆角: {res2.border}'
+
+        return f'威胁窗 row.fill 遮罩 {res.first} 个、重复刷不叠加、OnShow 已挂；普通统计窗口底图/标题/描边均圆角'
 
     check('回归-21：威胁条独立窗口圆角皮肤（#5）', t_threat_window_skin)
 
