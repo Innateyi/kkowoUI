@@ -31,14 +31,16 @@ local mod = F.RegisterModule("castbarMotion", {
     masterKey = "motionFX",
     defaults = {
         enabled = true,
-        hideIconWhenOrb = true,   -- 中央技能球开启时自动隐藏施法条左侧重复图标
-        textOutside = true,       -- 技能名与时间清爽排布在条外下方（左下/右下）
+        hideIconWhenOrb = true,       -- 中央技能球开启时自动隐藏施法条左侧重复图标
+        compactWithOrb = true,        -- 中央技能球环形施法开启时收拢为极简「法术名 + 读秒」暗玻璃副胶囊（关=完整横条）
+        textOutside = true,           -- 技能名与时间清爽排布在条外下方（左下/右下）
         showLatency = true,
         showChannelTicks = true,
         showSpark = true,
         finishFlash = true,
         interruptShake = true,
-        enhanceTargetCast = true, -- 同步给目标施法条加前沿光刃与打断/完成反馈
+        enhanceTargetCast = true,     -- 同步给目标施法条加前沿光刃与打断/完成反馈
+        targetInterruptVisual = true, -- 提案 #8：目标施法条可打断青绿高亮边 vs 不可打断冷灰锁盾微标
         barHeight = 14,
     },
 })
@@ -373,7 +375,18 @@ local function SyncOverlayAnchor()
     end
 end
 
+local function ShouldUseCompactOrbPill()
+    local db = mod:GetDB()
+    if db.compactWithOrb == false then return false end
+    local core = F.Modules.Get("coreHUD")
+    if core and core.IsOrbCastRingActive and core:IsOrbCastRingActive() then
+        return true
+    end
+    return false
+end
+
 local function ShouldShowLeftIcon()
+    if ShouldUseCompactOrbPill() then return false end
     local db = mod:GetDB()
     if db.hideIconWhenOrb == false then return true end
     local core = F.Modules.Get("coreHUD")
@@ -389,11 +402,17 @@ local function RefreshOverlayChrome()
     if not overlay then return end
     SyncOverlayAnchor()
     local db = mod:GetDB()
+    local compactPill = ShouldUseCompactOrbPill()
+    if compactPill then
+        local curW = F.PlainNumber(overlay:GetWidth(), 249) or 249
+        overlay:SetSize(math_min(curW, 184), 20)
+    end
     local h = F.PlainNumber(overlay:GetHeight(), 14) or 14
-    local rad = math_min(ST.GetCornerRadius(6), math_max(2, math_floor(h * 0.48)))
+    local rad = compactPill and 8 or math_min(ST.GetCornerRadius(6), math_max(2, math_floor(h * 0.48)))
     local showIcon = ShouldShowLeftIcon()
     local iconW = showIcon and (h + 4) or 0
 
+    overlay._compactPill = compactPill
     overlay._iconBox:SetShown(showIcon)
     if showIcon then
         overlay._iconBox:SetSize(h + 2, h + 2)
@@ -423,6 +442,19 @@ local function RefreshOverlayChrome()
         if ft and M.DisablePixelSnap then M.DisablePixelSnap(ft) end
     end
 
+    if compactPill then
+        overlay._bg:SetVertexColor(0.05, 0.06, 0.09, 0.78)
+        overlay._bar:SetAlpha(0)
+        if overlay._latency then overlay._latency:Hide() end
+        if overlay._ticks then
+            for i = 1, 15 do if overlay._ticks[i] then overlay._ticks[i]:Hide() end end
+        end
+    else
+        local r1, g1, b1 = ST.GetClassGradient()
+        overlay._bg:SetVertexColor(r1 * 0.14 + 0.06, g1 * 0.14 + 0.06, b1 * 0.14 + 0.08, 0.44)
+        overlay._bar:SetAlpha(1)
+    end
+
     if rad > 0 then
         ST.MaskTexture(overlay._barHost, overlay._bg, rad)
         local fillTex = overlay._bar:GetStatusBarTexture()
@@ -438,7 +470,11 @@ local function RefreshOverlayChrome()
         if overlay._lockTex then
             ST.MaskTexture(overlay._barHost, overlay._lockTex, rad)
         end
-        ST.ApplyRoundedBorder(overlay._barHost, rad, 0.02, 0.02, 0.03, 0.96, 6)
+        if compactPill then
+            ST.ApplyRoundedBorder(overlay._barHost, rad, 0.24, 0.30, 0.40, 0.72, 6)
+        else
+            ST.ApplyRoundedBorder(overlay._barHost, rad, 0.02, 0.02, 0.03, 0.96, 6)
+        end
         overlay._lastBarRad = rad
     elseif overlay._lastBarRad and overlay._lastBarRad > 0 then
         if overlay._spark and overlay._spark.SyncMask then
@@ -448,7 +484,11 @@ local function RefreshOverlayChrome()
         overlay._lastBarRad = 0
     end
     if overlay._flow and overlay._flow.Refresh then
-        overlay._flow:Refresh(rad)
+        if compactPill then
+            overlay._flow:SetEnabled(false)
+        else
+            overlay._flow:Refresh(rad)
+        end
     end
     if fillChanged and overlay:IsShown() and PaintCastFillColor then
         PaintCastFillColor()
@@ -456,7 +496,10 @@ local function RefreshOverlayChrome()
 
     overlay._nameFS:ClearAllPoints()
     overlay._timeFS:ClearAllPoints()
-    if db.textOutside ~= false then
+    if compactPill then
+        overlay._nameFS:SetPoint("LEFT", overlay._barHost, "LEFT", 9, 0)
+        overlay._timeFS:SetPoint("RIGHT", overlay._barHost, "RIGHT", -9, 0)
+    elseif db.textOutside ~= false then
         overlay._nameFS:SetPoint("TOPLEFT", overlay._barHost, "BOTTOMLEFT", 2, -4)
         overlay._timeFS:SetPoint("TOPRIGHT", overlay._barHost, "BOTTOMRIGHT", -2, -4)
     else
@@ -465,7 +508,7 @@ local function RefreshOverlayChrome()
     end
     if overlay._spark then
         overlay._spark:SyncAnchor()
-        overlay._spark:SetShown(db.showSpark ~= false)
+        overlay._spark:SetShown((not compactPill) and db.showSpark ~= false)
     end
 end
 
@@ -1073,26 +1116,33 @@ local function StartCast(isChannel, isEmpower)
     else
         overlay._nameFS:SetText(castState.spellName)
     end
-    PaintCastFillColor()
-    ApplySecretUninterruptibleOverlay(notInt)
-    LayoutLatencyZone()
-    if isChannel then
-        LayoutChannelTicks(castState.spellID, castState.spellName)
+    local compactPill = overlay._compactPill == true
+    if not compactPill then
+        PaintCastFillColor()
+        ApplySecretUninterruptibleOverlay(notInt)
+        LayoutLatencyZone()
+        if isChannel then
+            LayoutChannelTicks(castState.spellID, castState.spellName)
+        else
+            for i = 1, 15 do overlay._ticks[i]:Hide() end
+        end
+        if overlay._spark then
+            overlay._spark:SetShown(mod:GetDB().showSpark ~= false)
+            overlay._spark:SyncAnchor()
+        end
     else
+        if overlay._latency then overlay._latency:Hide() end
         for i = 1, 15 do overlay._ticks[i]:Hide() end
-    end
-    if overlay._spark then
-        overlay._spark:SetShown(mod:GetDB().showSpark ~= false)
-        overlay._spark:SyncAnchor()
+        if overlay._spark then overlay._spark:SetShown(false) end
     end
 
     overlay:Show()
     if overlay._flow then
-        overlay._flow:SetEnabled(true, overlay._lastBarRad or 0)
+        overlay._flow:SetEnabled(not compactPill, overlay._lastBarRad or 0)
     end
     if useNative then
         overlay:SetScript("OnUpdate", nil)
-        if overlay._spark then
+        if overlay._spark and not compactPill then
             overlay._spark:SetShown(mod:GetDB().showSpark ~= false)
             overlay._spark:SyncAnchor()
         end
@@ -1130,19 +1180,126 @@ local function StopCast(feedbackKind, eventCastGUID)
     end
 end
 
+-- 提案 #8：目标施法条可打断青绿高亮边框 vs 不可打断冷灰边框 + 左侧锁盾徽标（12.1 机密值 GPU 通道安全）
+local targetCastIntOverlay = nil
+local targetCastLockOverlay = nil
+local targetCastEvFrame = nil
+
+local function GetActiveTargetCastbar()
+    local tf = _G.EllesmereUIUnitFrames_Target
+    if tf and tf.Castbar and tf.Castbar.GetStatusBarTexture then
+        return tf.Castbar
+    end
+    local blz = _G.TargetFrameSpellBar
+    if blz and blz.GetStatusBarTexture then
+        return blz
+    end
+    return nil
+end
+
+local function EnsureTargetCastInterruptVisuals(cb)
+    if not cb then return end
+    if targetCastIntOverlay and targetCastIntOverlay._host == cb then return end
+    local function MakeEdgeBox(host, r, g, b, a)
+        local box = CreateFrame("Frame", nil, host)
+        box:SetPoint("TOPLEFT", host, "TOPLEFT", -1, 1)
+        box:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", 1, -1)
+        box:SetFrameLevel(host:GetFrameLevel() + 6)
+        box:EnableMouse(false)
+        local px = ST.GetPixelSize(box)
+        local t = box:CreateTexture(nil, "OVERLAY", nil, 6); t:SetHeight(px); t:SetPoint("TOPLEFT"); t:SetPoint("TOPRIGHT"); t:SetColorTexture(r, g, b, a)
+        local bt = box:CreateTexture(nil, "OVERLAY", nil, 6); bt:SetHeight(px); bt:SetPoint("BOTTOMLEFT"); bt:SetPoint("BOTTOMRIGHT"); bt:SetColorTexture(r, g, b, a)
+        local l = box:CreateTexture(nil, "OVERLAY", nil, 6); l:SetWidth(px); l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetColorTexture(r, g, b, a)
+        local rt = box:CreateTexture(nil, "OVERLAY", nil, 6); rt:SetWidth(px); rt:SetPoint("TOPRIGHT"); rt:SetPoint("BOTTOMRIGHT"); rt:SetColorTexture(r, g, b, a)
+        box._host = host
+        box:Hide()
+        return box
+    end
+    targetCastIntOverlay = MakeEdgeBox(cb, 0.20, 0.94, 0.76, 0.96)
+    targetCastLockOverlay = MakeEdgeBox(cb, 0.56, 0.60, 0.68, 0.88)
+
+    local sh = CreateFrame("Frame", nil, targetCastLockOverlay)
+    sh:SetSize(16, 16)
+    sh:SetPoint("RIGHT", cb, "LEFT", -3, 0)
+    sh:SetFrameLevel(cb:GetFrameLevel() + 8)
+    sh:EnableMouse(false)
+    local shBg = sh:CreateTexture(nil, "BACKGROUND")
+    shBg:SetAllPoints()
+    shBg:SetTexture(ST.TEX.CIRCLE_MASK)
+    shBg:SetVertexColor(0.06, 0.08, 0.12, 0.92)
+    local shTex = sh:CreateTexture(nil, "OVERLAY")
+    shTex:SetSize(12, 12)
+    shTex:SetPoint("CENTER")
+    shTex:SetTexture(ST.TEX.LOCK_SHIELD)
+    shTex:SetVertexColor(0.76, 0.80, 0.88, 0.96)
+    targetCastLockOverlay._shield = sh
+end
+
+local function HideTargetInterruptVisuals()
+    if targetCastIntOverlay then targetCastIntOverlay:Hide() end
+    if targetCastLockOverlay then targetCastLockOverlay:Hide() end
+end
+
+local function UpdateTargetInterruptVisuals()
+    local db = mod:GetDB()
+    if not (mod._active and db.enhanceTargetCast ~= false and db.targetInterruptVisual ~= false) then
+        HideTargetInterruptVisuals()
+        return
+    end
+    local cb = GetActiveTargetCastbar()
+    if not cb then
+        HideTargetInterruptVisuals()
+        return
+    end
+    local name, _, _, _, _, _, _, notInt = nil, nil, nil, nil, nil, nil, nil, nil
+    if _G.UnitCastingInfo then
+        local ok, n, _, _, _, _, _, _, ni = pcall(_G.UnitCastingInfo, "target")
+        if ok and type(n) ~= "nil" then name, notInt = n, ni end
+    end
+    if type(name) == "nil" and _G.UnitChannelInfo then
+        local ok, n, _, _, _, _, _, ni = pcall(_G.UnitChannelInfo, "target")
+        if ok and type(n) ~= "nil" then name, notInt = n, ni end
+    end
+    if type(name) == "nil" then
+        HideTargetInterruptVisuals()
+        return
+    end
+    EnsureTargetCastInterruptVisuals(cb)
+    if F.IsSecret(notInt) then
+        targetCastIntOverlay:Show()
+        targetCastLockOverlay:Show()
+        if targetCastLockOverlay.SetAlphaFromBoolean then
+            pcall(targetCastLockOverlay.SetAlphaFromBoolean, targetCastLockOverlay, notInt, 1, 0)
+            pcall(targetCastIntOverlay.SetAlphaFromBoolean, targetCastIntOverlay, notInt, 0, 1)
+        else
+            targetCastLockOverlay:SetAlpha(0)
+            targetCastIntOverlay:SetAlpha(1)
+        end
+    elseif notInt == true then
+        targetCastIntOverlay:Hide()
+        targetCastLockOverlay:SetAlpha(1)
+        targetCastLockOverlay:Show()
+    else
+        targetCastLockOverlay:Hide()
+        targetCastIntOverlay:SetAlpha(1)
+        targetCastIntOverlay:Show()
+    end
+end
+
 local function AttachTargetCastSpark()
     if not mod:GetDB().enhanceTargetCast then
         if targetCastSpark then targetCastSpark:SetShown(false) end
+        HideTargetInterruptVisuals()
         return
     end
-    local tf = _G.EllesmereUIUnitFrames_Target
-    local cb = tf and tf.Castbar
+    local cb = GetActiveTargetCastbar()
     if cb and cb.GetStatusBarTexture then
         if not targetCastSpark then
             targetCastSpark = M.AttachEdgeSpark(cb, { width = 14, extraHeight = 4, a = 0.85 })
         end
         targetCastSpark:SyncAnchor()
         targetCastSpark:SetShown(true)
+        UpdateTargetInterruptVisuals()
     end
 end
 
@@ -1227,6 +1384,26 @@ function mod:OnEnable()
             StopCast("channel_end", nil)
         end
     end)
+    -- 目标施法条可打断事件走独立事件帧，绝不覆盖玩家施法条的 UNIT_SPELLCAST_* 处理器
+    if not targetCastEvFrame then
+        targetCastEvFrame = CreateFrame("Frame")
+        targetCastEvFrame:SetScript("OnEvent", function(_, ev)
+            if not mod._active then return end
+            if ev == "UNIT_SPELLCAST_STOP" or ev == "UNIT_SPELLCAST_CHANNEL_STOP" or ev == "UNIT_SPELLCAST_INTERRUPTED" then
+                HideTargetInterruptVisuals()
+            else
+                UpdateTargetInterruptVisuals()
+            end
+        end)
+    end
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_START", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_CHANNEL_START", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_INTERRUPTIBLE", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_STOP", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_CHANNEL_STOP", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_INTERRUPTED", "target")
+    self:RegisterEvent("PLAYER_TARGET_CHANGED", UpdateTargetInterruptVisuals)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         if castState.active then
             local stillCasting = F.UnitIsCasting("player") or F.UnitIsCasting("player", true)
@@ -1266,6 +1443,8 @@ function mod:OnDisable()
         ghostFrame:Hide()
     end
     if targetCastSpark then targetCastSpark:SetShown(false) end
+    if targetCastEvFrame then targetCastEvFrame:UnregisterAllEvents() end
+    HideTargetInterruptVisuals()
     ApplyHostMute(false)
 end
 
@@ -1286,10 +1465,25 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
+        text = "中球联动极简副胶囊",
+        tooltip = "中央技能球开启环形施法时，将横条收拢为精简「法术名 + 读秒」暗玻璃胶囊；关闭则恢复完整彩色横条。",
+        getValue = function() return db.compactWithOrb ~= false end,
+        setValue = function(v) db.compactWithOrb = v == true; RefreshOverlayChrome() end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
         text = "技能球去重图标",
-        tooltip = "中央技能球开启时隐藏施法条左侧重复图标，关闭后恢复。",
+        tooltip = "完整横条模式下，中央技能球开启时隐藏左侧重复图标。",
         getValue = function() return db.hideIconWhenOrb ~= false end,
         setValue = function(v) db.hideIconWhenOrb = v == true; RefreshOverlayChrome() end,
+    }, {
+        type = "toggle",
+        text = "目标施法可打断高亮",
+        tooltip = "目标可读条可打断时亮起青绿微边，不可打断时显示冷灰边与锁盾徽标。",
+        getValue = function() return db.targetInterruptVisual ~= false end,
+        setValue = function(v) db.targetInterruptVisual = v == true; UpdateTargetInterruptVisuals() end,
     })
     y = y - h
 

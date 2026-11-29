@@ -6,7 +6,7 @@ kkowoUI 全量审计改造与边界条件专项离线回归测试套件
   2) 全局解锁静默协议（Loop/Flow/WeaponProcs 演示动画在解锁模式零残留）
   3) EUI CDM 居中锁定 + NAME_PLATE_UNIT_REMOVED 清理 + issecrettable + NameplateSmart 战斗延迟
   4) 10 职业 256x256 32-bit 矢量 TGA 图标校验 + StyleTokens PixelPerfect 1px 吸附
-  5) CoreHUD 双翼中球（去纯白过爆环）+ 上沿双条 + 目标条（居中血量/右侧%）+ ToT 方案 A 与光环避让
+  5) CoreHUD 双翼中球（受控彩色 BLEND 旋转弧/关闭即隐）+ 上沿双条 + 目标条（居中血量/右侧%）+ ToT 方案 A 与光环避让
   6) 3 组独立真·无损几何等比缩放（wingsScale / targetScale / petScale，锁 SetScale(1)，首领叠加不封顶）
   7) 呼吸条（MirrorTimer）统一风格 + 任务追踪首行区域标题防顶切
   8) 威胁条动态透明玻璃面板 + RollBars 原生 EUI 皮肤桥接 + 全提示框 0.80 统一透明度
@@ -17,7 +17,12 @@ kkowoUI 全量审计改造与边界条件专项离线回归测试套件
  13) Polestar 990 条物品中文（670427 守望者的手提箱）+ 原生怪点图钉 + 远处任务物品高亮 + 温和路线补丁 v4
  14) 上马自动换提速装（100% 脱战安全/战斗排队 0 污染）+ 猎人弹药提醒 + 野兽可学技能提示
  15) ImmersiveHUD 进战/悬停 0.15s 丝滑恢复
- 16) 游戏内 /kktest 全命令矩阵（ui / unlock / scene city|world|dungeon|combat / edge / reset）
+ 16) 游戏内 /kktest 全命令矩阵（ui / orb / qol / unlock / scene city|world|dungeon|combat / edge / reset）
+ 17) F1 目标条流光无缝平铺/无蓝条自动隐藏/ToT矢量箭头零方块/目标光环登录预创建
+ 18) F3 标记条 3 按钮 256x256 光学等大 + 10 职业重绘全彩矢量图标原色渲染
+ 19) F2 施法星环延迟弧/引导刻度/打退/打断 + #1 休息星光Zzz + #2 超距淡隐 + #3/#9 OT/低蓝/ToT锁红 + #8 目标施法可打断边框
+ 20) 现代暗玻璃一体聊天卡默认模式 + 标签增删动态缩放零污染
+ 21) 去重精简 QoL 微提升（卖灰/换装轻胶囊、一键重置副本、弹窗暗玻璃、地图图钉测距）+ ForeverFishing/OpenMap 直接兼容整合
 """
 import pathlib
 import struct
@@ -235,9 +240,19 @@ def run_all():
         lua, _, _ = boot_full()
         res = lua.eval(r'''(function()
             local CH = kkowoUI._CoreHUD
+            local mod = kkowoUI.Modules.Get("coreHUD")
             local cf = CH.coreFrame
             local tf = CH.topTargetFrame
-            local spinHidden = (not cf._orb._spinArc:IsShown()) and (not cf._orb._spinArc2:IsShown())
+            local spinBlend = cf._orb._spinArc._blendMode or "BLEND"
+            local spinCol = cf._orb._spinArc._vertexColor
+            local spinNotPureWhite = not (spinCol and spinCol[1] > 0.98 and spinCol[2] > 0.98 and spinCol[3] > 0.98 and (spinCol[4] or 1) > 0.85)
+            -- Turning orbGlow off hides halo + spin arcs cleanly
+            mod:GetDB().orbGlow = false
+            CH.RefreshOrbVisual()
+            local hiddenWhenOff = (not cf._orb._halo:IsShown()) and (not cf._orb._spinArc:IsShown()) and (not cf._orb._spinArc2:IsShown())
+            mod:GetDB().orbGlow = true
+            CH.RefreshOrbVisual()
+            local shownWhenOn = cf._orb._halo:IsShown() and cf._orb._spinArc:IsShown()
             local rightGrooveHidden = (cf._rightTopGroove == nil) or (not cf._rightTopGroove:IsShown())
             local hasManaTop = cf._manaTopWing ~= nil
             local hasPctText = tf._hpPctText ~= nil
@@ -247,7 +262,10 @@ def run_all():
             CH.UpdateTargetAuraWidth(false)
             local wNoToT = tf._auraHost:GetWidth()
             return {
-                spinHidden = spinHidden,
+                spinBlend = spinBlend,
+                spinNotPureWhite = spinNotPureWhite,
+                hiddenWhenOff = hiddenWhenOff,
+                shownWhenOn = shownWhenOn,
                 rightGrooveHidden = rightGrooveHidden,
                 hasManaTop = hasManaTop,
                 hasPctText = hasPctText,
@@ -257,12 +275,13 @@ def run_all():
                 wNoToT = wNoToT,
             }
         end)()''')
-        assert res.spinHidden is True, '双翼中球仍残留纯白 ADD 旋转过爆环'
+        assert res.spinBlend == 'BLEND' and res.spinNotPureWhite is True, f'双翼中球存在纯白 ADD 过爆风险: {res}'
+        assert res.shownWhenOn is True and res.hiddenWhenOff is True, f'双翼中球光效开关控制异常: {res}'
         assert res.rightGrooveHidden is True and res.hasManaTop is True, f'双翼上沿蓝条回蓝条配置异常: {res}'
         assert res.hasPctText is True, '目标条缺少右侧百分比独立文字'
         assert res.totPt == 'TOPRIGHT' and res.totRelPt == 'BOTTOMRIGHT', f'ToT 未按方案 A 锚定在目标条右下悬挂: {res}'
         assert float(res.wWithToT) < float(res.wNoToT), f'ToT 显示时目标光环区未自动收缩避让: {res.wWithToT} vs {res.wNoToT}'
-        return f'去过爆环 + 上沿双条 + 目标居中血量/右侧% + ToT右下胶囊 + 光环避让({res.wWithToT:.0f}<{res.wNoToT:.0f}) 全部通过'
+        return f'受控彩光(BLEND/关即隐) + 上沿双条 + 目标居中血量/右侧% + ToT右下胶囊 + 光环避让({res.wWithToT:.0f}<{res.wNoToT:.0f}) 全部通过'
 
     check('审计回归-05：双翼中球/上沿双条、目标条排版与 ToT 光环避让', test_05_corehud_orb_upper_and_target_tot)
 
@@ -738,6 +757,8 @@ def run_all():
             assert(_G.SLASH_KKOWOUI_TEST1 == "/kktest", "/kktest 斜杠命令未注册")
             local okHelp = TH.HandleSlash("")
             local okUI = TH.HandleSlash("ui")
+            local okOrb = TH.HandleSlash("orb")
+            local okQoL = TH.HandleSlash("qol")
             local okUnlockOn = TH.HandleSlash("unlock on")
             local okUnlockOff = TH.HandleSlash("unlock off")
             local okCity = TH.HandleSlash("scene city")
@@ -750,7 +771,7 @@ def run_all():
             local unlockedAfterReset = kkowoUI.Mover.IsUnlocked()
             local quietAfterReset = kkowoUI.Motion.IsUnlockQuiet()
             return {
-                allOK = (okHelp and okUI and okUnlockOn and okUnlockOff and okCity and okWorld and okDungeon and okCombat and okEdge and okReset) == true,
+                allOK = (okHelp and okUI and okOrb and okQoL and okUnlockOn and okUnlockOff and okCity and okWorld and okDungeon and okCombat and okEdge and okReset) == true,
                 edgePass = edgeRep and edgeRep.pass or 0,
                 edgeFail = edgeRep and edgeRep.fail or -1,
                 cleanReset = (not unlockedAfterReset) and (not quietAfterReset),
@@ -759,9 +780,319 @@ def run_all():
         assert res.allOK is True, f'/kktest 命令矩阵有子命令返回 false: {res}'
         assert int(res.edgePass) >= 5 and int(res.edgeFail) == 0, f'/kktest edge 存在失败项: {res}'
         assert res.cleanReset is True, '/kktest reset 未彻底恢复解锁与动效状态'
-        return f'/kktest 全 9 项子命令 0 报错通过，edge 校验 {res.edgePass}/{res.edgePass} 绿灯，reset 零残留'
+        return f'/kktest 全 11 项子命令(含 orb/qol) 0 报错通过，edge 校验 {res.edgePass}/{res.edgePass} 绿灯，reset 零残留'
 
     check('审计回归-16：游戏内 /kktest 全命令矩阵与边界自检', test_16_kktest_harness_matrix)
+
+    # 17. F1: Target bar seamless flow tiling, powerless ppBar hide, ToT vector arrow, target aura pre-creation
+    def test_17_f1_target_flow_pp_tot_and_auras():
+        lua, _, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local CH = kkowoUI._CoreHUD
+            local tf = CH.topTargetFrame
+            local mod = kkowoUI.Modules.Get("coreHUD")
+            local db = mod:GetDB()
+
+            -- 1) Flow tiling covers wide scaled target bar (no vertical seam gap)
+            db.targetScale = 1.60
+            mod:OnRefresh()
+            local hpFlow = tf._hpBar._flow
+            local barW = tf._hpBar:GetWidth()
+            local tW = hpFlow and hpFlow._mover2 and hpFlow._mover2._kkTileW or 0
+            local shownTiles = 0
+            if hpFlow and hpFlow._tiles2 then
+                for _, tl in ipairs(hpFlow._tiles2) do
+                    if tl:IsShown() then shownTiles = shownTiles + 1 end
+                end
+            end
+            local flowTilesOK = hpFlow ~= nil and tW > 0 and (shownTiles * tW >= barW + tW)
+            db.targetScale = 1.0
+            mod:OnRefresh()
+
+            -- 2) ToT uses vector arrow texture (no Unicode tofu square)
+            local hasArrow = tf._totBar and tf._totBar._arrow ~= nil
+            local arrowTex = hasArrow and tf._totBar._arrow:GetTexture() or ""
+            local arrowOK = hasArrow and type(arrowTex) == "string" and arrowTex:find("ArrowRight", 1, true) ~= nil
+
+            -- 3) Powerless NPC auto-hides ppBar; mana target shows ppBar
+            local origExists, origMaxP, origP = _G.UnitExists, _G.UnitPowerMax, _G.UnitPower
+            local origClass, origReact = _G.UnitClassification, _G.UnitReaction
+            _G.UnitExists = function(u) return u == "player" or u == "target" end
+            _G.UnitClassification = function() return "normal" end
+            _G.UnitReaction = function() return 4 end
+            _G.UnitPowerMax = function(u) if u == "target" then return 0 end return 100 end
+            _G.UnitPower = function() return 0 end
+            CH.UpdateTopTargetHUD(true, false)
+            local ppHiddenNoPower = not tf._ppBar:IsShown()
+
+            _G.UnitPowerMax = function(u) if u == "target" then return 1200 end return 100 end
+            _G.UnitPower = function() return 900 end
+            CH.UpdateTopTargetHUD(true, false)
+            local ppShownWithMana = tf._ppBar:IsShown()
+
+            _G.UnitExists, _G.UnitPowerMax, _G.UnitPower = origExists, origMaxP, origP
+            _G.UnitClassification, _G.UnitReaction = origClass, origReact
+
+            -- 4) HasAnyTargetBarEnabled remains true when normal is "plate" but boss/player uses "bar"
+            db.targetModeNormal = "plate"
+            db.targetModeBoss = "both"
+            local anyBarEnabled = CH.HasAnyTargetBarEnabled and CH.HasAnyTargetBarEnabled() == true
+            db.targetModeNormal = "both"
+
+            return {
+                flowTilesOK = flowTilesOK,
+                arrowOK = arrowOK,
+                ppHiddenNoPower = ppHiddenNoPower,
+                ppShownWithMana = ppShownWithMana,
+                anyBarEnabled = anyBarEnabled,
+            }
+        end)()''')
+        assert res.flowTilesOK is True, f'目标条放大后流光瓦片不足以无缝覆盖全宽: {res}'
+        assert res.arrowOK is True, f'ToT 未改用矢量箭头贴图 ArrowRight.tga: {res}'
+        assert res.ppHiddenNoPower is True and res.ppShownWithMana is True, f'目标蓝条无资源隐藏/有蓝显示异常: {res}'
+        assert res.anyBarEnabled is True, '普通怪选“仅姓名板”时 HasAnyTargetBarEnabled 应为 true 以预建目标光环容器'
+        rt_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Runtime.lua').read_text(encoding='utf-8')
+        assert '"▸ "' not in rt_src, 'CoreHUD_Runtime.lua 仍残留 Unicode ▸ 方块前缀'
+        return '流光瓦片动态扩充无缝 + ToT矢量箭头零方块 + 无蓝自动隐藏/有蓝显示 + 目标光环预创建全部通过'
+
+    check('审计回归-17：F1 目标条流光无缝、蓝条可见性、ToT 箭头与光环预创建', test_17_f1_target_flow_pp_tot_and_auras)
+
+    # 18. F3 MarkBar 256x256 icons + unified button size + all 10 class icons full-color rendering
+    def test_18_f3_markbar_assets_and_fullcolor_classes():
+        mark_dir = ADDON_BASE / 'kkowoUI_Media' / 'Media' / 'MarkBar'
+        for fn in ('Clear.tga', 'Ready.tga', 'Pull.tga'):
+            p = mark_dir / fn
+            assert p.is_file(), f'缺少重绘标记条图标: {p}'
+            hdr = p.read_bytes()[:18]
+            w, h = struct.unpack_from('<HH', hdr, 12)
+            assert hdr[2] == 2 and w == 256 and h == 256 and hdr[16] == 32, f'{fn} 规格不符: {w}x{h}x{hdr[16]}'
+        icon_dir = ADDON_BASE / 'kkowoUI_Media' / 'Media' / 'Icons'
+        for fn in ('RestZzz.tga', 'LockShield.tga'):
+            p = icon_dir / fn
+            assert p.is_file(), f'缺少新增微图标: {p}'
+            hdr = p.read_bytes()[:18]
+            w, h = struct.unpack_from('<HH', hdr, 12)
+            assert hdr[2] == 2 and w == 128 and h == 128 and hdr[16] == 32, f'{fn} 规格不符: {w}x{h}x{hdr[16]}'
+        mb_src = (ADDON_BASE / 'kkowoUI_QoL' / 'MarkBar.lua').read_text(encoding='utf-8')
+        assert 'local actIconSz = iconSz' in mb_src, 'MarkBar 右侧 3 钮图标未与左侧标记 1:1 等大'
+        w_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
+        xp_src = (ADDON_BASE / 'kkowoUI_QoL' / 'XPBar.lua').read_text(encoding='utf-8')
+        assert 'SetVertexColor(1, 1, 1, 1)' in w_src and 'SetVertexColor(1, 1, 1, 1)' in xp_src, \
+            '重绘全彩职业图标未采用原色渲染(1,1,1,1)'
+        return 'Clear/Ready/Pull 256x256 + RestZzz/LockShield 128x128 + 标记条等大对齐 + 职业图标原色渲染全部通过'
+
+    check('审计回归-18：F3 标记条图标等大对齐与全彩职业图标原色渲染', test_18_f3_markbar_assets_and_fullcolor_classes)
+
+    # 19. F2 Cast-Orb Hub + #1 Rested + #2 Range Fade + #3/#9 Threat/Mana/ToT + #8 Target Cast Interrupt
+    def test_19_cast_orb_and_micro_indicators():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local CH = kkowoUI._CoreHUD
+            local cf = CH.coreFrame
+            local orb = cf._orb
+            local mod = kkowoUI.Modules.Get("coreHUD")
+
+            -- F2: Luminous Cast-Orb ring + latency arc + channel ticks + delay pulse + interrupt finish
+            CH.SetOrbTimerArc(GetTime(), 2.5, 1.0, 0.43, 0.11, { isCast = true, isChannel = true, latency = 0.25, spellID = 5143 })
+            local castRingShown = orb._cd:IsShown() and orb._cdGlow:IsShown()
+            local latencyShown = orb._latencyCD and orb._latencyCD:IsShown()
+            local tickCount = 0
+            if orb._tickDots then
+                for _, d in ipairs(orb._tickDots) do if d:IsShown() then tickCount = tickCount + 1 end end
+            end
+            local delayOK = pcall(CH.PlayOrbDelayPulse) == true
+            local finishOK = pcall(CH.PlayOrbCastFinish, "interrupt") == true
+            CH.SetOrbTimerArc(nil, nil)
+            local clearedClean = (not orb._cd:IsShown()) and (not orb._latencyCD:IsShown())
+
+            -- #1 Rested Indicator: OOC resting -> shown & breathing; unlock quiet -> animation stopped; combat/outside -> hidden
+            local origRest = _G.IsResting
+            _G.IsResting = function() return true end
+            CH.UpdateRestedIndicator(true)
+            local restShownOOC = orb._restRing:IsShown() and orb._restBadge:IsShown()
+            kkowoUI.Mover.SetUnlockOverride(true)
+            CH.UpdateRestedIndicator(true)
+            local restQuietUnlock = (not (orb._restRingAG and orb._restRingAG:IsPlaying()))
+            kkowoUI.Mover.SetUnlockOverride(nil)
+            _G.IsResting = function() return false end
+            CH.UpdateRestedIndicator(true)
+            local restHiddenOutside = (not orb._restRing:IsShown()) and (not orb._restBadge:IsShown())
+            _G.IsResting = origRest
+
+            -- #2 Range Fade: 0 active ticks when no target/pet; activates & fades when target out of range; stops cleanly on clear
+            local ticksNoUnit = kkowoUI.Motion.GetActiveTextTickCount()
+            local origEx, origUIR = _G.UnitExists, _G.UnitInRange
+            _G.UnitExists = function(u) return u == "player" or u == "target" end
+            _G.UnitInRange = function(u) return false, true end
+            CH.topTargetFrame:Show()
+            CH.SyncRangeFadeTicker()
+            local ticksWithTarget = kkowoUI.Motion.GetActiveTextTickCount()
+            local outOfRangeDetected = CH.topTargetFrame._kkOutOfRange == true and CH.topTargetFrame._rangeBadge:IsShown()
+            _G.UnitExists, _G.UnitInRange = origEx, origUIR
+            CH.topTargetFrame:Hide()
+            CH.SyncRangeFadeTicker()
+            local ticksAfterClear = kkowoUI.Motion.GetActiveTextTickCount()
+
+            -- #3 Low Mana & High Threat edge glows (OT glow only triggers in combat)
+            local origUP, origUM, origPT, origTS, origCbt = _G.UnitPower, _G.UnitPowerMax, _G.UnitPowerType, _G.UnitThreatSituation, _G.UnitAffectingCombat
+            _G.UnitAffectingCombat = function() return true end
+            _G.UnitPowerType = function() return 0, "MANA" end
+            _G.UnitPower = function() return 180 end
+            _G.UnitPowerMax = function() return 1000 end
+            _G.UnitThreatSituation = function() return 3 end
+            CH.UpdateThreatAndManaGlow()
+            local lowManaShown = cf._ppWing._lowManaGlow:IsShown()
+            local otShown = cf._hpWing._otGlow:IsShown()
+            _G.UnitPower, _G.UnitPowerMax, _G.UnitPowerType, _G.UnitThreatSituation, _G.UnitAffectingCombat = origUP, origUM, origPT, origTS, origCbt
+            CH.UpdateThreatAndManaGlow()
+
+            -- #8 CastbarMotion compactWithOrb & targetInterruptVisual switches
+            local cm = kkowoUI.Modules.Get("castbarMotion")
+            local cmDB = cm and cm:GetDB()
+            local orbCastActive = mod:IsOrbCastRingActive() == true
+
+            return {
+                castRingShown = castRingShown,
+                latencyShown = latencyShown,
+                tickCount = tickCount,
+                delayOK = delayOK,
+                finishOK = finishOK,
+                clearedClean = clearedClean,
+                restShownOOC = restShownOOC,
+                restQuietUnlock = restQuietUnlock,
+                restHiddenOutside = restHiddenOutside,
+                ticksNoUnit = ticksNoUnit,
+                ticksWithTarget = ticksWithTarget,
+                outOfRangeDetected = outOfRangeDetected,
+                ticksAfterClear = ticksAfterClear,
+                lowManaShown = lowManaShown,
+                otShown = otShown,
+                orbCastActive = orbCastActive,
+                cmCompact = cmDB and cmDB.compactWithOrb == true,
+                cmInterrupt = cmDB and cmDB.targetInterruptVisual == true,
+            }
+        end)()''')
+        assert res.castRingShown and res.latencyShown and int(res.tickCount) == 2 and res.delayOK and res.finishOK and res.clearedClean, \
+            f'F2 施法星环/延迟弧/引导刻度/打退/打断异常: {res}'
+        assert res.restShownOOC and res.restQuietUnlock and res.restHiddenOutside, f'#1 休息星光 Zzz 状态切换异常: {res}'
+        assert int(res.ticksNoUnit) == 0 and int(res.ticksWithTarget) == 1 and res.outOfRangeDetected and int(res.ticksAfterClear) == 0, \
+            f'#2 超距淡隐或无目标零轮询异常: {res}'
+        assert res.lowManaShown and res.otShown, f'#3 低蓝/OT 边缘呼吸预警异常: {res}'
+        assert res.orbCastActive and res.cmCompact and res.cmInterrupt, f'施法条精简胶囊或 #8 目标可打断默认项异常: {res}'
+        cm_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CastbarMotion.lua').read_text(encoding='utf-8')
+        assert 'targetCastEvFrame' in cm_src and 'SetAlphaFromBoolean' in cm_src, \
+            'CastbarMotion 缺少独立 targetCastEvFrame 或 12.1 SetAlphaFromBoolean 机密适配'
+        return 'F2施法星环(延迟弧+引导刻度+打退+打断) + #1休息Zzz(解锁静默) + #2超距(无目标0轮询) + #3OT/低蓝 + #8目标打断全部通过'
+
+    check('审计回归-19：F2 施法星环与 #1/#2/#3/#8/#9 状态微指示器', test_19_cast_orb_and_micro_indicators)
+
+    # 20. Integrated Modern Dark-Glass Chat Card & Zero-Taint Dynamic Tab Resize
+    def test_20_modern_chat_card_and_tab_resize():
+        lua, _, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local cb = kkowoUI.Modules.Get("chatBar")
+            local db = cb:GetDB()
+            local bar = _G.kkowoUI_ChatBar
+            local utilCount = 0
+            if bar and bar.GetChildren then
+                for _, ch in ipairs({ bar:GetChildren() }) do
+                    if ch._def and ch._def.id then utilCount = utilCount + 1 end
+                end
+            end
+            return {
+                dockMode = db.dockMode,
+                barShown = bar ~= nil and bar:IsShown(),
+                barW = bar and bar:GetWidth() or 0,
+                barH = bar and bar:GetHeight() or 0,
+                utilCount = utilCount,
+            }
+        end)()''')
+        assert res.dockMode == 'card', f'ChatBar 默认应为一体暗玻璃卡片 card 模式: {res.dockMode}'
+        assert res.barShown is True and float(res.barW) >= 200 and float(res.barH) <= 28, \
+            f'ChatBar card 模式底部横条尺寸异常: {res}'
+        assert int(res.utilCount) >= 3, f'ChatBar card 模式缺少融合实用微按钮(复制/设置/回底): {res}'
+        cb_src = (ADDON_BASE / 'kkowoUI_QoL' / 'ChatBar.lua').read_text(encoding='utf-8')
+        assert 'QueueDynamicTabResync' in cb_src and 'TabsRefreshNow' in cb_src and 'UPDATE_CHAT_WINDOWS' in cb_src, \
+            'ChatBar 缺少标签增删动态缩放钩子'
+        m_idx = cb_src.find('MeasureTabRightExtension = function')
+        assert m_idx != -1, 'ChatBar 缺少 MeasureTabRightExtension'
+        m_body = cb_src[m_idx:m_idx + 1800]
+        assert '_chatTabStrip' not in m_body, 'MeasureTabRightExtension 函数体仍残留过时的 _chatTabStrip 宽度误测'
+        assert '260' in m_body, 'MeasureTabRightExtension 未放开 64px 旧上限至 260px'
+        cb_code = '\n'.join(ln for ln in cb_src.splitlines() if not ln.lstrip().startswith('--'))
+        assert 'hooksecurefunc("FCFDock_SelectWindow"' not in cb_code and "hooksecurefunc('FCFDock_SelectWindow'" not in cb_code, \
+            'ChatBar 严禁挂钩暴雪 FCFDock_SelectWindow（会导致 taint）'
+        return f'默认 card 暗玻璃一体卡({res.barW:.0f}x{res.barH:.0f}) + 右上微工具栏 + 动态标签缩放(0 taint) 全部通过'
+
+    check('审计回归-20：现代暗玻璃一体聊天卡与动态标签缩放', test_20_modern_chat_card_and_tab_resize)
+
+    # 21. Lean Zero-Duplication QoL + Direct ForeverFishing & OpenMap Integration
+    def test_21_lean_qol_and_companion_integration():
+        lua, _, _ = boot_full(extra_addons=['Polestar', 'ForeverFishing', 'OpenMap'])
+        res = lua.eval(r'''(function()
+            local bag = kkowoUI.Modules.Get("bagUtility")
+            local sys = kkowoUI.Modules.Get("systemBar")
+            local mnt = kkowoUI.Modules.Get("mountSpeedSwap")
+            local mc = kkowoUI.Modules.Get("modernChrome")
+            local pn = kkowoUI.Modules.Get("polestarNav")
+
+            -- Vendor toast + Mount swap toast render cleanly
+            local vt = bag.ShowVendorGlassToast and bag.ShowVendorGlassToast(5, 12345, 5000, false)
+            local mt = mnt.ShowMountSwapToast and mnt.ShowMountSwapToast({ 11122 }, "提速装已切")
+
+            -- StaticPopup1 dark-glass skinning + lossless restore (uses weak table popupSkins, zero taint on Blizzard frame)
+            local sp = CreateFrame("Frame", "StaticPopup1", UIParent)
+            sp:SetSize(320, 120)
+            sp.Border = CreateFrame("Frame", nil, sp)
+            sp.Border:Show()
+            sp:Show()
+            kkowoUI._MC.SkinModernPopups()
+            local glassChild = nil
+            for _, ch in ipairs({ sp:GetChildren() }) do
+                if ch ~= sp.Border and ch._bg then glassChild = ch end
+            end
+            local skinnedGlass = (glassChild ~= nil and glassChild:IsShown()) and (sp.Border:GetAlpha() == 0)
+            mc:GetDB().skinPopups = false
+            kkowoUI._MC.SkinModernPopups()
+            local restoredGlass = (glassChild ~= nil and (not glassChild:IsShown())) and (sp.Border:GetAlpha() == 1)
+            mc:GetDB().skinPopups = true
+            kkowoUI._MC.SkinModernPopups()
+
+            return {
+                lowValDefault = bag:GetDB().lowValueHelper,
+                vendorToastDefault = bag:GetDB().vendorGlassToast,
+                vendorToastShown = vt ~= nil and vt:IsShown(),
+                resetInstDefault = sys:GetDB().quickResetInstances,
+                swapToastDefault = mnt:GetDB().swapToast,
+                swapToastShown = mt ~= nil and mt:IsShown(),
+                skinPopupsDefault = mc:GetDB().skinPopups,
+                skinnedGlass = skinnedGlass,
+                restoredGlass = restoredGlass,
+                pinDistDefault = pn:GetDB().pinHoverDistance,
+            }
+        end)()''')
+        assert res.lowValDefault is False and res.vendorToastDefault is True and res.vendorToastShown is True, \
+            f'BagUtility 去重默认项或卖灰暗玻璃轻提示异常: {res}'
+        assert res.resetInstDefault is True, 'SystemBar 一键重置副本默认开关缺失'
+        assert res.swapToastDefault is True and res.swapToastShown is True, f'坐骑换装暗玻璃图标提示异常: {res}'
+        assert res.skinPopupsDefault is True and res.skinnedGlass is True and res.restoredGlass is True, \
+            f'ModernChrome 弹窗暗玻璃接管/还原异常: {res}'
+        assert res.pinDistDefault is True, 'PolestarNavPlus 地图图钉测距默认未开启'
+
+        bag_src = (ADDON_BASE / 'kkowoUI_QoL' / 'BagUtility.lua').read_text(encoding='utf-8')
+        assert 'IsFishingLoot' in bag_src, 'BagUtility 缺少 ForeverFishing 钓鱼拾取直接兼容让位'
+        pn_src = (ADDON_BASE / 'kkowoUI_Integrations' / 'PolestarNavPlus.lua').read_text(encoding='utf-8')
+        zl_src = (ADDON_BASE / 'kkowoUI_QoL' / 'ZoneLabels.lua').read_text(encoding='utf-8')
+        hub_src = (ADDON_BASE / 'kkowoUI_Options' / 'ControlHubUI.lua').read_text(encoding='utf-8')
+        deploy_src = (REPO / 'Tools' / 'deploy.ps1').read_text(encoding='utf-8')
+        assert 'OpenMapAPI' in pn_src and 'OpenMapAPI' in zl_src, 'PolestarNavPlus / ZoneLabels 缺少 OpenMapAPI 直接兼容'
+        assert '"ForeverFishing"' in hub_src and '"OpenMap"' in hub_src and '"163UI_Info"' in hub_src, \
+            'ControlHubUI 缺少 ForeverFishing/OpenMap 快捷入口或 163UI_Info 退役清理'
+        assert 'ForeverFishing' in deploy_src and 'OpenMap' in deploy_src and '163UI_Info' in deploy_src, \
+            'Tools/deploy.ps1 缺少伴侣插件同步或 163UI_Info 归档'
+        return '去重默认项 + 卖灰/换装胶囊 + 重置副本 + 弹窗暗玻璃(可还原) + 地图测距 + ForeverFishing/OpenMap/deploy 直接兼容全部通过'
+
+    check('审计回归-21：去重精简 QoL 微提升与 ForeverFishing/OpenMap 直接整合', test_21_lean_qol_and_companion_integration)
 
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

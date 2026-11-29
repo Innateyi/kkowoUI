@@ -600,7 +600,8 @@ local function LayoutAndStyle()
     end
     x = x + (sepSpace - gap)
 
-    local actIconSz = math_max(14, iconSz - 1)
+    -- 右侧 3 个功能按钮与左侧 8 个标记等大、同一中心线对齐
+    local actIconSz = iconSz
     for _, btn in ipairs(actionBtns) do
         btn:ClearAllPoints()
         btn:SetSize(cellSz, cellSz)

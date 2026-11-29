@@ -109,6 +109,16 @@ local mod = F.RegisterModule("coreHUD", {
         targetSizePlayer = "std",
         -- 原地增强 EUI 单位框体（保留原框体或回退时提供掉血残影与微淡入）
         enhanceEUIFrames = true,
+        -- 双翼星环中枢与状态微指示（全部独立开关）
+        orbGlow = true,
+        orbCastRing = true,
+        orbCastLatency = true,
+        restedIndicator = true,
+        rangeFade = true,
+        threatEdgeGlow = true,
+        lowManaPulse = true,
+        totLockHighlight = true,
+        petUnhappyPulse = true,
     },
 })
 
@@ -477,6 +487,8 @@ local orbState = {
     castIsChannel = false,
     castSchool = nil,
     castGUID = nil,
+    castSentTime = 0,
+    castLatency = 0,
     lastCastEndTime = 0,
     gcdUntil = 0,
     lastSpellIcon = nil,

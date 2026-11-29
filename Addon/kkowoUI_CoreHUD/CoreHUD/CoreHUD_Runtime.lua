@@ -636,22 +636,37 @@ local function UpdatePetHUD(instant)
     end
     SetHealthText(CH.petFrame._hpText, "pet", true)
 
-    -- 宠物快乐度图标（猎人优先，其它宠物自动显示头像）
+    -- 宠物快乐度图标（猎人优先，其它宠物自动显示头像）+ 不开心(1)温和琥珀脉冲提醒
     local happy = _G.C_PetInfo and _G.C_PetInfo.GetPetHappiness and F.PlainNumber(_G.C_PetInfo.GetPetHappiness(), nil)
         or (_G.GetPetHappiness and F.PlainNumber(_G.GetPetHappiness(), nil))
+    local ib = CH.petFrame._iconBox
     if happy == 3 then
-        CH.petFrame._iconBox._tex:SetTexture(F.MEDIA .. "Icons\\PetHappy.tga")
-        CH.petFrame._iconBox._tex:SetTexCoord(0, 1, 0, 1)
+        ib._tex:SetTexture(F.MEDIA .. "Icons\\PetHappy.tga")
+        ib._tex:SetTexCoord(0, 1, 0, 1)
     elseif happy == 2 then
-        CH.petFrame._iconBox._tex:SetTexture(F.MEDIA .. "Icons\\PetNeutral.tga")
-        CH.petFrame._iconBox._tex:SetTexCoord(0, 1, 0, 1)
+        ib._tex:SetTexture(F.MEDIA .. "Icons\\PetNeutral.tga")
+        ib._tex:SetTexCoord(0, 1, 0, 1)
     elseif happy == 1 then
-        CH.petFrame._iconBox._tex:SetTexture(F.MEDIA .. "Icons\\PetMad.tga")
-        CH.petFrame._iconBox._tex:SetTexCoord(0, 1, 0, 1)
+        ib._tex:SetTexture(F.MEDIA .. "Icons\\PetMad.tga")
+        ib._tex:SetTexCoord(0, 1, 0, 1)
     elseif _G.SetPortraitTexture then
-        pcall(_G.SetPortraitTexture, CH.petFrame._iconBox._tex, "pet")
-        ST.NotifyTextureChanged(CH.petFrame._iconBox._tex)
-        CH.petFrame._iconBox._tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        pcall(_G.SetPortraitTexture, ib._tex, "pet")
+        ST.NotifyTextureChanged(ib._tex)
+        ib._tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+    if ib and ib._unhappyGlow then
+        local wantPulse = (happy == 1) and (db.petUnhappyPulse ~= false) and (not M.IsUnlockQuiet())
+        if wantPulse then
+            ib._unhappyGlow:Show()
+            if ib._unhappyAG and not ib._unhappyAG:IsPlaying() then ib._unhappyAG:Play() end
+            ST.ApplyRoundedBorder(ib, 5, 0.98, 0.54, 0.22, 0.96, 4)
+        else
+            if ib._unhappyAG and ib._unhappyAG:IsPlaying() then ib._unhappyAG:Stop() end
+            ib._unhappyGlow:Hide()
+            if not (ib.IsMouseOver and ib:IsMouseOver()) then
+                ST.ApplyRoundedBorder(ib, 5, 0.02, 0.022, 0.03, 0.95, 4)
+            end
+        end
     end
 end
 
@@ -697,14 +712,41 @@ local function UpdateTargetOfTarget(instant)
     local rawName = _G.UnitName and _G.UnitName("targettarget")
     local nm = F.PlainString(rawName, nil)
     if nm then
-        tot._nameText:SetText("▸ " .. nm)
+        tot._nameText:SetText(nm)
     elseif type(rawName) ~= "nil" then
-        pcall(tot._nameText.SetFormattedText, tot._nameText, "▸ %s", rawName)
+        pcall(tot._nameText.SetText, tot._nameText, rawName)
     else
         tot._nameText:SetText("")
     end
     -- 胶囊内文字叠加在渐变血条上，用高对比度纯白 + 柔和阴影确保任何职业色下清晰可读
     tot._nameText:SetTextColor(0.98, 0.99, 1.00, 1)
+
+    -- 提案 #9：敌对目标正在看自己（targettarget == player）时，胶囊边框亮起珊瑚红锁定微光并联动左翼 OT 预警
+    local db = mod:GetDB()
+    local targetingMe = false
+    if db.totLockHighlight ~= false and _G.UnitIsUnit and _G.UnitCanAttack then
+        local okU, isMe = pcall(_G.UnitIsUnit, "targettarget", "player")
+        local okA, canAtk = pcall(_G.UnitCanAttack, "player", "target")
+        if okU and not F.IsSecret(isMe) and isMe == true
+            and okA and not F.IsSecret(canAtk) and canAtk == true then
+            targetingMe = true
+        end
+    end
+    tot._targetingMe = targetingMe
+    if tot._lastLockMe ~= targetingMe then
+        tot._lastLockMe = targetingMe
+        local rad = GetBarRadius(F.PlainNumber(tot:GetHeight(), 14) or 14)
+        if targetingMe then
+            ST.ApplyRoundedBorder(tot, rad, 1.00, 0.28, 0.30, 0.98, 6)
+            if tot._arrow then tot._arrow:SetVertexColor(1.00, 0.42, 0.38, 1) end
+        else
+            ST.ApplyRoundedBorder(tot, rad, 0.05, 0.06, 0.09, 0.86, 6)
+            if tot._arrow then tot._arrow:SetVertexColor(0.96, 0.98, 1.00, 0.94) end
+        end
+    end
+    if CH.UpdateThreatAndManaGlow then
+        CH.UpdateThreatAndManaGlow()
+    end
 end
 
 local function UpdateTopTargetHUD(instant, isTargetSwitch)
@@ -760,12 +802,20 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
             if type(pCur) == "nil" then pCur = 0 end
             local pMx = _G.UnitPowerMax and _G.UnitPowerMax("target", pType)
             if type(pMx) == "nil" then pMx = 1 end
-            local ppBar = CH.topTargetFrame._ppBar._bar
-            local ptChanged = (ppBar._kkLastPowerType ~= nil and ppBar._kkLastPowerType ~= pType)
-            ppBar._kkLastPowerType = pType
-            SetHUDMainBar(ppBar, pCur, pMx, "target", instant, ptChanged)
-            local pr1, pg1, pb1, pr2, pg2, pb2 = ST.GetPowerGradient(pType)
-            ApplyCachedBarGradient(ppBar, pr1, pg1, pb1, pr2, pg2, pb2, 0.98, false)
+            local plainPMx = F.PlainNumber(pMx, nil)
+            local ppHolder = CH.topTargetFrame._ppBar
+            local showPP = (plainPMx == nil) or (plainPMx > 0)
+            if ppHolder:IsShown() ~= showPP then
+                ppHolder:SetShown(showPP)
+            end
+            if showPP then
+                local ppBar = ppHolder._bar
+                local ptChanged = (ppBar._kkLastPowerType ~= nil and ppBar._kkLastPowerType ~= pType)
+                ppBar._kkLastPowerType = pType
+                SetHUDMainBar(ppBar, pCur, pMx, "target", instant, ptChanged)
+                local pr1, pg1, pb1, pr2, pg2, pb2 = ST.GetPowerGradient(pType)
+                ApplyCachedBarGradient(ppBar, pr1, pg1, pb1, pr2, pg2, pb2, 0.98, false)
+            end
 
             -- 目标血条固定现代双区排版：正中间显示当前血量数字，最右侧独立显示百分比（12.1 机密值全兼容）
             SetHealthText(CH.topTargetFrame._hpText, "target", "num")
@@ -1312,7 +1362,7 @@ local function ApplyTargetGeometry(forceStyle)
     f:SetScale(1)
     local tW = ScalePx(256, ts, 160)
     local tHpH = ScalePx(18, ts, 12)
-    local tPpH = ScalePx(4, ts, 3)
+    local tPpH = ScalePx(5, ts, 4)
     local tGap = ScalePx(2, ts, 1)
     local tNameFont = math_max(9, math_min(20, ScalePx(11, ts, 9)))
     local tHpFont = math_max(9, math_min(20, ScalePx(11, ts, 9)))
@@ -1359,6 +1409,10 @@ local function ApplyTargetGeometry(forceStyle)
         f._totBar:SetSize(tTotW, tTotH)
         f._totBar:ClearAllPoints()
         f._totBar:SetPoint("TOPRIGHT", f._ppBar, "BOTTOMRIGHT", ScalePx(14, ts, 6), -ScalePx(5, ts, 3))
+        if f._totBar._arrow then
+            local aSz = ScalePx(8, ts, 7)
+            f._totBar._arrow:SetSize(aSz, aSz)
+        end
         if f._totBar._nameText then
             ST.ApplyText(f._totBar._nameText, tTotFont, 0.98, 0.99, 1.00, 1)
         end
@@ -1381,10 +1435,11 @@ local function ApplyTargetGeometry(forceStyle)
     local tpt = _G.UnitPowerType and F.PlainNumber(_G.UnitPowerType("target"), 0) or 0
     local tpr1, tpg1, tpb1, tpr2, tpg2, tpb2 = ST.GetPowerGradient(tpt)
     if f._ppBar._flow then f._ppBar._flow._enabled = true end
-    ApplyWingStyle(f._ppBar, tpr1, tpg1, tpb1, tpr2, tpg2, tpb2, GetBarRadius(tPpH))
+    ApplyWingStyle(f._ppBar, tpr1, tpg1, tpb1, tpr2, tpg2, tpb2, math_min(2, GetBarRadius(tPpH)))
     local totr1, totg1, totb1, totr2, totg2, totb2 = ST.GetUnitGradient("targettarget")
     if f._totBar._flow then f._totBar._flow._enabled = true end
     ApplyWingStyle(f._totBar, totr1, totg1, totb1, totr2, totg2, totb2, GetBarRadius(tTotH))
+    if f._totBar then f._totBar._lastLockMe = nil end
     if f._hpBar._trail then
         f._hpBar._trail:SetDelay(db.trailDelay or 0.16)
         f._hpBar._trail:SyncAnchor()
@@ -1393,8 +1448,116 @@ local function ApplyTargetGeometry(forceStyle)
     f._hpBar._bar._kkGradCache = nil
     f._ppBar._bar._kkGradCache = nil
     f._totBar._bar._kkGradCache = nil
+    -- 缩放后立即以无延迟模式刷新一次目标数值与流光裁剪，避免放大瞬间蓝条未刷新
+    if f:IsShown() and UnitExistsSafe("target") then
+        UpdateTopTargetHUD(true, false)
+    end
 end
 CH.ApplyTargetGeometry = ApplyTargetGeometry
+
+-- 提案 #2：目标 / 宠物超距平滑淡出（0.55）+ 角落微距离标（12.1 机密安全降级、零假阳性）
+local RANGE_PROBES_BY_CLASS = {
+    HUNTER      = { 3044, 75, 1978, 1130 },     -- 奥术射击 / 自动射击 / 毒蛇钉刺 / 猎人印记
+    MAGE        = { 116, 133, 2136 },           -- 寒冰箭 / 火球术 / 火焰冲击
+    WARLOCK     = { 686, 172, 980 },            -- 暗影箭 / 腐蚀术 / 痛苦诅咒
+    PRIEST      = { 585, 589, 2050 },           -- 惩击 / 暗言术：痛 / 次级治疗术
+    SHAMAN      = { 403, 8042, 331 },           -- 闪电箭 / 大地震击 / 治疗波
+    DRUID       = { 5176, 8921, 5185 },         -- 愤怒 / 月火术 / 治疗之触
+    PALADIN     = { 20271, 635, 879 },          -- 审判 / 圣光术 / 驱邪术
+    WARRIOR     = { 100, 355, 78 },             -- 冲锋 / 嘲讽 / 英勇打击
+    ROGUE       = { 1752, 2764, 3018 },         -- 邪恶攻击 / 投掷 / 射击
+    DEATHKNIGHT = { 49576, 45477, 45462 },      -- 死亡之握 / 冰冷触摸 / 暗影打击
+}
+local RANGE_TICK_KEY = "kkowoUI_CoreHUD_RangeFade"
+
+local function IsUnitOutOfRangeSafe(unit)
+    if not UnitExistsSafe(unit) then return false end
+    if _G.UnitIsUnit then
+        local okSelf, isSelf = pcall(_G.UnitIsUnit, unit, "player")
+        if okSelf and not F.IsSecret(isSelf) and isSelf == true then return false end
+    end
+    if _G.UnitInRange then
+        local okR, inRange, checked = pcall(_G.UnitInRange, unit)
+        if okR and not F.IsSecret(checked) and checked == true and not F.IsSecret(inRange) then
+            return inRange == false
+        end
+    end
+    local probes = RANGE_PROBES_BY_CLASS[F.GetPlayerClass()]
+    if probes then
+        local api = _G.C_Spell and _G.C_Spell.IsSpellInRange
+        for _, sid in ipairs(probes) do
+            if api then
+                local okS, res = pcall(api, sid, unit)
+                if okS and not F.IsSecret(res) and type(res) == "boolean" then
+                    return res == false
+                end
+            elseif _G.IsSpellInRange and _G.GetSpellInfo then
+                local okN, nm = pcall(_G.GetSpellInfo, sid)
+                nm = okN and F.PlainString(nm, nil) or nil
+                if nm then
+                    local okS, res = pcall(_G.IsSpellInRange, nm, unit)
+                    res = okS and F.PlainNumber(res, nil) or nil
+                    if res == 0 or res == 1 then
+                        return res == 0
+                    end
+                end
+            end
+        end
+    end
+    if _G.CheckInteractDistance then
+        local okC, near = pcall(_G.CheckInteractDistance, unit, 4)
+        if okC and not F.IsSecret(near) and type(near) == "boolean" then
+            return near == false
+        end
+    end
+    return false
+end
+
+local function ApplyFrameRangeFade(frame, unit, enabled)
+    if not frame then return end
+    local unlockOn = M.IsUnlockQuiet()
+    local oocAlpha = (frame == CH.petFrame and CH.lastIdleAlpha) or 1.0
+    if not enabled or unlockOn or not frame:IsShown() or not UnitExistsSafe(unit) then
+        if frame._kkOutOfRange then
+            frame._kkOutOfRange = false
+            F.Theme.FadeTo(frame, oocAlpha, 0.14, false)
+        end
+        if frame._rangeBadge then frame._rangeBadge:Hide() end
+        return
+    end
+    local out = IsUnitOutOfRangeSafe(unit)
+    if out ~= frame._kkOutOfRange then
+        frame._kkOutOfRange = out
+        local targetA = out and math_min(oocAlpha, 0.55) or oocAlpha
+        F.Theme.FadeTo(frame, targetA, out and 0.22 or 0.12, false)
+    end
+    if frame._rangeBadge then
+        frame._rangeBadge:SetShown(out)
+    end
+end
+
+local function UpdateRangeFade()
+    if not mod._active then return end
+    local on = mod:GetDB().rangeFade ~= false
+    ApplyFrameRangeFade(CH.topTargetFrame, "target", on)
+    ApplyFrameRangeFade(CH.petFrame, "pet", on)
+end
+CH.UpdateRangeFade = UpdateRangeFade
+
+local function SyncRangeFadeTicker()
+    local unlockOn = M.IsUnlockQuiet()
+    local hasUnit = UnitExistsSafe("target") or UnitExistsSafe("pet")
+    local want = mod._active and (mod:GetDB().rangeFade ~= false) and hasUnit and not unlockOn
+    if want and M.RegisterTextTick then
+        M.RegisterTextTick(RANGE_TICK_KEY, 0.20, UpdateRangeFade)
+        UpdateRangeFade()
+    else
+        if M.UnregisterTextTick then M.UnregisterTextTick(RANGE_TICK_KEY) end
+        ApplyFrameRangeFade(CH.topTargetFrame, "target", false)
+        ApplyFrameRangeFade(CH.petFrame, "pet", false)
+    end
+end
+CH.SyncRangeFadeTicker = SyncRangeFadeTicker
 
 local function ApplyLayoutAndTheme()
     local db = mod:GetDB()
@@ -1615,12 +1778,29 @@ local function ApplyLayoutAndTheme()
     SyncTopRightAuraDedupe(true)
     CH.SyncClickLayers()
     UpdateIdleFade(true)
+    if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(true) end
+    if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
+    SyncRangeFadeTicker()
 end
 
 ----------------------------------------------------------------------
 --  6) 生命周期与事件注册（关闭时 0 事件 / 0 Ticker）
 ----------------------------------------------------------------------
-local function OnCastBegin(isChannel, castGUID, spellID)
+local function MeasureOrbLatency()
+    local lat = 0
+    if orbState.castSentTime and orbState.castSentTime > 0 then
+        local dt = GetTime() - orbState.castSentTime
+        if dt > 0.005 and dt < 0.85 then lat = dt end
+    end
+    if lat <= 0 and _G.GetNetStats then
+        local okN, _, _, _, lagWorld = pcall(_G.GetNetStats)
+        local lw = okN and F.PlainNumber(lagWorld, 0) or 0
+        if lw > 0 then lat = lw / 1000 end
+    end
+    return lat
+end
+
+local function OnCastBegin(isChannel, castGUID, spellID, isUpdate)
     local fn = isChannel and _G.UnitChannelInfo or _G.UnitCastingInfo
     if not fn then return end
     local ok, name, _, tex, startMS, endMS = pcall(fn, "player")
@@ -1630,21 +1810,32 @@ local function OnCastBegin(isChannel, castGUID, spellID)
     if IsPermanentOrAspectSpell(pSid, pName) then return end
     local sMS = F.PlainNumber(startMS, nil)
     local eMS = F.PlainNumber(endMS, nil)
-    orbState.castActive = true
-    orbState.castSpellID = pSid
-    orbState.castName = pName
-    orbState.castIsChannel = isChannel == true
-    orbState.castSchool = CH.GetSpellSchoolSafe and CH.GetSpellSchoolSafe(pName, pSid) or nil
-    orbState.castDuration = (sMS and eMS and eMS > sMS) and ((eMS - sMS) / 1000)
+    local dur = (sMS and eMS and eMS > sMS) and ((eMS - sMS) / 1000)
         or ((CH.GetSpellCastTimeSafe and CH.GetSpellCastTimeSafe(pSid) or 0) / 1000)
-    orbState.castGUID = (type(castGUID) ~= "nil" and not F.IsSecret(castGUID)) and castGUID or nil
-    orbState.lastSpellIcon = nil
-    orbState.lastSpellUntil = 0
-    if not F.IsSecret(tex) then orbState.castIcon = tex end
-    UpdateOrbAppearance(true)
-    UpdateIdleFade(false)
+    orbState.castActive = true
+    orbState.castSpellID = pSid or orbState.castSpellID
+    orbState.castName = pName or orbState.castName
+    orbState.castIsChannel = isChannel == true
+    orbState.castSchool = CH.GetSpellSchoolSafe and CH.GetSpellSchoolSafe(orbState.castName, orbState.castSpellID) or nil
+    orbState.castDuration = dur
+    if not isUpdate then
+        orbState.castLatency = MeasureOrbLatency()
+        orbState.castGUID = (type(castGUID) ~= "nil" and not F.IsSecret(castGUID)) and castGUID or nil
+        orbState.lastSpellIcon = nil
+        orbState.lastSpellUntil = 0
+        if not F.IsSecret(tex) then orbState.castIcon = tex end
+        UpdateOrbAppearance(true)
+        UpdateIdleFade(false)
+    else
+        if CH.PlayOrbDelayPulse then CH.PlayOrbDelayPulse() end
+    end
     if sMS and eMS and eMS > sMS then
-        SetOrbTimerArc(sMS / 1000, (eMS - sMS) / 1000)
+        SetOrbTimerArc(sMS / 1000, (eMS - sMS) / 1000, nil, nil, nil, {
+            isCast = true,
+            isChannel = isChannel == true,
+            latency = orbState.castLatency or 0,
+            spellID = orbState.castSpellID,
+        })
     end
 end
 
@@ -1665,6 +1856,7 @@ local function OnCastEnd(_, event, _, castGUID, spellID)
             return
         end
     end
+    local wasCastActive = orbState.castActive == true
     -- 读条/引导技能（如剥皮、采矿、瞄准射击等）结束瞬间立刻归位，绝不滞留 5 秒！
     orbState.castActive = false
     orbState.castIcon = nil
@@ -1674,9 +1866,19 @@ local function OnCastEnd(_, event, _, castGUID, spellID)
     orbState.castDuration = 0
     orbState.castIsChannel = false
     orbState.castGUID = nil
+    orbState.castLatency = 0
     orbState.lastSpellIcon = nil
     orbState.lastSpellUntil = 0
     orbState.lastCastEndTime = GetTime()
+    if wasCastActive and CH.PlayOrbCastFinish then
+        if event == "UNIT_SPELLCAST_INTERRUPTED" then
+            CH.PlayOrbCastFinish("interrupt")
+        elseif event == "UNIT_SPELLCAST_FAILED" then
+            CH.PlayOrbCastFinish("failed")
+        elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+            CH.PlayOrbCastFinish("success")
+        end
+    end
     local inCombat = IsPlayerInCombatSafe()
     if inCombat then
         local s, d = GetSpellCooldownSafe(61304)
@@ -1768,6 +1970,10 @@ function mod:OnEnable()
         pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_CoreHUD_Idle", function()
             if mod._active then
                 UpdateIdleFade(false)
+                UpdateOrbAmbientGlow()
+                if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(true) end
+                if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
+                SyncRangeFadeTicker()
                 CH.SyncClickLayers() -- 解锁模式拖动 HUD 后，点击层跟随新位置
             end
         end)
@@ -1796,6 +2002,7 @@ function mod:OnEnable()
             UpdatePlayerPower(false)
             UpdateUpperRightClassPower()
             UpdateIdleFade(false)
+            if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
         elseif unit == "target" then
             UpdateTopTargetHUD(false)
         end
@@ -1868,12 +2075,14 @@ function mod:OnEnable()
     self:RegisterUnitEvent("UNIT_PET", "player", function()
         if not mod._active then return end
         UpdatePetHUD(true)
+        SyncRangeFadeTicker()
         SyncHiddenEUIFrames()
         QueuePetHideSync()
     end)
     self:RegisterEvent("PLAYER_TARGET_CHANGED", function()
         ApplyTargetGeometry(false)
         UpdateTopTargetHUD(true, true)
+        SyncRangeFadeTicker()
         UpdateUpperRightClassPower()
         SyncHiddenEUIFrames()
         UpdateIdleFade(false)
@@ -1899,25 +2108,50 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
         SetCombatBadge(true, true)
         UpdateOrbAmbientGlow()
+        if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end
+        if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
         if mod._queueAuraUpdate then mod._queueAuraUpdate() end
         UpdateIdleFade(false)
     end)
     self:RegisterEvent("PLAYER_REGEN_ENABLED", function()
         SetCombatBadge(false, true)
         UpdateOrbAmbientGlow()
+        if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end
+        if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
         if mod._queueAuraUpdate then mod._queueAuraUpdate() end
         C_Timer.After(0.35, function()
             if mod._active then UpdateCombatAuras() end
         end)
         UpdateIdleFade(false)
     end)
+    self:RegisterEvent("PLAYER_UPDATE_RESTING", function()
+        if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end
+    end)
+    self:RegisterEvent("UNIT_THREAT_SITUATION_UPDATE", function(_, unit)
+        if unit == nil or unit == "player" or unit == "target" then
+            if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
+        end
+    end)
 
-    -- 动态技能球：读条/引导结束即刻丝滑回默认图标；瞬发主动技能仅随公共冷却短暂停留（排除平砍/自动射击/守护/姿态/炉石）
+    -- 动态技能球：纯净施法星环（无重复挥砍计时；读条含延迟安全弧/引导刻度/打退回弹/完成爆闪/打断抖动）
+    self:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player", function()
+        orbState.castSentTime = GetTime()
+    end)
     self:RegisterUnitEvent("UNIT_SPELLCAST_START", "player", function(_, _, _, castGUID, spellID)
-        OnCastBegin(false, castGUID, spellID)
+        OnCastBegin(false, castGUID, spellID, false)
+    end)
+    self:RegisterUnitEvent("UNIT_SPELLCAST_DELAYED", "player", function(_, _, _, castGUID, spellID)
+        if orbState.castActive and not orbState.castIsChannel then
+            OnCastBegin(false, castGUID, spellID, true)
+        end
     end)
     self:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player", function(_, _, _, castGUID, spellID)
-        OnCastBegin(true, castGUID, spellID)
+        OnCastBegin(true, castGUID, spellID, false)
+    end)
+    self:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_UPDATE", "player", function(_, _, _, castGUID, spellID)
+        if orbState.castActive and orbState.castIsChannel then
+            OnCastBegin(true, castGUID, spellID, true)
+        end
     end)
     self:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player", OnCastEnd)
     self:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player", OnCastEnd)
@@ -1931,12 +2165,15 @@ function mod:OnEnable()
             CH.permState.RecordSpellCast(sid, sName)
             return
         end
-        -- 读条/引导技能（如剥皮、采矿、炉石、瞄准射击）施法完成时同步触发 SUCCEEDED：绝不滞留，交由 OnCastEnd 瞬间丝滑回默认图标
+        -- 读条/引导技能（如剥皮、采矿、炉石、瞄准射击）施法完成时同步触发 SUCCEEDED：播放完成爆闪并由 OnCastEnd 归位
         local now = GetTime()
         if orbState.castActive
             or (type(castGUID) ~= "nil" and not F.IsSecret(castGUID) and castGUID == orbState.castGUID)
             or ((now - (orbState.lastCastEndTime or 0)) < 0.30)
             or (GetSpellCastTimeSafe(sid) > 0) then
+            if orbState.castActive and not orbState.castIsChannel and CH.PlayOrbCastFinish then
+                CH.PlayOrbCastFinish("success")
+            end
             return
         end
         local ic = GetSpellIconSafe(sid)
@@ -1998,9 +2235,7 @@ function mod:OnEnable()
             CH.swingTicker:Show()
             SyncUpperSwingVisual()
         end
-        if (not isOffHand) and not orbState.castActive and now >= (orbState.lastSpellUntil or 0) then
-            SetOrbTimerArc(now, dur)
-        end
+        -- 中央技能球不再重复绘制挥砍外环计时（由左翼上方挥砍条专职承担）
     end)
     self:RegisterEvent("START_AUTOREPEAT_SPELL", function()
         swingState.autoRepeat = true
@@ -2075,11 +2310,23 @@ function mod:OnDisable()
             if CH.coreFrame._orb._haloAG then CH.coreFrame._orb._haloAG:Stop() end
             if CH.coreFrame._orb._spinAG then CH.coreFrame._orb._spinAG:Stop() end
             if CH.coreFrame._orb._spinAG2 then CH.coreFrame._orb._spinAG2:Stop() end
+            if CH.coreFrame._orb._restRingAG then CH.coreFrame._orb._restRingAG:Stop() end
+            if CH.coreFrame._orb._restRing then CH.coreFrame._orb._restRing:Hide() end
+            if CH.coreFrame._orb._restBadge then CH.coreFrame._orb._restBadge:Hide() end
+        end
+        if CH.coreFrame._hpWing and CH.coreFrame._hpWing._otGlowAG then
+            CH.coreFrame._hpWing._otGlowAG:Stop()
+            CH.coreFrame._hpWing._otGlow:Hide()
+        end
+        if CH.coreFrame._ppWing and CH.coreFrame._ppWing._lowManaAG then
+            CH.coreFrame._ppWing._lowManaAG:Stop()
+            CH.coreFrame._ppWing._lowManaGlow:Hide()
         end
         CH.coreFrame:Hide()
     end
     if M.UnregisterTextTick then
         M.UnregisterTextTick("kkowoUI_CoreHUD_AuraExpire")
+        M.UnregisterTextTick(RANGE_TICK_KEY)
     end
     HidePetFeedMenu()
     if CH.ReleaseTargetAuras then CH.ReleaseTargetAuras() end
@@ -2126,6 +2373,10 @@ end
 
 function mod:IsOrbActive()
     return self._active == true and self:GetDB().showCoreHUD ~= false and self:GetDB().showOrb ~= false
+end
+
+function mod:IsOrbCastRingActive()
+    return self:IsOrbActive() and self:GetDB().orbCastRing ~= false
 end
 
 function mod:GetAnchorFrame()
@@ -2362,6 +2613,69 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         tooltip = "在右翼上方显示连击点或双持副手挥砍条。",
         getValue = function() return db.showUpperClassPower ~= false end,
         setValue = function(v) db.showUpperClassPower = v == true; ApplyLayoutAndTheme() end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "中球职业光效与旋转环",
+        tooltip = "中央技能球平时展现饱和职业色呼吸外晕与受控旋转流光弧，解锁时自动静默。",
+        disabled = function() return db.showOrb == false end,
+        getValue = function() return db.orbGlow ~= false end,
+        setValue = function(v) db.orbGlow = v == true; UpdateOrbAmbientGlow() end,
+    }, {
+        type = "toggle",
+        text = "中球炫光环形施法条",
+        tooltip = "施法/引导时在中球外环展开带光效、延迟安全弧、引导刻度与打断抖动的环形进度条。",
+        disabled = function() return db.showOrb == false end,
+        getValue = function() return db.orbCastRing ~= false end,
+        setValue = function(v)
+            db.orbCastRing = v == true
+            local cm = F.Modules.Get("castbarMotion")
+            if cm and cm._active and cm.OnRefresh then pcall(cm.OnRefresh, cm) end
+            UpdateOrbAmbientGlow()
+        end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "主城休息指示器 (Zzz)",
+        tooltip = "在主城或旅店脱战时，中球外缘亮起星蓝呼吸微光环并显示右下极简 Zzz 徽标。",
+        disabled = function() return db.showOrb == false end,
+        getValue = function() return db.restedIndicator ~= false end,
+        setValue = function(v) db.restedIndicator = v == true; if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end end,
+    }, {
+        type = "toggle",
+        text = "目标 / 宠物超距淡出",
+        tooltip = "目标或宠物超出施法/交互距离时平滑淡至 55% 透明度并显示角落「超距」微标。",
+        getValue = function() return db.rangeFade ~= false end,
+        setValue = function(v) db.rangeFade = v == true; SyncRangeFadeTicker() end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "OT 仇恨与 ToT 锁头预警",
+        tooltip = "副本高仇恨/敌对目标指向自己时，ToT 红框与左翼血条外缘同步亮起呼吸红光（坦克反向预警）。",
+        getValue = function() return db.threatEdgeGlow ~= false end,
+        setValue = function(v)
+            db.threatEdgeGlow = v == true
+            db.totLockHighlight = v == true
+            if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
+            UpdateTargetOfTarget(true)
+        end,
+    }, {
+        type = "toggle",
+        text = "低蓝脉动与宠物喂食提醒",
+        tooltip = "有蓝职业法力 ≤25% 时右翼温和青紫脉动；猎人宠物不开心时快乐度圆徽琥珀呼吸提醒。",
+        getValue = function() return db.lowManaPulse ~= false end,
+        setValue = function(v)
+            db.lowManaPulse = v == true
+            db.petUnhappyPulse = v == true
+            if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
+            UpdatePetHUD(true)
+        end,
     })
     y = y - h
 

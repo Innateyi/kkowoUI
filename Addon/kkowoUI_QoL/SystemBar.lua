@@ -36,8 +36,9 @@ local mod = F.RegisterModule("systemBar", {
         socialInBar = true,        -- 好友与社交按钮放进底栏，并隐藏 EUI 小地图上的好友按钮（关掉则恢复小地图按钮）
         showBadges = true,         -- 未分配天赋/传承点数角标与炉石冷却
         replaceMicroAlerts = true, -- 隐藏暴雪黄色微菜单气泡，改由屏幕中上方现代轻提示单次提醒
-        showHearthstone = true,    -- 一键炉石
-        combatFade = false,        -- 战斗淡出（底部居中常不遮挡，默认关，可自由开）
+        showHearthstone = true,     -- 一键炉石
+        quickResetInstances = true, -- 提案 #6：系统栏一键重置所有副本（本内防误触）
+        combatFade = false,         -- 战斗淡出（底部居中常不遮挡，默认关，可自由开）
         v2HideRedundantSocial = false,
         v3NoCombatFadeMigrated = false,
         v4LucideMigrated = false,
@@ -59,8 +60,9 @@ local BUTTON_DEFS = {
     { id = "Guild",       file = "Guild.blp",        label = "公会与社区",   native = "GuildMicroButton",        badge = "guild", socialGroup = true, bindings = { "TOGGLEGUILDTAB" } },
     { id = "LFD",         file = "LFD.blp",          label = "队伍查找器",   native = "LFDMicroButton",          bindings = { "TOGGLEGROUPFINDER", "TOGGLELFGPARENT" } },
     { id = "Collections", file = "Collections.blp",  label = "收藏与坐骑",   native = "CollectionsMicroButton",  bindings = { "TOGGLECOLLECTIONS", "TOGGLECOLLECTIONSMOUNTJOURNAL" } },
-    { id = "Hearthstone", file = "Hearthstone.blp",  label = "炉石",         hearthstone = true },
-    { id = "MainMenu",    file = "MainMenu.blp",     label = "系统菜单",     mainMenu = true, rightFUI = true,   bindings = { "TOGGLEGAMEMENU" } },
+    { id = "Hearthstone",    file = "Hearthstone.blp",             label = "炉石",           hearthstone = true },
+    { id = "ResetInstances", file = F.MEDIA .. "Icons\\Refresh.tga", rawPath = true, label = "重置所有副本", resetInstances = true },
+    { id = "MainMenu",       file = "MainMenu.blp",                label = "系统菜单",       mainMenu = true, rightFUI = true,   bindings = { "TOGGLEGAMEMENU" } },
 }
 
 local MICRO_ALERT_OWNER_MAP = {
@@ -892,6 +894,8 @@ LayoutBar = function()
             visible = false
         elseif btn._def.hearthstone and db.showHearthstone == false then
             visible = false
+        elseif btn._def.resetInstances and db.quickResetInstances == false then
+            visible = false
         elseif btn._def.native and not ResolveNativeButton(btn._def) then
             visible = false
         end
@@ -979,7 +983,8 @@ local function ApplyVisuals()
     end
 
     for _, btn in ipairs(iconButtons) do
-        btn._icon:SetTexture(dir .. btn._def.file, nil, nil, "TRILINEAR")
+        local texPath = btn._def.rawPath and btn._def.file or (dir .. btn._def.file)
+        btn._icon:SetTexture(texPath, nil, nil, "TRILINEAR")
         btn._icon:SetVertexColor(ar, ag, ab, 1)
         btn._hoverBar:SetColorTexture(ar, ag, ab, 0.95)
         F.Theme.ApplyFont(btn._badge, 10, "OUTLINE", 1, 1, 1, 1)
@@ -1000,7 +1005,7 @@ local function BindSecureButtons()
     F.RunOutOfCombat("FUI_SystemBarSecure", function()
         for _, btn in ipairs(iconButtons) do
             local def = btn._def
-            if not def.mainMenu then
+            if not def.mainMenu and not def.resetInstances then
                 -- 12.x / Forever 默认 ActionButtonUseKeyDown=1，必须显式关闭 useOnKeyDown
                 -- 否则仅注册 LeftButtonUp/RightButtonUp 时 SecureActionButton_OnClick 会吞掉所有点击
                 btn:SetAttribute("useOnKeyDown", false)
@@ -1042,12 +1047,14 @@ local function CreateBar()
 
     for i, def in ipairs(BUTTON_DEFS) do
         local tpl = nil
-        if not def.mainMenu then
+        if not def.mainMenu and not def.resetInstances then
             tpl = "SecureActionButtonTemplate"
         end
         local btn = CreateFrame("Button", "kkowoUI_SysBtn_" .. def.id, barFrame, tpl)
         if def.mainMenu then
             btn:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
+        elseif def.resetInstances then
+            btn:RegisterForClicks("LeftButtonUp")
         else
             btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             btn:SetAttribute("useOnKeyDown", false)
@@ -1071,7 +1078,24 @@ local function CreateBar()
         badge:Hide()
         btn._badge = badge
 
-        if def.mainMenu then
+        if def.resetInstances then
+            btn:SetScript("OnClick", function()
+                local inInst, instType = _G.IsInInstance and _G.IsInInstance()
+                if inInst and (instType == "party" or instType == "raid") then
+                    F.Print("|cffe0a24b当前仍在副本内，请离开副本后再重置。|r")
+                    return
+                end
+                local inGroup = (_G.IsInGroup and _G.IsInGroup()) or (_G.IsInRaid and _G.IsInRaid())
+                if inGroup and _G.UnitIsGroupLeader and not _G.UnitIsGroupLeader("player") then
+                    F.Print("|cffe0a24b仅队长可重置所有副本。|r")
+                    return
+                end
+                if _G.ResetInstances then
+                    pcall(_G.ResetInstances)
+                    F.Print("|cff5fd3a6已请求重置所有副本。|r")
+                end
+            end)
+        elseif def.mainMenu then
             btn:SetScript("OnClick", function(_, mouseBtn)
                 if mouseBtn == "RightButton" then
                     if _G.InCombatLockdown and _G.InCombatLockdown() then
@@ -1664,16 +1688,25 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "点数角标与冷却",
-        tooltip = "在天赋与成就图标显示未分配点数，并在炉石图标显示冷却。",
-        getValue = function() return db.showBadges ~= false end,
-        setValue = function(v) db.showBadges = v == true; UpdateBadges(false) end,
+        text = "显示一键重置副本按钮",
+        tooltip = "在系统栏添加一键重置所有副本快捷图标（副本内自动防误触）。",
+        getValue = function() return db.quickResetInstances ~= false end,
+        setValue = function(v) db.quickResetInstances = v == true; ApplyVisuals() end,
     }, {
         type = "toggle",
         text = "战斗中自动淡出",
         getValue = function() return db.combatFade == true end,
         setValue = function(v) db.combatFade = v == true; ApplyVisuals() end,
     })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "点数角标与冷却",
+        tooltip = "在天赋与成就图标显示未分配点数，并在炉石图标显示冷却。",
+        getValue = function() return db.showBadges ~= false end,
+        setValue = function(v) db.showBadges = v == true; UpdateBadges(false) end,
+    }, blank)
     y = y - h
 
     local function buildAdv(w, p, curY)

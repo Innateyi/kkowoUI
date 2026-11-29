@@ -951,9 +951,12 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         end
     end
 
-    local function SyncLayerTiles(mover, tiles, sublevel, texPath, blendMode, tr, barW, barH, tileW, period, alpha, r, g, b, rad)
+    local function SyncLayerTiles(mover, ag, tiles, sublevel, texPath, blendMode, tr, barW, barH, tileW, period, alpha, r, g, b, rad)
         local rev = ctrl._reverse == true
-        local needCount = math_max(2, math_ceil(barW / tileW) + 1)
+        local needCount = math_max(3, math_ceil(barW / tileW) + 2)
+        local geomChanged = (mover._kkTileW ~= tileW) or (mover._kkRev ~= rev)
+        mover._kkTileW = tileW
+        mover._kkRev = rev
         mover:SetSize(tileW * needCount, barH)
         mover:ClearAllPoints()
         if rev then
@@ -991,6 +994,24 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         for i = needCount + 1, #tiles do
             tiles[i]:Hide()
         end
+        if geomChanged and ag and ag:IsPlaying() and not M.IsUnlockQuiet() then
+            ag:Stop()
+            ag:Play()
+        end
+    end
+
+    local function MeasureBarSize()
+        local hintW = F.PlainNumber(ctrl._widthHint, 140) or 140
+        local hintH = F.PlainNumber(ctrl._heightHint, 16) or 16
+        local bw = F.PlainNumber(ctrl._bar.GetWidth and ctrl._bar:GetWidth(), 0) or 0
+        local bh = F.PlainNumber(ctrl._bar.GetHeight and ctrl._bar:GetHeight(), 0) or 0
+        local hw = F.PlainNumber(ctrl._holder and ctrl._holder.GetWidth and ctrl._holder:GetWidth(), 0) or 0
+        local hh = F.PlainNumber(ctrl._holder and ctrl._holder.GetHeight and ctrl._holder:GetHeight(), 0) or 0
+        local w = math_max(bw, hw)
+        local h = math_max(bh, hh)
+        if w < 16 then w = (hintW >= 16) and hintW or 140 end
+        if h < 4 then h = (hintH >= 4) and hintH or 16 end
+        return w, h
     end
 
     local function LayoutFlow(rad)
@@ -999,12 +1020,7 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
             ctrl._clip:ClearAllPoints()
             ctrl._clip:SetAllPoints(target)
         end
-        local hintW = F.PlainNumber(ctrl._widthHint, 140) or 140
-        local hintH = F.PlainNumber(ctrl._heightHint, 16) or 16
-        local w = F.PlainNumber(ctrl._bar.GetWidth and ctrl._bar:GetWidth(), 0) or 0
-        local h = F.PlainNumber(ctrl._bar.GetHeight and ctrl._bar:GetHeight(), 0) or 0
-        if w < 16 then w = (hintW >= 16) and hintW or 140 end
-        if h < 4 then h = (hintH >= 4) and hintH or 16 end
+        local w, h = MeasureBarSize()
 
         local isSoft = ST.GetFXIntensity(ctrl._fxOverride) == "soft"
         local peak = isSoft and ctrl._peakSoft or ctrl._peakStd
@@ -1015,9 +1031,9 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         local p2 = math_max(0.85, ctrl._period or 3.0)
         local p1 = p2 * 1.618
 
-        SyncLayerTiles(ctrl._mover1, ctrl._tiles1, 1, ST.TEX.BAR_FLOW_CURRENT, "BLEND",
+        SyncLayerTiles(ctrl._mover1, ctrl._agDepth, ctrl._tiles1, 1, ST.TEX.BAR_FLOW_CURRENT, "BLEND",
             ctrl._tr1, w, h, tileW1, p1, depth, 1, 1, 1, rad)
-        SyncLayerTiles(ctrl._mover2, ctrl._tiles2, 2, ST.TEX.BAR_FLOW_LIQUID, "ADD",
+        SyncLayerTiles(ctrl._mover2, ctrl._ag, ctrl._tiles2, 2, ST.TEX.BAR_FLOW_LIQUID, "ADD",
             ctrl._tr2, w, h, tileW2, p2, peak, ctrl._r, ctrl._g, ctrl._b, rad)
         ctrl._sheen = ctrl._tiles2[1]
 
@@ -1081,11 +1097,12 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
             self:Refresh(rad)
             return
         end
-        -- 换目标/重设样式时尺寸和圆角通常没变：只重绑裁剪层，连 LayoutFlow 都不要跑，
-        -- 避免每换一个目标就把正在播放的 mover 重新定位造成一帧跳动。
-        local w = F.PlainNumber(self._bar.GetWidth and self._bar:GetWidth(), 0) or 0
-        local h = F.PlainNumber(self._bar.GetHeight and self._bar:GetHeight(), 0) or 0
+        local w, h = MeasureBarSize()
         if w == self._layoutW and h == self._layoutH and (rad == nil or rad == self._maskedRad) then
+            -- ApplyWingStyle 可能刚 ClearRoundedMask，必须无条件补挂遮罩并重绑裁剪层
+            if rad ~= nil then
+                self:SyncMask(rad)
+            end
             self:RebindClip()
             return
         end

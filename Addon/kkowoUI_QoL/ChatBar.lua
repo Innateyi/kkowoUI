@@ -31,18 +31,19 @@ local mod = F.RegisterModule("chatBar", {
     order = 10,
     defaults = {
         enabled = true,
-        dockMode = "left",        -- "left" = 左侧融合竖栏（推荐）| "top" = 标签栏上方横栏 | "bottom" = 底栏横栏 | "free" = 自由拖动
+        dockMode = "card",        -- "card" = 现代一体暗玻璃卡片（推荐）| "left" = 左侧融合竖栏 | "top" = 标签栏上方横栏 | "bottom" = 底栏横栏 | "free" = 自由拖动
         hoverReveal = false,
         idleAlpha = 1.0,
         combatFade = false,       -- 默认关闭战斗淡出，避免进脱战频繁淡入淡出开销
         tintChannelText = true,
         showActiveChannel = true,
         hideRedundantFriends = true, -- 自动隐藏 EUI 聊天侧边栏里与小地图重复的好友按钮
-        unifiedRoundedPanel = true,  -- 统一圆角一体化聊天底板（融合左侧栏、标签栏与聊天正文）
+        unifiedRoundedPanel = true,  -- 统一圆角一体化聊天底板（融合频道栏、标签栏与聊天正文）
         panelAlpha = 0.24,           -- 统一清透玻璃透明度（比纯透明略深即可看清文字，不挡场景）
         panelRadius = 8,
         v6LightChatGlassMigrated = false,
         v7OneGlassMigrated = false,
+        v9IntegratedCardMigrated = false,
         channelOrder = nil,       -- 自定义频道按钮顺序（key 数组，nil 使用默认顺序）
         v2Migrated = false,
         v3ChatFitMigrated = false,
@@ -112,7 +113,11 @@ local function GetEUIChatContext()
 end
 
 local function IsVerticalMode()
-    return (mod:GetDB().dockMode or "left") == "left"
+    return (mod:GetDB().dockMode or "card") == "left"
+end
+
+local function IsCardMode()
+    return (mod:GetDB().dockMode or "card") == "card"
 end
 
 local function ResolveEUITabTexture(EUI, chatNS, echat, ecfg)
@@ -289,7 +294,7 @@ local function SyncEUIChatSidebar()
     if not (echat and type(ecfg) == "table") then return end
 
     local db = mod:GetDB()
-    local wantFusedLeft = mod._active and IsVerticalMode()
+    local wantFusedTools = mod._active and (IsVerticalMode() or IsCardMode())
     local changed = false
 
     syncingEUI = true
@@ -321,8 +326,8 @@ local function SyncEUIChatSidebar()
         changed = true
     end
 
-    -- 2) 左侧融合竖栏模式：无缝收起 EUI 原生右侧边栏，所有实用功能由左侧融合栏统一承接
-    if wantFusedLeft then
+    -- 2) 一体卡片 / 左侧融合竖栏模式：无缝收起 EUI 原生右侧边栏，实用按钮统一由 kkowoUI 承接
+    if wantFusedTools then
         if ecfg.sidebarVisibility ~= "never" then
             if db.savedEUISidebarVis == nil then
                 db.savedEUISidebarVis = ecfg.sidebarVisibility or "always"
@@ -334,6 +339,9 @@ local function SyncEUIChatSidebar()
             db.savedEUIScrollOnChat = true
             ecfg.scrollButtonOnChat = false
             changed = true
+        end
+        if (not IsVerticalMode()) and db.leftRoomDelta then
+            RestoreLeftDockRoom(ecfg, echat)
         end
     else
         if db.savedEUISidebarVis ~= nil then
@@ -1084,7 +1092,7 @@ local function IsAnyEditBoxFocused()
     return false
 end
 
-local activeDockMode = "left"
+local activeDockMode = "card"
 
 local function TargetAlpha()
     local db = mod:GetDB()
@@ -1151,6 +1159,12 @@ local function SyncAlpha(instant)
         return
     end
     barFrame:Show()
+    -- 现代一体卡片模式：回车打字时底栏频道按钮平滑隐退给输入框腾出底栏原位，顶栏右上工具钮保持可见
+    local hideChansForInput = (activeDockMode == "card" and editBoxActive == true)
+    for _, btn in ipairs(chanButtons) do
+        btn:SetAlpha(hideChansForInput and 0 or 1)
+        if btn.EnableMouse then pcall(btn.EnableMouse, btn, not hideChansForInput) end
+    end
     local euiA = math_max(0, math_min(1, F.PlainNumber(euiChatLiveAlpha, 1) or 1))
     local goal
     if IsEUIFadeLockstep() then
@@ -1396,8 +1410,21 @@ LayoutButtons = function()
         return
     end
 
-    -- 横向模式（top / bottom / free）：隐藏竖栏专用工具钮，按 EUI 标签间距像素等宽排列
-    for _, ubtn in ipairs(utilButtons) do ubtn:Hide() end
+    -- 横向模式（card / top / bottom / free）：按 EUI 标签间距像素等宽排列
+    local isCard = IsCardMode()
+    if isCard then
+        -- 现代一体卡片模式：3 个微工具钮（复制 / 设置 / 回底）水平收纳在聊天卡右上角，不占侧边也不挤占底栏
+        local host = unifiedPanel or barFrame
+        local uSz = 20
+        for i, ubtn in ipairs(utilButtons) do
+            ubtn:Show()
+            ubtn:ClearAllPoints()
+            ubtn:SetSize(uSz, uSz)
+            ubtn:SetPoint("TOPRIGHT", host, "TOPRIGHT", -4 - (#utilButtons - i) * (uSz + 2), -2)
+        end
+    else
+        for _, ubtn in ipairs(utilButtons) do ubtn:Hide() end
+    end
     if utilDivTop then utilDivTop:Hide() end
     if utilDivBot then utilDivBot:Hide() end
 
@@ -1723,7 +1750,7 @@ SyncUnifiedChatPanel = function(force)
         p._hSep:SetPoint("TOPLEFT", bg1, "TOPLEFT", 6, 0)
         p._hSep:SetPoint("TOPRIGHT", bg1, "TOPRIGHT", rightExt - 6, 0)
         p._hSep:Hide()
-    elseif mode == "bottom" and barFrame then
+    elseif (mode == "bottom" or mode == "card") and barFrame then
         ST.ClearRoundedMask(barFrame)
         if barFrame._unifiedBg then barFrame._unifiedBg:Hide() end
         p:SetPoint("TOPLEFT", bg1, "TOPLEFT", 0, topExt)
@@ -1921,9 +1948,9 @@ MeasureTabTopExtension = function(bg1, chatNS, ecfg)
     return tabH + tabPad
 end
 
--- 测量停靠聊天标签栏右侧超出 bg1 的像素宽度（隐藏 EUI 原右侧边栏后，最右侧如「公会」标签会超出 bg1 右缘；
--- 纯只读测量，不改暴雪标签位置与 GeneralDockManager，零污染，确保所有标签严丝合缝留在圆角玻璃框内）
-MeasureTabRightExtension = function(bg1, chatNS)
+-- 动态测量当前实际可见停靠标签栏右侧超出 bg1 的像素宽度（支持增删标签即时扩缩）：
+-- 不再计入不会及时回缩的 _chatTabStrip，且放开 64px 旧上限；一体卡片模式下自动为右上 3 微工具钮留出防撞空位
+MeasureTabRightExtension = function(bg1)
     local bgR = bg1 and bg1.GetRight and F.PlainNumber(bg1:GetRight(), nil)
     if not bgR then return 0 end
     local bgS = bg1.GetEffectiveScale and F.PlainNumber(bg1:GetEffectiveScale(), 1) or 1
@@ -1956,16 +1983,14 @@ MeasureTabRightExtension = function(bg1, chatNS)
             end
         end
     end
-    if chatNS and chatNS._chatTabStrip then
-        consider(chatNS._chatTabStrip)
-    end
     local gdm = _G.GeneralDockManager
-    if gdm and gdm.overflowButton then
+    if gdm and gdm.overflowButton and gdm.overflowButton:IsShown() then
         consider(gdm.overflowButton)
     end
-    local over = maxR - bgR
+    local toolsReserve = IsCardMode() and 68 or 4
+    local over = (maxR + toolsReserve) - bgR
     if over <= 0.5 then return 0 end
-    return math_min(64, math_floor(over + 0.5) + 4)
+    return math_min(260, math_floor(over + 0.5))
 end
 
 -- EUI 聊天底板尺寸变化：单一钩子、按当前停靠模式动态分派，并合并到下一帧只跑一次
@@ -2025,10 +2050,10 @@ ApplyAnchor = function(force)
     if not barFrame then return end
     HookEUIChatFadeSync()
     local db = mod:GetDB()
-    local mode = db.dockMode or "left"
+    local mode = db.dockMode or "card"
     local _, cf1, bg1, chatNS, _, ecfg, onePx = GetEUIChatContext()
     local barH = ComputeBarHeight(ecfg)
-    local gapPx = (ecfg and ecfg.extendBgBehindTabs == true) and 0 or ((ecfg and ecfg.tabSpacing or 1) * onePx)
+    local gapPx = (ecfg and ecfg.extendBgBehindTabs == true or mode == "card") and 0 or ((ecfg and ecfg.tabSpacing or 1) * onePx)
 
     local effectiveMode = mode
     if mode == "bottom" then
@@ -2108,7 +2133,7 @@ ApplyAnchor = function(force)
         HookBgResize(bg1)
 
         local rightExt = MeasureTabRightExtension and MeasureTabRightExtension(bg1, chatNS) or 0
-        if effectiveMode == "bottom" then
+        if effectiveMode == "bottom" or effectiveMode == "card" then
             barFrame:SetPoint("TOPLEFT", bg1, "BOTTOMLEFT", 0, -gapPx)
             barFrame:SetPoint("TOPRIGHT", bg1, "BOTTOMRIGHT", rightExt, -gapPx)
         else
@@ -2755,28 +2780,44 @@ function mod:OnEnable()
     -- 停靠模式下旧存档可能残留 idleAlpha=0.25，导致聊天框亮起时左侧快捷条仍暗一层且淡隐不同步
     if not db.v8SyncChatFadeMigrated then
         db.v8SyncChatFadeMigrated = true
-        if (db.dockMode or "left") ~= "free" and db.hoverReveal ~= true then
+        if (db.dockMode or "card") ~= "free" and db.hoverReveal ~= true then
             db.idleAlpha = 1.0
         end
     end
+    if not db.v9IntegratedCardMigrated then
+        db.v9IntegratedCardMigrated = true
+        if db.dockMode == nil or db.dockMode == "left" then
+            db.dockMode = "card"
+        end
+    end
     -- 禁止 hooksecurefunc("FCFDock_SelectWindow")（实测会污染 dock.selected 与 chatFrame.isLocked）；
-    -- 改挂 EUI 自身非暴雪标签刷新函数 + UPDATE_CHAT_WINDOWS 事件，零污染同步底板尺寸与显隐
+    -- 改挂 EUI 自身非暴雪标签刷新函数 + UPDATE_CHAT_WINDOWS 事件，且无论是否切换当前选中标签，
+    -- 只要停靠标签增删导致右侧外延宽度变化即刻下一帧自适应扩缩底板与工具区。
+    local tabSyncQueued = false
+    local function QueueDynamicTabResync()
+        if tabSyncQueued or not mod._active then return end
+        tabSyncQueued = true
+        C_Timer.After(0, function()
+            tabSyncQueued = false
+            if not mod._active then return end
+            ApplyAnchor(false)
+            LayoutButtons()
+            SyncUnifiedChatPanel(false)
+        end)
+    end
     local function HookEUIChatTabSyncOnce()
         if euiTabSyncHooked then return end
         local _, _, _, _, echat = GetEUIChatContext()
         if not echat then return end
         euiTabSyncHooked = true
-        -- 当帧直接差分同步（EUI 的 TabsRefreshNow / SyncChatFrameState 均在 EUI 自身延迟上下文执行，
-        -- 零污染且消除下一帧 C_Timer.After(0) 重排抖动；未切换标签且状态未变时直接跳过）
         local function syncPanelNow()
             if not mod._active then return end
             local sel = GetSelectedChatWindow()
             if sel ~= lastObservedSel then
                 lastObservedSel = sel
                 SyncUnifiedChatPanel(false)
-            elseif unifiedPanel and unifiedPanel:IsShown() ~= (IsAnyDockedChatShown() or (barFrame and barFrame:IsShown()) or false) then
-                SyncUnifiedChatPanel(false)
             end
+            QueueDynamicTabResync()
         end
         if type(echat.TabsRefreshNow) == "function" then
             _G.hooksecurefunc(echat, "TabsRefreshNow", syncPanelNow)
@@ -2797,8 +2838,8 @@ function mod:OnEnable()
     SyncChatLineSpacing(true)
     self:RegisterEvent("UPDATE_CHAT_WINDOWS", function()
         if mod._active then
-            ApplyAnchor(false)
-            SyncUnifiedChatPanel(false)
+            QueueDynamicTabResync()
+            C_Timer.After(0.12, QueueDynamicTabResync)
         end
     end)
     leftRoomAdjusted = false
@@ -2891,20 +2932,21 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
         text = "与聊天框融合方式",
-        tooltip = "左侧融合竖栏自动收起重复边栏，也可切换上下横条或自由拖动。",
+        tooltip = "现代一体卡片将标签、正文、右上微工具与底部频道栏融为一整块暗玻璃；也可切回左侧竖栏、横栏或自由拖动。",
         values = {
-            left   = "左侧融合竖栏（推荐）",
+            card   = "现代一体卡片（推荐）",
+            left   = "左侧融合竖栏",
             top    = "标签栏上方横栏",
             bottom = "底栏横栏",
             free   = "自由拖动",
         },
-        order = { "left", "top", "bottom", "free" },
-        getValue = function() return db.dockMode or "left" end,
+        order = { "card", "left", "top", "bottom", "free" },
+        getValue = function() return db.dockMode or "card" end,
         setValue = function(v)
             db.dockMode = v
             leftRoomAdjusted = false
             SyncEUIChatSidebar()
-            ApplyAnchor()
+            ApplyAnchor(true)
             ApplyVisuals()
             RefreshActiveChannel()
         end,

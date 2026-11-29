@@ -39,6 +39,7 @@ local mod = F.RegisterModule("polestarNav", {
         zoneDungeonAlert = true,
         zoneDungeonLevelOnly = true,
         zoneDungeonIncludeRaids = false,
+        pinHoverDistance = true, -- 提案 #10：世界地图悬停图钉时底部追加当前距码数（兼容 OpenMapAPI 无缝地图）
     },
 })
 
@@ -1043,6 +1044,121 @@ local function InstallBridges()
     end
 end
 
+-- 提案 #10：世界地图图钉悬停实时距码数（兼容暴雪地图与 OpenMapAPI 无缝拼接地图，12.1 机密安全）
+local pinDistHooked = false
+local pinDistAppended = false
+
+local function GetOpenMapAPI()
+    local om = _G.OpenMapAPI
+    if type(om) == "table" and om.major == 1 then return om end
+    return nil
+end
+
+local function ResolvePinWorldPos(owner, wmf)
+    local mapID = nil
+    local nx, ny = nil, nil
+    if owner then
+        nx = F.PlainNumber(owner.normalizedX, nil) or F.PlainNumber(owner.x, nil)
+            or (type(owner.data) == "table" and F.PlainNumber(owner.data.x, nil))
+        ny = F.PlainNumber(owner.normalizedY, nil) or F.PlainNumber(owner.y, nil)
+            or (type(owner.data) == "table" and F.PlainNumber(owner.data.y, nil))
+        mapID = F.PlainNumber(owner.mapID, nil) or F.PlainNumber(owner.uiMapID, nil)
+            or (type(owner.data) == "table" and (F.PlainNumber(owner.data.mapID, nil) or F.PlainNumber(owner.data.uiMapID, nil)))
+        if nx and ny and (nx > 1 or ny > 1) then
+            nx, ny = nx / 100, ny / 100
+        end
+    end
+    local om = GetOpenMapAPI()
+    if (not nx or not ny) and om and om.IsStitched and om.IsStitched() and om.CursorPosition and om.MapAt then
+        local okC, u, v = pcall(om.CursorPosition)
+        if okC and type(u) == "number" and type(v) == "number" then
+            local okM, mAt = pcall(om.MapAt, u, v)
+            if okM and type(mAt) == "number" and om.MapFromWorld then
+                local okXY, mx, my = pcall(om.MapFromWorld, mAt, u, v)
+                if okXY and type(mx) == "number" and type(my) == "number" then
+                    mapID, nx, ny = mAt, mx, my
+                end
+            end
+        end
+    end
+    if not mapID and wmf and wmf.GetMapID then
+        local okM, mid = pcall(wmf.GetMapID, wmf)
+        mapID = okM and F.PlainNumber(mid, nil) or nil
+    end
+    if (not nx or not ny) and owner and wmf and wmf.GetCanvas then
+        local canvas = wmf:GetCanvas()
+        if canvas and canvas.GetLeft and owner.GetCenter then
+            local okL, cl = pcall(canvas.GetLeft, canvas)
+            local okT, ct = pcall(canvas.GetTop, canvas)
+            local okW, cw = pcall(canvas.GetWidth, canvas)
+            local okH, ch = pcall(canvas.GetHeight, canvas)
+            local okC, cx, cy = pcall(owner.GetCenter, owner)
+            cl = okL and F.PlainNumber(cl, nil); ct = okT and F.PlainNumber(ct, nil)
+            cw = okW and F.PlainNumber(cw, nil); ch = okH and F.PlainNumber(ch, nil)
+            cx = okC and F.PlainNumber(cx, nil); cy = okC and F.PlainNumber(cy, nil)
+            if cl and ct and cw and ch and cw > 10 and ch > 10 and cx and cy then
+                nx = (cx - cl) / cw
+                ny = (ct - cy) / ch
+            end
+        end
+    end
+    if not (mapID and nx and ny and nx >= 0 and nx <= 1 and ny >= 0 and ny <= 1) then
+        return nil, nil, nil
+    end
+    if _G.C_Map and _G.C_Map.GetWorldPosFromMapPos and _G.CreateVector2D then
+        local okW, inst, wPos = pcall(_G.C_Map.GetWorldPosFromMapPos, mapID, _G.CreateVector2D(nx, ny))
+        if okW and wPos and wPos.GetXY then
+            local okXY, wx, wy = pcall(wPos.GetXY, wPos)
+            return F.PlainNumber(inst, nil), F.PlainNumber(wx, nil), F.PlainNumber(wy, nil)
+        end
+    end
+    return nil, nil, nil
+end
+
+local function AppendPinHoverDistance(tt)
+    if pinDistAppended or not (mod._active and mod:GetDB().pinHoverDistance ~= false) then return end
+    local wmf = _G.WorldMapFrame
+    if not (wmf and wmf:IsShown()) then return end
+    if not (_G.C_Map and _G.C_Map.GetBestMapForUnit and _G.C_Map.GetPlayerMapPosition and _G.C_Map.GetWorldPosFromMapPos) then
+        return
+    end
+    local owner = tt and tt.GetOwner and tt:GetOwner()
+    if not owner or owner == _G.UIParent or owner == wmf then return end
+    local pMap = F.PlainNumber(_G.C_Map.GetBestMapForUnit("player"), nil)
+    if not pMap then return end
+    local okP, pPos = pcall(_G.C_Map.GetPlayerMapPosition, pMap, "player")
+    if not (okP and pPos) then return end
+    local okPW, pInst, pWPos = pcall(_G.C_Map.GetWorldPosFromMapPos, pMap, pPos)
+    if not (okPW and pWPos and pWPos.GetXY) then return end
+    local okPXY, px, py = pcall(pWPos.GetXY, pWPos)
+    pInst = F.PlainNumber(pInst, nil); px = okPXY and F.PlainNumber(px, nil); py = okPXY and F.PlainNumber(py, nil)
+    if not (pInst and px and py) then return end
+
+    local tInst, tx, ty = ResolvePinWorldPos(owner, wmf)
+    if not (tInst and tx and ty and tInst == pInst) then return end
+    local dx, dy = tx - px, ty - py
+    local dist = math_floor(math_sqrt(dx * dx + dy * dy) + 0.5)
+    if dist >= 0 and dist <= 25000 then
+        pinDistAppended = true
+        pcall(tt.AddLine, tt, string_format("当前距离 ≈ %d 码", dist), 0.44, 0.86, 0.94)
+        pcall(tt.Show, tt)
+    end
+end
+
+local function HookPinHoverDistanceOnce()
+    if pinDistHooked then return end
+    local tt = _G.GameTooltip
+    if not (tt and tt.HookScript) then return end
+    pinDistHooked = true
+    tt:HookScript("OnShow", function(self)
+        pinDistAppended = false
+        AppendPinHoverDistance(self)
+    end)
+    tt:HookScript("OnHide", function()
+        pinDistAppended = false
+    end)
+end
+
 local function RemoveBridges()
     _G.kkowoUI_PolestarHasNearbyQuestMob = nil
 end
@@ -1081,6 +1197,7 @@ function mod:OnEnable()
         end
     end
     InstallBridges()
+    HookPinHoverDistanceOnce()
     StartTicker()
     if not bootSyncDone then
         bootSyncDone = true
@@ -1221,6 +1338,15 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             getValue = function() return db.autoSnapSpot ~= false end,
             setValue = function(v) db.autoSnapSpot = v == true end,
         })
+        curY = curY - rh
+
+        _, rh = w:DualRow(p, curY, {
+            type = "toggle",
+            text = "地图图钉悬停距码数",
+            tooltip = "大地图悬停任务怪/图钉时底部追加估算距离码数，原生兼容 OpenMap 无缝大地图。",
+            getValue = function() return db.pinHoverDistance ~= false end,
+            setValue = function(v) db.pinHoverDistance = v == true end,
+        }, blank)
         curY = curY - rh
 
         _, rh = w:DualRow(p, curY, {

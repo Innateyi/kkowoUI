@@ -53,6 +53,7 @@ local mod = F.RegisterModule("modernChrome", {
         erbUnifiedApplied = false,
         erbUnifiedVersion = 0,
         modernBlizzHUD = true,
+        skinPopups = true,            -- 提案 #7：暴雪高频残留弹窗（StaticPopup / 就位确认）0.80 暗玻璃圆角接管
         hideBlizzDurability = true,
         flightTimerMode = "keep_eui", -- "keep_eui" | "keep_polestar" | "both"
         dedupMinimapNPC = true,       -- 与 Polestar 共存时自动关闭 Questie 城镇 NPC 标记，统一由 Polestar 显示小地图 NPC（保留 Questie 任务感叹号/问号）

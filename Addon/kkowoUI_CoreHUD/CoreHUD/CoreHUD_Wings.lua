@@ -8,8 +8,8 @@ if not F then return end
 local CH = F._CoreHUD
 if not CH then return end
 
-local ipairs, math_floor, math_max, math_min, pairs, pcall, select, setmetatable, tostring, type =
-    ipairs, math.floor, math.max, math.min, pairs, pcall, select, setmetatable, tostring, type
+local ipairs, math_cos, math_floor, math_max, math_min, math_pi, math_sin, pairs, pcall, select, setmetatable, tostring, type =
+    ipairs, math.cos, math.floor, math.max, math.min, math.pi, math.sin, pairs, pcall, select, setmetatable, tostring, type
 local string_format = string.format
 local CreateFrame = CreateFrame
 local GetTime = GetTime
@@ -215,18 +215,17 @@ local function ResolveCastOrbStyle(now)
     return r, g, b, major, school, duration
 end
 
--- 技能球状态优先级：施法 > 近战挥砍 > 远程射击；待机回职业色。
+-- 技能球状态：纯净施法核心（不再与上方挥砍条重复显示挥砍计时）；施法取学派色，待机回职业色。
 local function ResolveOrbState(now)
     if orbState.castActive or now < (orbState.lastSpellUntil or 0) then return "cast" end
-    if swingState.activeKind == "ranged" and swingState.rEnd > now then return "ranged" end
-    if swingState.mhEnd > now or swingState.ohEnd > now then return "melee" end
-    if swingState.rEnd > now or swingState.autoRepeat then return "ranged" end
     return "idle"
 end
 
 local function UpdateOrbAmbientGlow()
     if not (CH.coreFrame and CH.coreFrame._orb) then return end
     local orb = CH.coreFrame._orb
+    local db = mod:GetDB()
+    local glowOn = db.orbGlow ~= false
     local r1, g1, b1, r2, g2, b2 = ST.GetClassGradient()
     local inCombat = IsPlayerInCombatSafe()
     local now = GetTime()
@@ -235,50 +234,71 @@ local function UpdateOrbAmbientGlow()
     local castR, castG, castB, castMajor = ResolveCastOrbStyle(now)
     local energized = inCombat or orbState.castActive or (now < (orbState.lastSpellUntil or 0))
 
-    local unlockOn = (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) == true
+    local unlockOn = M.IsUnlockQuiet() or ((F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) == true)
     local ringR, ringG, ringB, ringA
     local st = ORB_STATE_STYLE[orbStateKey]
     if isCastState and castR then
         ringR, ringG, ringB = castR, castG, castB
-        ringA = castMajor and 0.98 or 0.92
+        ringA = castMajor and 0.98 or 0.94
     elseif st then
         ringR, ringG, ringB, ringA = st[1], st[2], st[3], st[4]
     else
         ringR, ringG, ringB = r2, g2, b2
-        ringA = inCombat and 0.84 or 0.62
+        ringA = inCombat and 0.90 or 0.72
     end
 
-    -- 柔和背光晕：跟随技能学派/职业色，克制透明度，彻底告别多叠 ADD 过爆纯白圈
+    -- 饱和职业/学派色呼吸外晕（克制通透，无纯白 ADD 过爆）
     if orb._halo then
-        orb._halo:SetVertexColor(ringR, ringG, ringB, 1)
-        if unlockOn then
+        if not glowOn then
             if orb._haloAG and orb._haloAG:IsPlaying() then orb._haloAG:Stop() end
-            orb._halo:SetAlpha(0.14)
+            orb._halo:Hide()
         else
-            if orb._haloAG and orb._haloAG._al then
-                orb._haloAG._al:SetFromAlpha(energized and 0.14 or 0.08)
-                orb._haloAG._al:SetToAlpha(energized and 0.28 or 0.16)
-                if not orb._haloAG:IsPlaying() then orb._haloAG:Play() end
+            orb._halo:SetVertexColor(ringR, ringG, ringB, 1)
+            if unlockOn then
+                if orb._haloAG and orb._haloAG:IsPlaying() then orb._haloAG:Stop() end
+                orb._halo:SetAlpha(0.24)
+            else
+                if orb._haloAG and orb._haloAG._al then
+                    orb._haloAG._al:SetFromAlpha(energized and 0.30 or 0.18)
+                    orb._haloAG._al:SetToAlpha(energized and 0.54 or 0.34)
+                    if not orb._haloAG:IsPlaying() then orb._haloAG:Play() end
+                end
+            end
+            orb._halo:Show()
+        end
+    end
+    -- 受控单层彩色旋转流光弧（BLEND 高饱和着色，绝不过爆成白圈，施法/进战略提亮，解锁静默）
+    if orb._spinArc then
+        if not glowOn then
+            if orb._spinAG and orb._spinAG:IsPlaying() then orb._spinAG:Stop() end
+            orb._spinArc:Hide()
+        else
+            orb._spinArc:SetVertexColor(ringR, ringG, ringB, energized and 0.68 or 0.42)
+            orb._spinArc:Show()
+            if unlockOn then
+                if orb._spinAG and orb._spinAG:IsPlaying() then orb._spinAG:Stop() end
+            else
+                if orb._spinAG and not orb._spinAG:IsPlaying() then orb._spinAG:Play() end
             end
         end
-        orb._halo:Show()
     end
-    -- 彻底收起双层 ADD 旋转纯白过爆环，改为单层高饱和技能学派外环 + 清晰圆弧计时
-    if orb._spinArc then
-        orb._spinArc:Hide()
-        if orb._spinAG and orb._spinAG:IsPlaying() then orb._spinAG:Stop() end
-    end
+    -- 外层副环仅在施法期间以克制学派色反向轻旋，强化读条流光质感
     if orb._spinArc2 then
-        orb._spinArc2:Hide()
-        if orb._spinAG2 and orb._spinAG2:IsPlaying() then orb._spinAG2:Stop() end
+        if glowOn and orbState.castActive and (db.orbCastRing ~= false) and not unlockOn then
+            orb._spinArc2:SetVertexColor(ringR, ringG, ringB, castMajor and 0.46 or 0.32)
+            orb._spinArc2:Show()
+            if orb._spinAG2 and not orb._spinAG2:IsPlaying() then orb._spinAG2:Play() end
+        else
+            if orb._spinAG2 and orb._spinAG2:IsPlaying() then orb._spinAG2:Stop() end
+            orb._spinArc2:Hide()
+        end
     end
     if orb._burstRing then
-        orb._burstRing:SetVertexColor(ringR, ringG, ringB, 0.72)
+        orb._burstRing:SetVertexColor(ringR, ringG, ringB, 0.82)
     end
     if orb._flash then
-        orb._flash:SetVertexColor(ringR, ringG, ringB, 0.36)
+        orb._flash:SetVertexColor(ringR, ringG, ringB, 0.42)
     end
-    -- 单层清晰外环（BLEND 非过爆）：待机职业色、挥砍暖金、远程冰青、施法按 PrettyTooltip 学派色
     if orb._stateRing then
         if orb._stateKey ~= orbStateKey or orb._stateCombat ~= inCombat
             or orb._stateR ~= ringR or orb._stateG ~= ringG or orb._stateB ~= ringB
@@ -290,10 +310,9 @@ local function UpdateOrbAmbientGlow()
         end
         orb._stateRing:SetShown(true)
     end
-    -- 重施法（读条 >= 2.4s）外加一圈克制的同学派色强调环，无纯白过爆
     if orb._majorRing then
-        if isCastState and castMajor and castR and not unlockOn then
-            orb._majorRing:SetVertexColor(castR, castG, castB, 0.68)
+        if glowOn and isCastState and castMajor and castR and not unlockOn then
+            orb._majorRing:SetVertexColor(castR, castG, castB, 0.72)
             orb._majorRing:Show()
         else
             orb._majorRing:Hide()
@@ -304,6 +323,142 @@ end
 -- 供本地场景测试/诊断直接读取或重刷技能球状态色（不改变正式事件链）
 CH.GetOrbVisualState = ResolveOrbState
 CH.RefreshOrbVisual = UpdateOrbAmbientGlow
+
+-- 提案 #1：现代化「休息指示器（Rested Indicator）」
+-- 主城/旅店脱战时在中球外缘亮起温润星蓝/淡金呼吸微光环 + 右下极简 Zzz 徽标，离城或进战 0.25s 平滑淡出
+local function UpdateRestedIndicator(instant)
+    local orb = CH.coreFrame and CH.coreFrame._orb
+    if not (orb and orb._restRing and orb._restBadge) then return end
+    local db = mod:GetDB()
+    local resting = false
+    if db.restedIndicator ~= false and _G.IsResting then
+        local okR, v = pcall(_G.IsResting)
+        if okR and not F.IsSecret(v) and v == true then
+            resting = true
+        end
+    end
+    local show = mod._active == true and resting and (not IsPlayerInCombatSafe())
+    local unlockOn = M.IsUnlockQuiet()
+    if show then
+        orb._restRing:Show()
+        orb._restBadge:Show()
+        if instant then
+            orb._restRing:SetAlpha(unlockOn and 0.40 or 0.56)
+            orb._restBadge:SetAlpha(1)
+        else
+            F.Theme.FadeTo(orb._restBadge, 1, 0.25, false)
+        end
+        if unlockOn then
+            if orb._restRingAG and orb._restRingAG:IsPlaying() then orb._restRingAG:Stop() end
+            orb._restRing:SetAlpha(0.40)
+        else
+            if orb._restRingAG and not orb._restRingAG:IsPlaying() then orb._restRingAG:Play() end
+        end
+    else
+        if orb._restRingAG and orb._restRingAG:IsPlaying() then orb._restRingAG:Stop() end
+        if instant then
+            orb._restRing:Hide()
+            orb._restBadge:Hide()
+        else
+            if orb._restRing:IsShown() then F.Theme.FadeTo(orb._restRing, 0, 0.25, true) end
+            if orb._restBadge:IsShown() then F.Theme.FadeTo(orb._restBadge, 0, 0.25, true) end
+        end
+    end
+end
+
+-- 提案 #3 & #9 合并联动：副本 OT / 高仇恨边缘呼吸预警（联动敌对 ToT 指向自己）+ 有蓝职业低蓝柔和脉动
+local function IsPlayerTankRoleSafe()
+    if _G.GetSpecialization and _G.GetSpecializationRole then
+        local okS, spec = pcall(_G.GetSpecialization)
+        if okS and spec then
+            local okR, role = pcall(_G.GetSpecializationRole, spec)
+            if okR and F.PlainString(role, nil) == "TANK" then return true end
+        end
+    end
+    local cls = F.GetPlayerClass()
+    if cls == "WARRIOR" and _G.GetShapeshiftForm then
+        local okF, f = pcall(_G.GetShapeshiftForm)
+        if okF and F.PlainNumber(f, 0) == 2 then return true end -- 防御姿态
+    elseif cls == "DRUID" and _G.GetShapeshiftForm then
+        local okF, f = pcall(_G.GetShapeshiftForm)
+        if okF and F.PlainNumber(f, 0) == 1 then return true end -- 熊形态
+    end
+    return false
+end
+
+local function UpdateThreatAndManaGlow()
+    if not CH.coreFrame then return end
+    local db = mod:GetDB()
+    local unlockOn = M.IsUnlockQuiet()
+    local inCombat = IsPlayerInCombatSafe()
+
+    -- 1) 左翼血条边缘 OT / 失仇恨预警
+    local hpGlow = CH.coreFrame._hpWing and CH.coreFrame._hpWing._otGlow
+    local hpAG = CH.coreFrame._hpWing and CH.coreFrame._hpWing._otGlowAG
+    if hpGlow then
+        local level = 0 -- 0=无, 1=琥珀警告(将OT/坦克失仇恨), 2=珊瑚红危险(已OT/敌对ToT锁头)
+        if mod._active and inCombat and not unlockOn and db.threatEdgeGlow ~= false then
+            local sit = _G.UnitThreatSituation and F.PlainNumber(_G.UnitThreatSituation("player"), nil)
+            local totMe = CH.topTargetFrame and CH.topTargetFrame._totBar
+                and CH.topTargetFrame._totBar:IsShown() and CH.topTargetFrame._totBar._targetingMe == true
+            local isTank = IsPlayerTankRoleSafe()
+            if isTank then
+                local inGroup = (_G.IsInGroup and _G.IsInGroup()) or (_G.IsInRaid and _G.IsInRaid())
+                local hasHostile = _G.UnitExists and _G.UnitExists("target")
+                    and _G.UnitCanAttack and _G.UnitCanAttack("player", "target")
+                if inGroup and hasHostile and sit ~= nil and sit <= 1 then
+                    level = 1
+                end
+            else
+                if (sit and sit >= 3) or totMe then
+                    level = 2
+                elseif sit and sit == 2 then
+                    level = 1
+                end
+            end
+        end
+        if level > 0 then
+            if level == 2 then
+                hpGlow:SetVertexColor(1.00, 0.24, 0.28, 1)
+            else
+                hpGlow:SetVertexColor(0.98, 0.64, 0.20, 1)
+            end
+            hpGlow:Show()
+            if hpAG and not hpAG:IsPlaying() then hpAG:Play() end
+        else
+            if hpAG and hpAG:IsPlaying() then hpAG:Stop() end
+            hpGlow:Hide()
+        end
+    end
+
+    -- 2) 右翼蓝条低蓝(<=25%)温和青紫微脉动
+    local ppGlow = CH.coreFrame._ppWing and CH.coreFrame._ppWing._lowManaGlow
+    local ppAG = CH.coreFrame._ppWing and CH.coreFrame._ppWing._lowManaAG
+    if ppGlow then
+        local showLowMana = false
+        if mod._active and not unlockOn and db.lowManaPulse ~= false then
+            local dead = _G.UnitIsDeadOrGhost and _G.UnitIsDeadOrGhost("player")
+            if not (not F.IsSecret(dead) and dead == true) then
+                local pType = _G.UnitPowerType and F.PlainNumber(_G.UnitPowerType("player"), -1) or -1
+                if pType == 0 then
+                    local cur = _G.UnitPower and F.PlainNumber(_G.UnitPower("player", 0), nil)
+                    local mx = _G.UnitPowerMax and F.PlainNumber(_G.UnitPowerMax("player", 0), nil)
+                    if cur and mx and mx > 0 then
+                        local pct = cur / mx
+                        showLowMana = (pct <= 0.25) or (ppGlow:IsShown() and pct <= 0.28)
+                    end
+                end
+            end
+        end
+        if showLowMana then
+            ppGlow:Show()
+            if ppAG and not ppAG:IsPlaying() then ppAG:Play() end
+        else
+            if ppAG and ppAG:IsPlaying() then ppAG:Stop() end
+            ppGlow:Hide()
+        end
+    end
+end
 
 SetCombatBadge = function(on, animate)
     local badge = CH.coreFrame and CH.coreFrame._orb and CH.coreFrame._orb._combatIcon
@@ -334,8 +489,13 @@ end
 local function SetOrbTexCoords(texObj, iconPath)
     if IsVectorClassEmblem(iconPath) then
         texObj:SetTexCoord(0, 1, 0, 1)
-        local _, _, _, r2, g2, b2 = ST.GetClassGradient()
-        texObj:SetVertexColor(r2, g2, b2, 0.96)
+        if iconPath == ST.TEX.LOGO_FLAT then
+            local _, _, _, r2, g2, b2 = ST.GetClassGradient()
+            texObj:SetVertexColor(r2, g2, b2, 0.96)
+        else
+            -- 全 10 职业重绘全彩矢量徽标：原生全彩渲染，绝不单色染色覆盖细节
+            texObj:SetVertexColor(1, 1, 1, 1)
+        end
     else
         texObj:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         texObj:SetVertexColor(1, 1, 1, 1)
@@ -386,22 +546,165 @@ local function UpdateOrbAppearance(triggerBurst)
     UpdateOrbAmbientGlow()
 end
 
-local function SetOrbTimerArc(startTime, duration, activeColorR, activeColorG, activeColorB)
+local ORB_CHANNEL_TICKS = {
+    [5143] = 3, [5144] = 4, [5145] = 5, [8416] = 5, [8417] = 5, [10211] = 5, [10212] = 5, [25345] = 5,
+    [10] = 8, [6141] = 8, [8427] = 8, [10185] = 8, [10186] = 8, [10187] = 8,
+    [12051] = 4, [15407] = 3, [17311] = 3, [17312] = 3, [17313] = 3, [17314] = 3, [18807] = 3,
+    [689] = 5, [699] = 5, [709] = 5, [7651] = 5, [11699] = 5, [11700] = 5,
+    [1120] = 5, [8288] = 5, [8289] = 5, [11675] = 5,
+    [5138] = 5, [6226] = 5, [11703] = 5, [11704] = 5,
+    [5740] = 4, [6219] = 4, [11677] = 4, [11678] = 4,
+    [1949] = 15, [11683] = 15, [11684] = 15,
+    [1510] = 6, [14294] = 6, [14295] = 6,
+    [740] = 5, [8918] = 5, [9862] = 5, [9863] = 5,
+    [16914] = 10, [17401] = 10, [17402] = 10,
+}
+
+local function SetOrbChannelTicks(spellID, show)
+    local orb = CH.coreFrame and CH.coreFrame._orb
+    if not (orb and orb._tickDots) then return end
+    local count = (show and spellID and ORB_CHANNEL_TICKS[spellID]) or 0
+    if count <= 1 or count > 10 then
+        for i = 1, #orb._tickDots do orb._tickDots[i]:Hide() end
+        return
+    end
+    local r = (F.PlainNumber(orb:GetWidth(), 44) or 44) * 0.5 + 1
+    for i = 1, #orb._tickDots do
+        local dot = orb._tickDots[i]
+        if i < count then
+            local ang = (math_pi * 0.5) - (2 * math_pi * (i / count))
+            dot:ClearAllPoints()
+            dot:SetPoint("CENTER", orb, "CENTER", math_cos(ang) * r, math_sin(ang) * r)
+            dot:Show()
+        else
+            dot:Hide()
+        end
+    end
+end
+
+local function SetOrbLatencyArc(duration, latencySec, isChannel)
+    local orb = CH.coreFrame and CH.coreFrame._orb
+    local latCD = orb and orb._latencyCD
+    if not latCD then return end
+    local db = mod:GetDB()
+    if not (db.orbCastRing ~= false and db.orbCastLatency ~= false) or not duration or duration <= 0.15 or not latencySec or latencySec <= 0.015 then
+        if latCD.Clear then pcall(latCD.Clear, latCD) end
+        latCD:Hide()
+        return
+    end
+    local frac = math_max(0.03, math_min(0.42, latencySec / duration))
+    local now = GetTime()
+    -- 利用 Cooldown 暂停切片：在圆环读条终点末端绘制精确珊瑚红延迟安全弧，零 OnUpdate
+    if latCD.SetReverse then pcall(latCD.SetReverse, latCD, isChannel ~= true) end
+    if latCD.SetSwipeColor then pcall(latCD.SetSwipeColor, latCD, 1.00, 0.34, 0.44, 0.86) end
+    if latCD.SetCooldown then
+        pcall(latCD.SetCooldown, latCD, now - duration * (1 - frac), duration)
+        if latCD.Pause then pcall(latCD.Pause, latCD) end
+        latCD:Show()
+    end
+end
+
+local function SetOrbTimerArc(startTime, duration, activeColorR, activeColorG, activeColorB, opts)
     if not CH.coreFrame or not CH.coreFrame._orb then return end
     local orb = CH.coreFrame._orb
+    local db = mod:GetDB()
     local cd = orb._cd
-    if startTime and duration and duration > 0.05 then
+    local cdGlow = orb._cdGlow
+    local isCast = opts and opts.isCast == true
+    local isChannel = opts and opts.isChannel == true
+    if startTime and duration and duration > 0.05 and (not isCast or db.orbCastRing ~= false) then
+        local r, g, b = activeColorR, activeColorG, activeColorB
+        if not r then
+            local castR, castG, castB = ResolveCastOrbStyle(GetTime())
+            if isCast and castR then
+                r, g, b = castR, castG, castB
+            else
+                local _, _, _, cr, cg, cb = ST.GetClassGradient()
+                r, g, b = cr, cg, cb
+            end
+        end
         if cd and cd.SetCooldown then
+            if cd.SetReverse then pcall(cd.SetReverse, cd, not isChannel) end
             pcall(cd.SetCooldown, cd, startTime, duration)
-            if activeColorR and cd.SetSwipeColor then
-                pcall(cd.SetSwipeColor, cd, activeColorR, activeColorG, activeColorB, 0.92)
+            if cd.SetSwipeColor then
+                pcall(cd.SetSwipeColor, cd, r, g, b, isCast and 0.96 or 0.84)
             end
             cd:Show()
         end
+        if cdGlow and cdGlow.SetCooldown then
+            if isCast and db.orbGlow ~= false and not M.IsUnlockQuiet() then
+                if cdGlow.SetReverse then pcall(cdGlow.SetReverse, cdGlow, not isChannel) end
+                pcall(cdGlow.SetCooldown, cdGlow, startTime, duration)
+                if cdGlow.SetSwipeColor then
+                    pcall(cdGlow.SetSwipeColor, cdGlow, r, g, b, 0.54)
+                end
+                cdGlow:Show()
+            else
+                cdGlow:Hide()
+            end
+        end
+        if isCast then
+            SetOrbLatencyArc(duration, opts and opts.latency or 0, isChannel)
+            SetOrbChannelTicks(opts and opts.spellID, isChannel)
+        else
+            SetOrbLatencyArc(nil, nil, false)
+            SetOrbChannelTicks(nil, false)
+        end
     else
         if cd then cd:Hide() end
+        if cdGlow then cdGlow:Hide() end
+        SetOrbLatencyArc(nil, nil, false)
+        SetOrbChannelTicks(nil, false)
     end
     UpdateOrbAmbientGlow()
+end
+
+-- 施法受击打退/延迟微回弹提示
+local function PlayOrbDelayPulse()
+    local orb = CH.coreFrame and CH.coreFrame._orb
+    if not orb or M.IsUnlockQuiet() then return end
+    if orb._flash then
+        orb._flash:SetVertexColor(1.00, 0.68, 0.24, 0.56)
+        orb._flash:Show()
+        F.Theme.FadeTo(orb._flash, 0, 0.22, true)
+    end
+    M.PlayScalePop(orb, 0.93, 0.14)
+end
+
+-- 施法完成爆闪 / 打断红闪抖动
+local function PlayOrbCastFinish(kind)
+    local orb = CH.coreFrame and CH.coreFrame._orb
+    if not orb or M.IsUnlockQuiet() then return end
+    if kind == "interrupt" or kind == "failed" then
+        if orb._stateRing then
+            orb._stateRing:SetVertexColor(1.00, 0.22, 0.26, 0.98)
+            orb._stateKey = "interrupt_flash"
+        end
+        if orb._flash then
+            orb._flash:SetVertexColor(1.00, 0.20, 0.24, 0.72)
+            orb._flash:Show()
+            F.Theme.FadeTo(orb._flash, 0, 0.28, true)
+        end
+        if orb._shakeAG then
+            if orb._shakeAG:IsPlaying() then orb._shakeAG:Stop() end
+            orb._shakeAG:Play()
+        end
+        C_Timer.After(0.28, function()
+            if mod._active and orb._stateKey == "interrupt_flash" then
+                orb._stateKey = nil
+                UpdateOrbAmbientGlow()
+            end
+        end)
+    elseif kind == "success" then
+        if orb._burstRing then
+            orb._burstRing:SetVertexColor(1.00, 0.94, 0.76, 0.92)
+        end
+        if orb._flash then
+            orb._flash:SetVertexColor(1.00, 0.96, 0.84, 0.55)
+        end
+        M.PlayOrbBurst(orb._burstRing, orb._flash, 0.32)
+        M.PlayScalePop(orb, 1.08, 0.18)
+    end
 end
 
 local function UpdateIdleFade(instant)
@@ -1902,8 +2205,19 @@ local function BuildCoreHUD()
     })
     hpWing._spark:SetShown(false)
     hpWing._flow = M.AttachBarLivingFlow(hpWing, hpWing._bar, {
-        reverse = true, period = 3.2, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
+        reverse = true, widthHint = wingW, heightHint = barH, period = 3.2, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
     })
+    -- 提案 #3 & #9：左翼外缘 OT / 高仇恨呼吸红光（不参与解锁包围盒扩张）
+    local hpOtGlow = hpWing:CreateTexture(nil, "BACKGROUND", nil, -8)
+    hpOtGlow:SetPoint("TOPLEFT", hpWing, "TOPLEFT", -8, 6)
+    hpOtGlow:SetPoint("BOTTOMRIGHT", hpWing, "BOTTOMRIGHT", 8, -6)
+    hpOtGlow:SetTexture(ST.TEX.SOFT_GLOW)
+    hpOtGlow:SetBlendMode("ADD")
+    hpOtGlow:SetVertexColor(1.00, 0.24, 0.28, 1)
+    hpOtGlow._kkMoverIgnore = true
+    hpOtGlow:Hide()
+    hpWing._otGlow = hpOtGlow
+    hpWing._otGlowAG = M.EnsurePulseAlpha(hpOtGlow, 0.24, 0.72, 1.15)
     f._hpWing = hpWing
 
     -- 2) 右翼正向主资源条
@@ -1919,8 +2233,19 @@ local function BuildCoreHUD()
     })
     ppWing._spark:SetShown(false)
     ppWing._flow = M.AttachBarLivingFlow(ppWing, ppWing._bar, {
-        reverse = false, period = 3.2, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
+        reverse = false, widthHint = wingW, heightHint = barH, period = 3.2, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
     })
+    -- 提案 #3：右翼有蓝职业低蓝(<=25%)温和青紫微脉动
+    local ppLowGlow = ppWing:CreateTexture(nil, "BACKGROUND", nil, -8)
+    ppLowGlow:SetPoint("TOPLEFT", ppWing, "TOPLEFT", -7, 5)
+    ppLowGlow:SetPoint("BOTTOMRIGHT", ppWing, "BOTTOMRIGHT", 7, -5)
+    ppLowGlow:SetTexture(ST.TEX.SOFT_GLOW)
+    ppLowGlow:SetBlendMode("ADD")
+    ppLowGlow:SetVertexColor(0.42, 0.66, 1.00, 1)
+    ppLowGlow._kkMoverIgnore = true
+    ppLowGlow:Hide()
+    ppWing._lowManaGlow = ppLowGlow
+    ppWing._lowManaAG = M.EnsurePulseAlpha(ppLowGlow, 0.18, 0.56, 1.65)
     f._ppWing = ppWing
 
     -- 3) 上方左翼极细挥砍/自动射击条（仅平砍/平射激活时显示，闲置自动收起不留空灰槽）
@@ -2017,16 +2342,28 @@ local function BuildCoreHUD()
     orb:SetFrameLevel(f:GetFrameLevel() + 10)
     orb:EnableMouse(false)
 
-    -- 球体背后柔和学派/职业色呼吸光晕（克制透明度，不参与解锁框体包围盒扩张）
+    -- 球体背后饱和学派/职业色呼吸光晕（不参与解锁框体包围盒扩张）
     local orbHalo = orb:CreateTexture(nil, "BACKGROUND", nil, -5)
-    orbHalo:SetSize(orbSz * 1.55, orbSz * 1.55)
+    orbHalo:SetSize(orbSz * 1.76, orbSz * 1.76)
     orbHalo:SetPoint("CENTER", orb, "CENTER", 0, 0)
     orbHalo:SetTexture(ST.TEX.SOFT_GLOW)
     orbHalo:SetBlendMode("ADD")
-    orbHalo:SetAlpha(0.14)
+    orbHalo:SetAlpha(0.24)
     orbHalo._kkMoverIgnore = true
     orb._halo = orbHalo
-    orb._haloAG = M.EnsurePulseAlpha(orbHalo, 0.08, 0.18, 2.4)
+    orb._haloAG = M.EnsurePulseAlpha(orbHalo, 0.18, 0.34, 2.4)
+
+    -- 提案 #1：休息指示器外环（主城/旅店星蓝呼吸微光环）
+    local restRing = orb:CreateTexture(nil, "BACKGROUND", nil, -4)
+    restRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -4, 4)
+    restRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 4, -4)
+    restRing:SetTexture(ST.TEX.CIRCLE_RING)
+    restRing:SetBlendMode("ADD")
+    restRing:SetVertexColor(0.48, 0.78, 1.00, 1)
+    restRing._kkMoverIgnore = true
+    restRing:Hide()
+    orb._restRing = restRing
+    orb._restRingAG = M.EnsurePulseAlpha(restRing, 0.22, 0.62, 2.8)
 
     local orbBg = orb:CreateTexture(nil, "BACKGROUND", nil, -2)
     orbBg:SetAllPoints()
@@ -2063,7 +2400,7 @@ local function BuildCoreHUD()
     orbFlash:Hide()
     orb._flash = orbFlash
 
-    -- 外围 C 端弧形计时条（原生 Cooldown Frame 零 OnUpdate 驱动）
+    -- 外围 C 端弧形施法进度条（原生 Cooldown Frame 零 OnUpdate 驱动）+ 伴随光晕环 + 末端珊瑚红延迟安全弧
     local cd = CreateFrame("Cooldown", nil, orb, "CooldownFrameTemplate")
     cd:SetPoint("TOPLEFT", orb, "TOPLEFT", -2, 2)
     cd:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 2, -2)
@@ -2075,6 +2412,54 @@ local function BuildCoreHUD()
     if cd.SetReverse then pcall(cd.SetReverse, cd, true) end
     cd:Hide()
     orb._cd = cd
+
+    local cdGlow = CreateFrame("Cooldown", nil, orb, "CooldownFrameTemplate")
+    cdGlow:SetPoint("TOPLEFT", orb, "TOPLEFT", -5, 5)
+    cdGlow:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 5, -5)
+    cdGlow:SetFrameLevel(orb:GetFrameLevel() + 1)
+    if cdGlow.SetSwipeTexture then pcall(cdGlow.SetSwipeTexture, cdGlow, ST.TEX.CIRCLE_ARC) end
+    if cdGlow.SetDrawEdge then pcall(cdGlow.SetDrawEdge, cdGlow, false) end
+    if cdGlow.SetDrawBling then pcall(cdGlow.SetDrawBling, cdGlow, false) end
+    if cdGlow.SetHideCountdownNumbers then pcall(cdGlow.SetHideCountdownNumbers, cdGlow, true) end
+    if cdGlow.SetReverse then pcall(cdGlow.SetReverse, cdGlow, true) end
+    cdGlow._kkMoverIgnore = true
+    cdGlow:Hide()
+    orb._cdGlow = cdGlow
+
+    local latCD = CreateFrame("Cooldown", nil, orb, "CooldownFrameTemplate")
+    latCD:SetPoint("TOPLEFT", orb, "TOPLEFT", -2, 2)
+    latCD:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 2, -2)
+    latCD:SetFrameLevel(orb:GetFrameLevel() + 3)
+    if latCD.SetSwipeTexture then pcall(latCD.SetSwipeTexture, latCD, ST.TEX.CIRCLE_RING) end
+    if latCD.SetDrawEdge then pcall(latCD.SetDrawEdge, latCD, false) end
+    if latCD.SetDrawBling then pcall(latCD.SetDrawBling, latCD, false) end
+    if latCD.SetHideCountdownNumbers then pcall(latCD.SetHideCountdownNumbers, latCD, true) end
+    latCD:Hide()
+    orb._latencyCD = latCD
+
+    -- 引导法术圆环刻度点（仅引导法术按跳数点亮）
+    local tickDots = {}
+    for ti = 1, 9 do
+        local td = orb:CreateTexture(nil, "OVERLAY", nil, 8)
+        td:SetSize(4, 4)
+        td:SetTexture(ST.TEX.CIRCLE_MASK)
+        td:SetVertexColor(1.00, 0.96, 0.84, 0.92)
+        td:Hide()
+        tickDots[ti] = td
+    end
+    orb._tickDots = tickDots
+
+    -- 施法打断短促水平抖动动画组（零 OnUpdate）
+    local shakeAG = orb:CreateAnimationGroup()
+    local sh1 = shakeAG:CreateAnimation("Translation")
+    sh1:SetOrder(1); sh1:SetOffset(-4, 0); sh1:SetDuration(0.04)
+    local sh2 = shakeAG:CreateAnimation("Translation")
+    sh2:SetOrder(2); sh2:SetOffset(8, 0); sh2:SetDuration(0.05)
+    local sh3 = shakeAG:CreateAnimation("Translation")
+    sh3:SetOrder(3); sh3:SetOffset(-6, 0); sh3:SetDuration(0.05)
+    local sh4 = shakeAG:CreateAnimation("Translation")
+    sh4:SetOrder(4); sh4:SetOffset(2, 0); sh4:SetDuration(0.04)
+    orb._shakeAG = shakeAG
 
     -- 保留兼容性字段（默认停播隐藏，彻底去除双层 ADD 纯白过爆环）
     local spinArc = orb:CreateTexture(nil, "OVERLAY", nil, 4)
@@ -2163,6 +2548,28 @@ local function BuildCoreHUD()
     bIcon:SetVertexColor(1.00, 0.90, 0.86, 1)
     badge:Hide()
     orb._combatIcon = badge
+
+    -- 提案 #1：右下角极简休息徽标（暗玻璃圆章 + 星蓝细环 + Zzz 矢量图标，与右上战斗剑徽对角呼应）
+    local rBadge = CreateFrame("Frame", nil, orb)
+    rBadge:SetSize(16, 16)
+    rBadge:SetPoint("CENTER", orb, "BOTTOMRIGHT", -2, 2)
+    rBadge:SetFrameLevel(orb:GetFrameLevel() + 12)
+    rBadge:EnableMouse(false)
+    local rDisc = rBadge:CreateTexture(nil, "ARTWORK", nil, 1)
+    rDisc:SetAllPoints(rBadge)
+    rDisc:SetTexture(ST.TEX.CIRCLE_MASK)
+    rDisc:SetVertexColor(0.05, 0.08, 0.14, 0.96)
+    local rRing = rBadge:CreateTexture(nil, "ARTWORK", nil, 2)
+    rRing:SetAllPoints(rBadge)
+    rRing:SetTexture(ST.TEX.CIRCLE_RING)
+    rRing:SetVertexColor(0.50, 0.80, 1.00, 0.94)
+    local rIcon = rBadge:CreateTexture(nil, "OVERLAY", nil, 3)
+    rIcon:SetSize(10, 10)
+    rIcon:SetPoint("CENTER", rBadge, "CENTER", 0, 0)
+    rIcon:SetTexture(ST.TEX.REST_ZZZ)
+    rIcon:SetVertexColor(0.76, 0.92, 1.00, 1)
+    rBadge:Hide()
+    orb._restBadge = rBadge
     f._orb = orb
 
     -- 7) 方案 A：圆球正上方常驻 BUFF 池 + 正下方增益 / 减益双行池（均含 +N 溢出折叠与脱战右键取消 Buff）
@@ -2347,8 +2754,14 @@ CH.CreateWingBar = CreateWingBar
 CH.ApplyWingStyle = ApplyWingStyle
 CH.UpdateOrbAmbientGlow = UpdateOrbAmbientGlow
 CH.UpdateOrbAppearance = UpdateOrbAppearance
+CH.UpdateRestedIndicator = UpdateRestedIndicator
+CH.UpdateThreatAndManaGlow = UpdateThreatAndManaGlow
 CH.UpdateIdleFade = UpdateIdleFade
 CH.SetOrbTimerArc = SetOrbTimerArc
+CH.SetOrbLatencyArc = SetOrbLatencyArc
+CH.SetOrbChannelTicks = SetOrbChannelTicks
+CH.PlayOrbDelayPulse = PlayOrbDelayPulse
+CH.PlayOrbCastFinish = PlayOrbCastFinish
 CH.SetCombatBadge = SetCombatBadge
 CH.SyncTopRightAuraDedupe = SyncTopRightAuraDedupe
 CH.UpdateCombatAuras = UpdateCombatAuras

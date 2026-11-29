@@ -37,6 +37,7 @@ local mountMod = F.RegisterModule("mountSpeedSwap", {
         swapTrinket = true,
         swapBoots = true,
         swapGloves = true,
+        swapToast = true,          -- 提案 #10：上马/下马自动换装在屏幕右中侧浮现 1.5s 极简装备图标轻回执
         announce = false,
     },
 })
@@ -126,6 +127,86 @@ local function IsPlayerMountedSafe()
     return false
 end
 
+local mountToastFrame = nil
+local mountToastGen = 0
+
+local function GetItemIconSafe(itemID)
+    if not itemID then return nil end
+    if _G.C_Item and _G.C_Item.GetItemIconByID then
+        local ok, ic = pcall(_G.C_Item.GetItemIconByID, itemID)
+        if ok and ic then return ic end
+    end
+    if _G.GetItemIcon then
+        local ok, ic = pcall(_G.GetItemIcon, itemID)
+        if ok and ic then return ic end
+    end
+    return nil
+end
+
+local function ShowMountSwapToast(itemIDs, label)
+    local ST = F.StyleTokens
+    if not (ST and itemIDs and #itemIDs > 0) then return end
+    if F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet() then return end
+    if not mountToastFrame then
+        local f = CreateFrame("Frame", "kkowoUI_MountSwapToast", _G.UIParent)
+        f:SetSize(148, 30)
+        f:SetPoint("RIGHT", _G.UIParent, "CENTER", 270, -40)
+        f:SetFrameStrata("MEDIUM")
+        f:SetFrameLevel(30)
+        f:EnableMouse(false)
+        local bg = f:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.05, 0.06, 0.09, 0.82)
+        ST.MaskTexture(f, bg, 8)
+        ST.ApplyRoundedBorder(f, 8, 0.28, 0.42, 0.56, 0.78, 5)
+        f._icons = {}
+        for i = 1, 3 do
+            local ic = f:CreateTexture(nil, "ARTWORK")
+            ic:SetSize(20, 20)
+            ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            ic:Hide()
+            f._icons[i] = ic
+        end
+        local txt = f:CreateFontString(nil, "OVERLAY")
+        ST.ApplyText(txt, 11, 0.94, 0.97, 1.00, 1)
+        txt:SetJustifyH("LEFT")
+        f._text = txt
+        f:Hide()
+        mountToastFrame = f
+    end
+    local shownIcons = 0
+    for i = 1, 3 do
+        local ic = mountToastFrame._icons[i]
+        local tex = itemIDs[i] and GetItemIconSafe(itemIDs[i]) or nil
+        if tex then
+            shownIcons = shownIcons + 1
+            ic:ClearAllPoints()
+            ic:SetPoint("LEFT", mountToastFrame, "LEFT", 7 + (shownIcons - 1) * 23, 0)
+            ic:SetTexture(tex)
+            ic:Show()
+        else
+            ic:Hide()
+        end
+    end
+    mountToastFrame._text:ClearAllPoints()
+    mountToastFrame._text:SetPoint("LEFT", mountToastFrame, "LEFT", 10 + shownIcons * 23, 0)
+    mountToastFrame._text:SetText(label or "提速装已切")
+    local tw = mountToastFrame._text.GetStringWidth and F.PlainNumber(mountToastFrame._text:GetStringWidth(), 64) or 64
+    mountToastFrame:SetWidth(20 + shownIcons * 23 + math_floor(tw + 0.5))
+    mountToastFrame:SetAlpha(0)
+    mountToastFrame:Show()
+    F.Theme.FadeTo(mountToastFrame, 1, 0.14, false)
+    mountToastGen = mountToastGen + 1
+    local gen = mountToastGen
+    C_Timer.After(1.5, function()
+        if mountToastGen == gen and mountToastFrame and mountToastFrame:IsShown() then
+            F.Theme.FadeTo(mountToastFrame, 0, 0.26, true)
+        end
+    end)
+    return mountToastFrame
+end
+mountMod.ShowMountSwapToast = ShowMountSwapToast
+
 local function EquipSpeedGearNow()
     if not mountMod._active then return false end
     if InCombatLockdown and InCombatLockdown() then
@@ -138,6 +219,7 @@ local function EquipSpeedGearNow()
     local saved = GetSavedSwapTable()
     if not saved then return false end
     local changed = 0
+    local swappedIDs = {}
 
     if db.swapTrinket ~= false then
         local eq13 = GetSlotItemInfo(13)
@@ -149,6 +231,7 @@ local function EquipSpeedGearNow()
                     if eq14 and not saved[SLOT_TRINKET2] then saved[SLOT_TRINKET2] = eq14 end
                     if EquipBagItemToSlot(bag, slot, SLOT_TRINKET2) then
                         changed = changed + 1
+                        swappedIDs[#swappedIDs + 1] = tid
                     end
                     break
                 end
@@ -159,11 +242,12 @@ local function EquipSpeedGearNow()
     if db.swapBoots ~= false then
         local eqID, eqEnch = GetSlotItemInfo(SLOT_FEET)
         if eqEnch ~= ENCHANT_MITHRIL_SPURS then
-            local bag, slot = FindBagItem(function(_, ench) return ench == ENCHANT_MITHRIL_SPURS end)
+            local bag, slot, foundID = FindBagItem(function(_, ench) return ench == ENCHANT_MITHRIL_SPURS end)
             if bag then
                 if eqID and not saved[SLOT_FEET] then saved[SLOT_FEET] = eqID end
                 if EquipBagItemToSlot(bag, slot, SLOT_FEET) then
                     changed = changed + 1
+                    if foundID then swappedIDs[#swappedIDs + 1] = foundID end
                 end
             end
         end
@@ -172,18 +256,24 @@ local function EquipSpeedGearNow()
     if db.swapGloves ~= false then
         local eqID, eqEnch = GetSlotItemInfo(SLOT_HANDS)
         if eqEnch ~= ENCHANT_RIDING_GLOVES then
-            local bag, slot = FindBagItem(function(_, ench) return ench == ENCHANT_RIDING_GLOVES end)
+            local bag, slot, foundID = FindBagItem(function(_, ench) return ench == ENCHANT_RIDING_GLOVES end)
             if bag then
                 if eqID and not saved[SLOT_HANDS] then saved[SLOT_HANDS] = eqID end
                 if EquipBagItemToSlot(bag, slot, SLOT_HANDS) then
                     changed = changed + 1
+                    if foundID then swappedIDs[#swappedIDs + 1] = foundID end
                 end
             end
         end
     end
 
-    if changed > 0 and db.announce == true then
-        F.Print(string_format("上马已自动换上 %d 件提速装。", changed))
+    if changed > 0 then
+        if db.swapToast ~= false then
+            ShowMountSwapToast(swappedIDs, "提速装已切")
+        end
+        if db.announce == true then
+            F.Print(string_format("上马已自动换上 %d 件提速装。", changed))
+        end
     end
     return changed > 0
 end
@@ -196,6 +286,7 @@ local function RestoreNormalGearNow()
     local saved = F.charDB and F.charDB.mountSwapSaved
     if type(saved) ~= "table" then return false end
     local restored = 0
+    local restoredIDs = {}
     for _, invSlot in ipairs({ SLOT_TRINKET2, SLOT_FEET, SLOT_HANDS }) do
         local origID = saved[invSlot]
         if type(origID) == "number" and origID > 0 then
@@ -204,13 +295,20 @@ local function RestoreNormalGearNow()
                 local bag, slot = FindBagItem(function(id) return id == origID end)
                 if bag and EquipBagItemToSlot(bag, slot, invSlot) then
                     restored = restored + 1
+                    restoredIDs[#restoredIDs + 1] = origID
                 end
             end
             saved[invSlot] = nil
         end
     end
-    if restored > 0 and mountMod._active and mountMod:GetDB().announce == true then
-        F.Print(string_format("下马已自动换回 %d 件原装备。", restored))
+    if restored > 0 and mountMod._active then
+        local db = mountMod:GetDB()
+        if db.swapToast ~= false then
+            ShowMountSwapToast(restoredIDs, "战斗装已还原")
+        end
+        if db.announce == true then
+            F.Print(string_format("下马已自动换回 %d 件原装备。", restored))
+        end
     end
     return restored > 0
 end
@@ -280,11 +378,17 @@ function mountMod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
+        text = "换装图标轻回执",
+        tooltip = "上马/下马切换装备时在屏幕右中侧浮现 1.5s 暗玻璃装备图标提示，告别聊天刷屏。",
+        getValue = function() return db.swapToast ~= false end,
+        setValue = function(v) db.swapToast = v == true end,
+    }, {
+        type = "toggle",
         text = "换装聊天提示",
         tooltip = "每次上马/下马换装时在聊天框输出简短确认（默认关闭保持安静）。",
         getValue = function() return db.announce == true end,
         setValue = function(v) db.announce = v == true end,
-    }, blank)
+    })
     y = y - h
     return y
 end

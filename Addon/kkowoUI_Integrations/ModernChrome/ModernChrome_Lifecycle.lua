@@ -63,6 +63,7 @@ function mod:OnDisable()
     if RestoreQuestieTownsfolkDedup then pcall(RestoreQuestieTownsfolkDedup) end
     if RestoreResourceBarsStyle then pcall(RestoreResourceBarsStyle, false) end
     pcall(windowPolish.ApplyCombatSoundMute)
+    if MC.SkinModernPopups then pcall(MC.SkinModernPopups) end
     RefreshAllModernHUD()
     RefreshAllCharacterBars()
 end
@@ -92,6 +93,7 @@ function mod:OnEnable()
     SetupCharacterBars()
     SetupFriendsHook()
     HookTrainerFrameIfReady()
+    if MC.SkinModernPopups then pcall(MC.SkinModernPopups) end
     RefreshAllModernHUD()
     self:RegisterEvent("TRAINER_SHOW", function()
         HookTrainerFrameIfReady()
@@ -373,6 +375,18 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
                 RefreshWorldRefreshBanner()
             end,
         })
+        y = y - h
+
+        _, h = W:DualRow(parent, y, {
+            type = "toggle",
+            text = "系统弹窗暗玻璃美化",
+            tooltip = "将摧毁/绑定确认、就位确认等暴雪残留弹窗统一为 0.80 暗玻璃与 1px 像素圆角。",
+            getValue = function() return db.skinPopups ~= false end,
+            setValue = function(v)
+                db.skinPopups = v == true
+                if MC.SkinModernPopups then pcall(MC.SkinModernPopups) end
+            end,
+        }, blank)
         y = y - h
 
         local function buildAdv(w, p, curY, blk)

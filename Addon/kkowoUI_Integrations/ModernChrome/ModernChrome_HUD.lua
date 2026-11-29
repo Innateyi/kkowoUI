@@ -1434,6 +1434,151 @@ local function RefreshHDPetHappiness()
 end
 
 
+----------------------------------------------------------------------
+--  7b) 提案 #7：暴雪高频残留弹窗轻量暗玻璃接管（StaticPopup1~4 + ReadyCheckFrame）
+--      • 复用 StyleTokens 0.80 暗玻璃与 1px 像素圆角，严禁改写安全按钮属性（零 taint）
+--      • 关闭 skinPopups 开关或停用模块时瞬间无损还原原生框体贴图
+----------------------------------------------------------------------
+local popupSkins = setmetatable({}, { __mode = "k" })
+local popupHooked = setmetatable({}, { __mode = "k" })
+local popupBtnHooked = setmetatable({}, { __mode = "k" })
+
+local function SkinPopupButton(btn, active)
+    if not btn or (btn.IsForbidden and btn:IsForbidden()) then return end
+    local ST = F.StyleTokens
+    if not ST then return end
+    local sk = popupSkins[btn]
+    if not active then
+        if sk then sk:Hide() end
+        for _, k in ipairs({ "Left", "Middle", "Right" }) do
+            if btn[k] and btn[k].SetAlpha then pcall(btn[k].SetAlpha, btn[k], 1) end
+        end
+        return
+    end
+    for _, k in ipairs({ "Left", "Middle", "Right" }) do
+        if btn[k] and btn[k].SetAlpha then pcall(btn[k].SetAlpha, btn[k], 0) end
+    end
+    if btn.GetNormalTexture then
+        local nt = btn:GetNormalTexture()
+        if nt and nt.SetAlpha then pcall(nt.SetAlpha, nt, 0) end
+    end
+    if not sk then
+        sk = CreateFrame("Frame", nil, btn)
+        sk:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
+        sk:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+        sk:SetFrameLevel(math_max(0, btn:GetFrameLevel() - 1))
+        sk:EnableMouse(false)
+        local bg = sk:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.11, 0.13, 0.18, 0.88)
+        ST.MaskTexture(sk, bg, 5)
+        ST.ApplyRoundedBorder(sk, 5, 0.28, 0.34, 0.44, 0.78, 3)
+        sk._bg = bg
+        popupSkins[btn] = sk
+    end
+    sk:Show()
+    if not popupBtnHooked[btn] and btn.HookScript then
+        popupBtnHooked[btn] = true
+        btn:HookScript("OnEnter", function()
+            if sk and sk:IsShown() then
+                local ar, ag, ab = F.Theme.GetAccent()
+                sk._bg:SetColorTexture(ar * 0.28 + 0.10, ag * 0.28 + 0.12, ab * 0.28 + 0.16, 0.94)
+            end
+        end)
+        btn:HookScript("OnLeave", function()
+            if sk and sk:IsShown() then
+                sk._bg:SetColorTexture(0.11, 0.13, 0.18, 0.88)
+            end
+        end)
+    end
+end
+
+local function ApplyPopupGlass(frame, active, btns)
+    if not frame or (frame.IsForbidden and frame:IsForbidden()) then return end
+    local ST = F.StyleTokens
+    if not ST then return end
+    local ov = popupSkins[frame]
+    if not active then
+        if ov then ov:Hide() end
+        if frame.Border and frame.Border.SetAlpha then pcall(frame.Border.SetAlpha, frame.Border, 1) end
+        if frame.BG and frame.BG.SetAlpha then pcall(frame.BG.SetAlpha, frame.BG, 1) end
+        if frame.NineSlice and frame.NineSlice.SetAlpha then pcall(frame.NineSlice.SetAlpha, frame.NineSlice, 1) end
+        for _, reg in ipairs({ frame:GetRegions() }) do
+            if reg and reg._kkPopupMuted and reg.SetAlpha then
+                reg._kkPopupMuted = nil
+                pcall(reg.SetAlpha, reg, 1)
+            end
+        end
+        if btns then
+            for _, b in ipairs(btns) do SkinPopupButton(b, false) end
+        end
+        return
+    end
+    if frame.Border and frame.Border.SetAlpha then pcall(frame.Border.SetAlpha, frame.Border, 0) end
+    if frame.BG and frame.BG.SetAlpha then pcall(frame.BG.SetAlpha, frame.BG, 0) end
+    if frame.NineSlice and frame.NineSlice.SetAlpha then pcall(frame.NineSlice.SetAlpha, frame.NineSlice, 0) end
+    for _, reg in ipairs({ frame:GetRegions() }) do
+        if reg and reg.IsObjectType and reg:IsObjectType("Texture") and reg.SetAlpha then
+            local nm = reg.GetName and F.PlainString(reg:GetName(), "") or ""
+            local isIcon = nm:find("AlertIcon", 1, true) or nm:find("Portrait", 1, true)
+            if not isIcon then
+                reg._kkPopupMuted = true
+                pcall(reg.SetAlpha, reg, 0)
+            end
+        end
+    end
+    if not ov then
+        ov = CreateFrame("Frame", nil, frame)
+        ov:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -2)
+        ov:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
+        ov:SetFrameLevel(math_max(0, frame:GetFrameLevel() - 1))
+        ov:EnableMouse(false)
+        local bg = ov:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.05, 0.06, 0.09, 0.84)
+        ST.MaskTexture(ov, bg, 8)
+        ST.ApplyRoundedBorder(ov, 8, 0.28, 0.34, 0.44, 0.80, 4)
+        ov._bg = bg
+        popupSkins[frame] = ov
+    end
+    ov:Show()
+    if btns then
+        for _, b in ipairs(btns) do SkinPopupButton(b, true) end
+    end
+end
+
+local function SkinModernPopups()
+    local db = mod:GetDB()
+    local active = mod._active == true and db.skinPopups ~= false
+    for i = 1, 4 do
+        local sp = _G["StaticPopup" .. i]
+        if sp then
+            local btns = { sp.button1 or _G["StaticPopup" .. i .. "Button1"], sp.button2 or _G["StaticPopup" .. i .. "Button2"], sp.button3 or _G["StaticPopup" .. i .. "Button3"] }
+            if not popupHooked[sp] and sp.HookScript then
+                popupHooked[sp] = true
+                sp:HookScript("OnShow", function(self)
+                    local cur = mod._active == true and mod:GetDB().skinPopups ~= false
+                    ApplyPopupGlass(self, cur, btns)
+                end)
+            end
+            ApplyPopupGlass(sp, active, btns)
+        end
+    end
+    local rcf = _G.ReadyCheckFrame
+    if rcf then
+        local rBtns = { _G.ReadyCheckFrameYesButton, _G.ReadyCheckFrameNoButton }
+        if not popupHooked[rcf] and rcf.HookScript then
+            popupHooked[rcf] = true
+            rcf:HookScript("OnShow", function(self)
+                local cur = mod._active == true and mod:GetDB().skinPopups ~= false
+                ApplyPopupGlass(self, cur, rBtns)
+            end)
+        end
+        ApplyPopupGlass(rcf, active, rBtns)
+    end
+end
+
+MC.SkinModernPopups = SkinModernPopups
 MC.ApplyUnifiedResourceBars = ApplyUnifiedResourceBars
 MC.RestoreResourceBarsStyle = RestoreResourceBarsStyle
 MC.swingGuard = swingGuard

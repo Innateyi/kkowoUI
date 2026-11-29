@@ -2,6 +2,8 @@
 --  kkowoUI — Modules/TestHarness.lua
 --  游戏内全场景与边界条件验收框架（命令：/kktest）
 --    • /kktest ui       — 强制展示全部条类、背景框体、呼吸条、宠物/目标框体与经验条衔接
+--    • /kktest orb      — 演示双翼施法光环（延迟弧/打断抖动）、休息星光 Zzz、OT/低蓝与宠物警示
+--    • /kktest qol      — 演示卖灰暗玻璃轻提示、坐骑换装图标提示、弹窗暗玻璃、聊天卡与 OpenMap 状态
 --    • /kktest unlock   — 模拟进出 EUI 解锁模式，核验宠物框体 1:1 尺寸与零演示动画残留
 --    • /kktest scene <city|world|dungeon|combat> — 主城 / 野外 / 副本专项 / 高压战斗压测
 --    • /kktest edge     — 超长名、0/满/溢出数值、满级经验条、宠物瞬隐、4 档极端 UI 缩放校验
@@ -139,10 +141,14 @@ function TH.Reset(silent)
     local ch = F._CoreHUD
     if ch then
         ch._kkTestForcePreview = nil
-        if ch.UpdateTopTargetHUD then pcall(ch.UpdateTopTargetHUD) end
+        if ch.SetOrbTimerArc then pcall(ch.SetOrbTimerArc, nil, nil) end
+        if ch.UpdateTopTargetHUD then pcall(ch.UpdateTopTargetHUD, true, false) end
         if ch.UpdateTargetOfTarget then pcall(ch.UpdateTargetOfTarget) end
-        if ch.UpdatePetFrame then pcall(ch.UpdatePetFrame) end
-        if ch.UpdateWingFrame then pcall(ch.UpdateWingFrame) end
+        if ch.UpdatePetHUD then pcall(ch.UpdatePetHUD, true) end
+        if ch.RefreshOrbVisual then pcall(ch.RefreshOrbVisual) end
+        if ch.UpdateRestedIndicator then pcall(ch.UpdateRestedIndicator, true) end
+        if ch.UpdateThreatAndManaGlow then pcall(ch.UpdateThreatAndManaGlow) end
+        if ch.SyncRangeFadeTicker then pcall(ch.SyncRangeFadeTicker) end
     end
 
     local xp = F.Modules and F.Modules.Get and F.Modules.Get("xpBar")
@@ -171,20 +177,22 @@ function TH.RunUI()
     local ch = F._CoreHUD
     if ch then
         ch._kkTestForcePreview = true
-        if ch.wingFrame and ch.wingFrame.Show then
-            pcall(ch.wingFrame.Show, ch.wingFrame)
-            if ch.wingFrame.SetAlpha then pcall(ch.wingFrame.SetAlpha, ch.wingFrame, 1) end
+        if ch.coreFrame and ch.coreFrame.Show then
+            pcall(ch.coreFrame.Show, ch.coreFrame)
+            if ch.coreFrame.SetAlpha then pcall(ch.coreFrame.SetAlpha, ch.coreFrame, 1) end
             shownList[#shownList + 1] = "双翼血蓝条+职业图标球"
         end
-        if ch.targetFrame and ch.targetFrame.Show then
-            pcall(ch.targetFrame.Show, ch.targetFrame)
-            if ch.targetFrame.SetAlpha then pcall(ch.targetFrame.SetAlpha, ch.targetFrame, 1) end
-            if ch.targetFrame._hpText then pcall(ch.targetFrame._hpText.SetText, ch.targetFrame._hpText, "4,514") end
-            if ch.targetFrame._hpPctText then pcall(ch.targetFrame._hpPctText.SetText, ch.targetFrame._hpPctText, "84%") end
-            if ch.targetFrame._nameText then pcall(ch.targetFrame._nameText.SetText, ch.targetFrame._nameText, "训练假人（目标对齐预览）") end
-            if ch.targetFrame._totBar and ch.targetFrame._totBar.Show then
-                pcall(ch.targetFrame._totBar.Show, ch.targetFrame._totBar)
-                if ch.targetFrame._totName then pcall(ch.targetFrame._totName.SetText, ch.targetFrame._totName, "▸ 自己") end
+        if ch.topTargetFrame and ch.topTargetFrame.Show then
+            pcall(ch.topTargetFrame.Show, ch.topTargetFrame)
+            if ch.topTargetFrame.SetAlpha then pcall(ch.topTargetFrame.SetAlpha, ch.topTargetFrame, 1) end
+            if ch.topTargetFrame._hpText then pcall(ch.topTargetFrame._hpText.SetText, ch.topTargetFrame._hpText, "4,514") end
+            if ch.topTargetFrame._hpPctText then pcall(ch.topTargetFrame._hpPctText.SetText, ch.topTargetFrame._hpPctText, "84%") end
+            if ch.topTargetFrame._nameText then pcall(ch.topTargetFrame._nameText.SetText, ch.topTargetFrame._nameText, "训练假人（目标对齐预览）") end
+            if ch.topTargetFrame._totBar and ch.topTargetFrame._totBar.Show then
+                pcall(ch.topTargetFrame._totBar.Show, ch.topTargetFrame._totBar)
+                if ch.topTargetFrame._totBar._nameText then
+                    pcall(ch.topTargetFrame._totBar._nameText.SetText, ch.topTargetFrame._totBar._nameText, "自己")
+                end
                 if ch.UpdateTargetAuraWidth then pcall(ch.UpdateTargetAuraWidth, true) end
             end
             shownList[#shownList + 1] = "目标条(居中血量/右侧%)+ToT右下胶囊"
@@ -392,8 +400,8 @@ local function RunSceneCombat()
         local wave = 50 + 45 * math_sin(ticks * 0.45)
         breath.StatusBar:SetValue(wave)
         breath.Text:SetText(string_format("高压压测 %d/80 · %.0f%%", ticks, wave))
-        if ch and ch.targetFrame and ch.targetFrame._hpText then
-            pcall(ch.targetFrame._hpText.SetText, ch.targetFrame._hpText, tostring(math_floor(wave * 60)))
+        if ch and ch.topTargetFrame and ch.topTargetFrame._hpText then
+            pcall(ch.topTargetFrame._hpText.SetText, ch.topTargetFrame._hpText, tostring(math_floor(wave * 60)))
         end
         if ticks % 20 == 0 and wp and wp.PopProcFloatText then
             pcall(wp.PopProcFloatText, "灼热武器", "fire", "+42")
@@ -487,8 +495,8 @@ function TH.RunEdge()
     -- 4) 满级无经验条 / 宠物瞬隐保护（调用更新不报错）
     local ch = F._CoreHUD
     local petCallOK = true
-    if ch and ch.UpdatePetFrame then
-        petCallOK = pcall(ch.UpdatePetFrame) == true
+    if ch and ch.UpdatePetHUD then
+        petCallOK = pcall(ch.UpdatePetHUD, false) == true
     end
     Check("宠物切换零报错", petCallOK)
 
@@ -507,6 +515,93 @@ function TH.RunEdge()
     return fail == 0
 end
 
+----------------------------------------------------------------------
+--  /kktest orb：演示双翼施法星环（延迟安全弧/打断抖动）、休息星光 Zzz、OT/低蓝与宠物警示
+----------------------------------------------------------------------
+function TH.RunOrb()
+    TH.Reset(true)
+    state.activeMode = "orb"
+    local ch = F._CoreHUD
+    local tested = {}
+    if ch and ch.coreFrame and ch.coreFrame._orb then
+        local orb = ch.coreFrame._orb
+        if ch.coreFrame.Show then pcall(ch.coreFrame.Show, ch.coreFrame) end
+        if ch.coreFrame.SetAlpha then pcall(ch.coreFrame.SetAlpha, ch.coreFrame, 1) end
+        -- 1) 演示 2.5s 火焰施法光环 + 0.25s 珊瑚红延迟安全弧
+        if ch.SetOrbTimerArc then
+            pcall(ch.SetOrbTimerArc, GetTime(), 2.5, 1.00, 0.43, 0.11, {
+                isCast = true,
+                isChannel = false,
+                latency = 0.25,
+                spellID = 133,
+            })
+            tested[#tested + 1] = "施法星环+延迟弧"
+        end
+        -- 2) 演示休息星光外环 + Zzz 徽章
+        if orb._restRing and orb._restRing.Show then
+            pcall(orb._restRing.Show, orb._restRing)
+            if orb._restBadge and orb._restBadge.Show then pcall(orb._restBadge.Show, orb._restBadge) end
+            tested[#tested + 1] = "休息星光Zzz"
+        end
+        -- 3) 演示左翼 OT 预警 + 右翼低蓝微脉冲
+        if ch.coreFrame._hpWing and ch.coreFrame._hpWing._otGlow then
+            pcall(ch.coreFrame._hpWing._otGlow.Show, ch.coreFrame._hpWing._otGlow)
+            tested[#tested + 1] = "左翼OT警示"
+        end
+        if ch.coreFrame._ppWing and ch.coreFrame._ppWing._lowManaGlow then
+            pcall(ch.coreFrame._ppWing._lowManaGlow.Show, ch.coreFrame._ppWing._lowManaGlow)
+            tested[#tested + 1] = "右翼低蓝脉冲"
+        end
+        -- 4) 0.8s 后触发打退回弹，1.6s 后触发打断红闪+微抖
+        AddTicker(0.8, function()
+            if state.activeMode ~= "orb" then return end
+            if ch.PlayOrbDelayPulse then pcall(ch.PlayOrbDelayPulse) end
+        end, 1)
+        AddTicker(1.6, function()
+            if state.activeMode ~= "orb" then return end
+            if ch.PlayOrbCastFinish then pcall(ch.PlayOrbCastFinish, "interrupt") end
+        end, 1)
+    end
+    ShowBanner("|cff5fd3a6/kktest orb|r 双翼施法光环/休息星光/OT/低蓝预览中 — /kktest reset 恢复")
+    F.Print("|cff5fd3a6[/kktest orb]|r 已演示：" .. table_concat(tested, " · ") .. "（0.8s 打退脉冲 → 1.6s 打断红闪抖动）。")
+    state.lastReport = { mode = "orb", count = #tested }
+    return #tested >= 1
+end
+
+----------------------------------------------------------------------
+--  /kktest qol：演示卖灰/换装暗玻璃轻提示、弹窗暗玻璃、聊天卡与外部插件状态
+----------------------------------------------------------------------
+function TH.RunQoL()
+    TH.Reset(true)
+    state.activeMode = "qol"
+    local notes = {}
+    local bagMod = F.Modules and F.Modules.Get and F.Modules.Get("bagUtility")
+    if bagMod and bagMod.ShowVendorGlassToast then
+        pcall(bagMod.ShowVendorGlassToast, 12, 34560, 12800, false)
+        notes[#notes + 1] = "卖灰修装玻璃胶囊"
+    end
+    local mountMod = F.Modules and F.Modules.Get and F.Modules.Get("mountSpeedSwap")
+    if mountMod and mountMod.ShowMountSwapToast then
+        pcall(mountMod.ShowMountSwapToast, { 11122 }, "提速装已切")
+        notes[#notes + 1] = "坐骑换装图标提示"
+    end
+    local mc = F._MC
+    if mc and mc.SkinModernPopups then
+        pcall(mc.SkinModernPopups)
+        notes[#notes + 1] = "弹窗暗玻璃接管"
+    end
+    local cb = F.Modules and F.Modules.Get and F.Modules.Get("chatBar")
+    if cb and cb.GetDB then
+        notes[#notes + 1] = "聊天模式=" .. tostring(cb:GetDB().dockMode or "card")
+    end
+    notes[#notes + 1] = "OpenMapAPI=" .. ((type(_G.OpenMapAPI) == "table") and "已接入" or "未加载")
+    notes[#notes + 1] = "ForeverFishing=" .. (F.IsAddOnLoaded("ForeverFishing") and "已加载" or "未加载")
+    ShowBanner("|cff5fd3a6/kktest qol|r QoL 轻提示与联动状态预览中")
+    F.Print("|cff5fd3a6[/kktest qol]|r " .. table_concat(notes, " · "))
+    state.lastReport = { mode = "qol", count = #notes }
+    return #notes >= 4
+end
+
 function TH.GetLastReport()
     return state.lastReport
 end
@@ -514,6 +609,8 @@ end
 local function PrintUsage()
     F.Print("游戏内测试框架 /kktest 用法：")
     _G.print("  /kktest ui — 强显全部条类/呼吸条/宠物/目标/经验条，肉眼核对对齐与动效")
+    _G.print("  /kktest orb — 演示双翼施法星环/延迟弧/打断抖动/休息星光Zzz/OT与低蓝预警")
+    _G.print("  /kktest qol — 演示卖灰修装/坐骑换装暗玻璃提示、弹窗接管、聊天卡与 OpenMap 状态")
     _G.print("  /kktest unlock [on|off] — 模拟进出解锁模式，核验宠物 1:1 尺寸与零演示动画")
     _G.print("  /kktest scene <city|world|dungeon|combat> — 主城 / 野外 / 副本专项 / 高压战斗压测")
     _G.print("  /kktest edge — 超长名、0/满/溢出数值、满级经验条、宠物瞬隐与 4 档极端缩放校验")
@@ -526,6 +623,10 @@ function TH.HandleSlash(msg)
     cmd = (cmd or ""):lower()
     if cmd == "ui" then
         return TH.RunUI()
+    elseif cmd == "orb" then
+        return TH.RunOrb()
+    elseif cmd == "qol" then
+        return TH.RunQoL()
     elseif cmd == "unlock" then
         return TH.RunUnlock(rest)
     elseif cmd == "scene" then

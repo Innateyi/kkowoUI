@@ -321,13 +321,18 @@ local function ApplyClassIcon(tex, style)
     if not tex then return end
     local classToken = F.GetPlayerClass()
     local chosen = style or "glyph"
-    -- 默认「简约徽印」使用 kkowoUI_Media 自绘 256×256 高清矢量感单色职业徽标 + 动态职业色着色，任意缩放无锯齿无串色
+    -- 默认「炫彩徽印」使用 kkowoUI_Media 全彩重绘 256×256 高清卡通矢量职业徽标，原生全彩渲染无锯齿无串色
     local ST = F.StyleTokens
     if chosen == "glyph" and ST and type(ST.GetClassIcon) == "function" then
-        tex:SetTexture(ST.GetClassIcon(classToken))
+        local iconPath = ST.GetClassIcon(classToken)
+        tex:SetTexture(iconPath)
         tex:SetTexCoord(0, 1, 0, 1)
-        local _, _, _, r2, g2, b2 = ST.GetClassGradient(classToken)
-        tex:SetVertexColor(r2 or 1, g2 or 1, b2 or 1, 1)
+        if iconPath == ST.TEX.LOGO_FLAT then
+            local _, _, _, r2, g2, b2 = ST.GetClassGradient(classToken)
+            tex:SetVertexColor(r2 or 1, g2 or 1, b2 or 1, 1)
+        else
+            tex:SetVertexColor(1, 1, 1, 1)
+        end
         if tex.SetSnapToPixelGrid then pcall(tex.SetSnapToPixelGrid, tex, false) end
         return
     end

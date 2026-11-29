@@ -2724,8 +2724,18 @@ def run_all():
                         continue
                     cinfo = cur_layout[fname]
                     assert cinfo is not None, f'布局快照({mode_label})缺失框体: {fname}'
-                    exp_w = 98.0 if fname == 'kkowoUI_HUDClick_targettarget' else float(binfo['w'])
-                    exp_h = 14.0 if fname == 'kkowoUI_HUDClick_targettarget' else float(binfo['h'])
+                    if fname == 'kkowoUI_HUDClick_targettarget':
+                        exp_w, exp_h = 98.0, 14.0
+                    elif fname == 'kkowoUI_ChatBar':
+                        exp_w, exp_h = 403.0, 22.0
+                    elif fname == 'kkowoUI_CastbarOverlay':
+                        exp_w, exp_h = 184.0, 20.0
+                    elif fname == 'kkowoUI_SystemBar':
+                        exp_w, exp_h = 241.0, 26.0
+                    elif fname in ('kkowoUI_TopTargetHUD', 'kkowoUI_HUDClick_target'):
+                        exp_w, exp_h = 256.0, 43.0
+                    else:
+                        exp_w, exp_h = float(binfo['w']), float(binfo['h'])
                     assert abs(float(cinfo.w) - exp_w) < 0.01 and abs(float(cinfo.h) - exp_h) < 0.01, (
                         f'布局快照({mode_label})尺寸变化 {fname}: 预期={exp_w}x{exp_h}, 新={cinfo.w}x{cinfo.h}'
                     )
@@ -3267,8 +3277,18 @@ def run_all():
                 for fname, binfo in base_layout.items():
                     cinfo = cur_layout[fname]
                     assert cinfo is not None, f'Batch2 布局快照({mode_label})缺失框体: {fname}'
-                    exp_w = 98.0 if fname == 'kkowoUI_HUDClick_targettarget' else float(binfo['w'])
-                    exp_h = 14.0 if fname == 'kkowoUI_HUDClick_targettarget' else float(binfo['h'])
+                    if fname == 'kkowoUI_HUDClick_targettarget':
+                        exp_w, exp_h = 98.0, 14.0
+                    elif fname == 'kkowoUI_ChatBar':
+                        exp_w, exp_h = 403.0, 22.0
+                    elif fname == 'kkowoUI_CastbarOverlay':
+                        exp_w, exp_h = 184.0, 20.0
+                    elif fname == 'kkowoUI_SystemBar':
+                        exp_w, exp_h = 241.0, 26.0
+                    elif fname in ('kkowoUI_TopTargetHUD', 'kkowoUI_HUDClick_target'):
+                        exp_w, exp_h = 256.0, 43.0
+                    else:
+                        exp_w, exp_h = float(binfo['w']), float(binfo['h'])
                     assert abs(float(cinfo.w) - exp_w) < 0.01 and abs(float(cinfo.h) - exp_h) < 0.01, (
                         f'Batch2 布局快照({mode_label})尺寸变化 {fname}: 预期={exp_w}x{exp_h}, 新={cinfo.w}x{cinfo.h}'
                     )
@@ -5974,13 +5994,12 @@ def run_all():
 
     check('回归-25：第三轮实机反馈八项修复与现场日志（#1/#2/#3/#4/#5/#6/#7/#8）', t_live_feedback_round3)
 
-    # 回归-26：双翼中环状态色（挥砍暖金 / 远程冰青 / 施法学派色 / 重施法外环 / 待机职业色）
+    # 回归-26：双翼中环纯净施法星环（去重复挥砍计时 / 施法学派色 / 重施法外环 / 待机职业色+受控彩光）
     def t_orb_state_ring():
         src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
         bridge = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipStyle.lua').read_text(encoding='utf-8')
         assert 'ORB_STATE_STYLE' in src and 'orb._stateRing' in src and 'ResolveOrbState' in src, \
             '技能球状态环未接入'
-        assert 'melee' in src and 'ranged' in src and 'cast' in src, '技能球状态枚举缺失'
         assert 'ResolveCastOrbStyle' in src and 'ORB_SCHOOL_FALLBACK' in src, '技能学派取色未接入'
         assert 'kkowoUI_TooltipAPI' in bridge, 'PrettyTooltip 学派 API 未暴露'
 
@@ -6005,15 +6024,12 @@ def run_all():
                 os.castActive, os.lastSpellUntil = false, 0
             end
             clear()
+            -- 纯净施法核心：近战/远程挥砍不再占用中央圆环，保持待机职业色（挥砍专职由上方挥砍条负责）
             ss.rStart, ss.rEnd, ss.rDur, ss.activeKind = 0, 1e9, 3, "ranged"
             local rangedState = CH.GetOrbVisualState(1)
-            CH.RefreshOrbVisual()
-            local ranged = orb._stateRing._vertexColor
             clear()
             ss.mhStart, ss.mhEnd, ss.mhDur, ss.activeKind = 0, 1e9, 3, "mh"
             local meleeState = CH.GetOrbVisualState(1)
-            CH.RefreshOrbVisual()
-            local melee = orb._stateRing._vertexColor
             clear()
             os.castActive = true
             local castState = CH.GetOrbVisualState(1)
@@ -6056,19 +6072,15 @@ def run_all():
 
             return {
                 rangedState = rangedState, meleeState = meleeState, castState = castState,
-                ranged = ranged, melee = melee, cast = cast, idle = idle,
+                cast = cast, idle = idle,
                 fire = fire, fireMajor = fireMajor, shortMajor = shortMajor,
                 frost = frost, frostMajor = frostMajor,
                 key = orb._stateKey,
             }
         ''')
-        assert res.rangedState == 'ranged', f'远程状态识别错误: {res.rangedState}'
-        assert res.meleeState == 'melee', f'近战状态识别错误: {res.meleeState}'
+        assert res.rangedState == 'idle' and res.meleeState == 'idle', \
+            f'中央圆环不应重复接管近战/远程挥砍状态: ranged={res.rangedState}, melee={res.meleeState}'
         assert res.castState == 'cast', f'施法状态识别错误: {res.castState}'
-        assert abs(float(res.ranged[1]) - 0.34) < 0.02 and abs(float(res.ranged[2]) - 0.80) < 0.02, \
-            f'远程环色不是冰青: {res.ranged}'
-        assert abs(float(res.melee[1]) - 1.00) < 0.02 and float(res.melee[2]) < 0.80, \
-            f'挥砍环色不是暖金: {res.melee}'
         assert abs(float(res.cast[1]) - 0.76) < 0.02 and abs(float(res.cast[3]) - 1.00) < 0.02, \
             f'施法回退色不是柔紫: {res.cast}'
         assert abs(float(res.fire[1]) - 1.00) < 0.02 and abs(float(res.fire[2]) - 0.43) < 0.02, \
@@ -6079,9 +6091,9 @@ def run_all():
         assert bool(res.frostMajor) is False, '瞬发停留不应显示重施法外环'
         assert not (float(res.idle[1]) > 0.99 and float(res.idle[2]) > 0.99 and float(res.idle[3]) > 0.99), \
             f'待机环仍是纯白: {res.idle}'
-        return f'远程={res.rangedState} 近战={res.meleeState} 施法={res.castState}，Fire/Frost 学派色与重施法外环正确'
+        return f'纯净施法核心(去重复挥砍: ranged/melee=idle, cast={res.castState}) + Fire/Frost 学派色与重施法外环正确'
 
-    check('回归-26：双翼中环挥砍/远程/施法状态色（#12）', t_orb_state_ring)
+    check('回归-26：双翼中环纯净施法星环与学派状态色（#12 / F2）', t_orb_state_ring)
 
     # 回归-27：实机环境矩阵（野外/主城/5人/团本/场景/竞技场 × 战斗/机密）
     # 目的：不是只测“能不能 Build”，而是在每种环境里真正跑模块 Refresh + 事件链。

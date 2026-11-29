@@ -116,6 +116,16 @@ function CH.GetTargetBarVisible(unit)
     return CH.GetTargetDisplayMode(unit) ~= "plate"
 end
 
+function CH.HasAnyTargetBarEnabled()
+    local db = mod:GetDB()
+    if db.enableTopTarget == false then return false end
+    for _, suf in pairs(TARGET_DB_SUFFIX) do
+        local m = F.PlainString(db["targetMode" .. suf], nil) or "both"
+        if m ~= "plate" then return true end
+    end
+    return false
+end
+
 function CH.IsTargetPlateHidden(unit)
     return CH.GetTargetDisplayMode(unit) == "bar"
 end
@@ -633,6 +643,17 @@ local function BuildPetHUD()
     ST.MaskTexture(iconBox, ibBg, 5)
     ST.MaskIcon(iconBox, ibTex, 5, { keepIfLoaded = true })
     iconBox._tex = ibTex
+    -- 猎人宠物不开心(1)温和琥珀呼吸光晕（解锁静默）
+    local ibPulse = iconBox:CreateTexture(nil, "BACKGROUND", nil, -4)
+    ibPulse:SetSize(34, 34)
+    ibPulse:SetPoint("CENTER", iconBox, "CENTER", 0, 0)
+    ibPulse:SetTexture(ST.TEX.SOFT_GLOW)
+    ibPulse:SetBlendMode("ADD")
+    ibPulse:SetVertexColor(0.98, 0.56, 0.22, 1)
+    ibPulse._kkMoverIgnore = true
+    ibPulse:Hide()
+    iconBox._unhappyGlow = ibPulse
+    iconBox._unhappyAG = M.EnsurePulseAlpha(ibPulse, 0.14, 0.58, 1.35)
     if isHunter then
         iconBox:SetScript("OnEnter", function(self)
             local happy = GetPetHappinessInfoSafe()
@@ -658,14 +679,14 @@ local function BuildPetHUD()
         delay = 0.16, reverse = false, color = ST.COLORS.trail, levelOffset = -1,
     })
     hpBar._flow = M.AttachBarLivingFlow(hpBar, hpBar._bar, {
-        reverse = false, period = 3.0, peakAlpha = 0.32, softAlpha = 0.18, depthAlpha = 0.26, depthSoftAlpha = 0.14,
+        reverse = false, widthHint = 130, heightHint = 16, period = 3.0, peakAlpha = 0.32, softAlpha = 0.18, depthAlpha = 0.26, depthSoftAlpha = 0.14,
     })
     f._hpBar = hpBar
 
     local ppBar = CreateWingBar(f, 130, 4, false)
     ppBar:SetPoint("TOPLEFT", hpBar, "BOTTOMLEFT", 0, -2)
     ppBar._flow = M.AttachBarLivingFlow(ppBar, ppBar._bar, {
-        reverse = false, period = 3.6, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
+        reverse = false, widthHint = 130, heightHint = 4, period = 3.6, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
     })
     f._ppBar = ppBar
 
@@ -674,6 +695,14 @@ local function BuildPetHUD()
     petTextLayer:SetFrameLevel(hpBar:GetFrameLevel() + 8)
     petTextLayer:EnableMouse(false)
     f._textLayer = petTextLayer
+
+    local petRangeBadge = petTextLayer:CreateFontString(nil, "OVERLAY")
+    ST.ApplyText(petRangeBadge, 9, 0.96, 0.72, 0.36, 0.92)
+    petRangeBadge:SetShadowOffset(1, -1)
+    petRangeBadge:SetPoint("TOPRIGHT", hpBar, "TOPRIGHT", -4, 12)
+    petRangeBadge:SetText("超距")
+    petRangeBadge:Hide()
+    f._rangeBadge = petRangeBadge
 
     local nameFS = petTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(nameFS, 10, 0.96, 0.98, 1.00, 1)
@@ -725,10 +754,10 @@ local function BuildTopTargetHUD()
     f:SetFrameLevel(12)
     f:EnableMouse(false)
 
-    local ppBar = CreateWingBar(f, 256, 4, false)
+    local ppBar = CreateWingBar(f, 256, 5, false)
     ppBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 2)
     ppBar._flow = M.AttachBarLivingFlow(ppBar, ppBar._bar, {
-        reverse = false, period = 3.4, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
+        reverse = false, widthHint = 256, heightHint = 5, period = 3.4, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
     })
     f._ppBar = ppBar
 
@@ -742,7 +771,7 @@ local function BuildTopTargetHUD()
     })
     hpBar._spark:SetShown(false)
     hpBar._flow = M.AttachBarLivingFlow(hpBar, hpBar._bar, {
-        reverse = false, period = 3.0, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
+        reverse = false, widthHint = 256, heightHint = 18, period = 3.0, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
     })
     f._hpBar = hpBar
 
@@ -807,21 +836,27 @@ local function BuildTopTargetHUD()
 
     -- 目标的目标（方案 A · 现代 MMO 尾部下方略偏右悬垂胶囊）：
     -- 锚定在目标蓝条右尾端下方略偏右，与左侧外挂圆形头像形成斜对角平衡；
-    -- 名称内嵌胶囊内（▸ 名字），下方目标光环在 ToT 显示时自动避让右侧胶囊区间，绝不重叠。
+    -- 左侧用原生矢量箭头贴图（彻底避免中文字体缺 ▸ 字形出豆腐块），下方目标光环自动避让。
     local totBar = CreateWingBar(f, 98, 14, false)
     totBar:SetPoint("TOPRIGHT", ppBar, "BOTTOMRIGHT", 14, -5)
     totBar:SetFrameLevel(hpBar:GetFrameLevel() + 5)
     totBar._flow = M.AttachBarLivingFlow(totBar, totBar._bar, {
-        reverse = false, period = 3.2, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
+        reverse = false, widthHint = 98, heightHint = 14, period = 3.2, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
     })
     local totTextLayer = CreateFrame("Frame", nil, totBar)
     totTextLayer:SetAllPoints(totBar)
     totTextLayer:SetFrameLevel(totBar:GetFrameLevel() + 5)
     totTextLayer:EnableMouse(false)
+    local totArrow = totTextLayer:CreateTexture(nil, "OVERLAY")
+    totArrow:SetSize(8, 8)
+    totArrow:SetPoint("LEFT", totBar, "LEFT", 5, 0)
+    totArrow:SetTexture(ST.TEX.ARROW_RIGHT)
+    totArrow:SetVertexColor(0.96, 0.98, 1.00, 0.94)
+    totBar._arrow = totArrow
     local totName = totTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(totName, 10, 0.96, 0.97, 1.00, 1)
     totName:SetShadowOffset(1, -1)
-    totName:SetPoint("LEFT", totBar, "LEFT", 6, 0)
+    totName:SetPoint("LEFT", totArrow, "RIGHT", 3, 0)
     totName:SetPoint("RIGHT", totBar, "RIGHT", -5, 0)
     totName:SetJustifyH("LEFT")
     totName:SetWordWrap(false)
@@ -833,6 +868,14 @@ local function BuildTopTargetHUD()
             totBar._flow:RebindClip()
         end
     end)
+
+    local tgtRangeBadge = targetTextLayer:CreateFontString(nil, "OVERLAY")
+    ST.ApplyText(tgtRangeBadge, 9, 0.96, 0.72, 0.36, 0.92)
+    tgtRangeBadge:SetShadowOffset(1, -1)
+    tgtRangeBadge:SetPoint("BOTTOMRIGHT", hpBar, "TOPRIGHT", -2, 2)
+    tgtRangeBadge:SetText("超距")
+    tgtRangeBadge:Hide()
+    f._rangeBadge = tgtRangeBadge
 
     -- 目标增益/减益容器（挂在蓝条正下方，宽度与血蓝条 256px 对齐，绝不与右侧头像或目标的目标重叠）
     local auraHost = CreateFrame("Frame", nil, f)
@@ -1710,7 +1753,9 @@ local function SyncTargetAuras()
     local host = f and f._auraHost
     if not host then return end
     local db = mod:GetDB()
-    local featureOn = mod._active == true and CH.GetTargetBarVisible("target")
+    local hasTarget = UnitExistsSafe("target")
+    local barAllowed = hasTarget and CH.GetTargetBarVisible("target") or CH.HasAnyTargetBarEnabled()
+    local featureOn = mod._active == true and barAllowed
         and (db.showTargetBuffs ~= false or db.showTargetDebuffs ~= false)
     if not featureOn then
         host:Hide()
@@ -1718,10 +1763,9 @@ local function SyncTargetAuras()
         if tgtAuraState.eventFrame then tgtAuraState.eventFrame:UnregisterAllEvents() end
         return
     end
-    -- 在脱战登录期就预先创建引擎容器（即使当前尚未选中目标），保证首次进战点选怪物时立刻显示光环；
-    -- auraHost 挂在 topTargetFrame 下，无目标时随父框体自动隐藏
+    -- 在脱战登录期就预先创建引擎容器（即使当前尚未选中目标或 NPC 设为仅姓名板），
+    -- 保证首次进战点选怪物时立刻显示光环；auraHost 挂在 topTargetFrame 下，无目标时随父框体自动隐藏
     host:Show()
-    local hasTarget = UnitExistsSafe("target")
     if EnsureTargetAuraEngine() then
         local ef = EnsureTargetAuraEventFrame()
         pcall(ef.RegisterUnitEvent, ef, "UNIT_AURA", "target")

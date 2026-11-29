@@ -86,6 +86,7 @@ local RETIRED_OVERLAPS = {
     "EllesmereUIFriends",
     "EllesmereUIGroupFinder",
     "Polestar_Arcade",
+    "163UI_Info",
 }
 
 local function HasScalesLoaded()
@@ -221,7 +222,9 @@ local function AlignRecommendedSettings()
         end
 
         if type(edb.worldMapReveal) ~= "table" then edb.worldMapReveal = {} end
-        if edb.worldMapReveal.enabled ~= true then edb.worldMapReveal.enabled = true; changed = changed + 1 end
+        -- OpenMap 自带无缝迷雾揭开，启用 OpenMap 时关闭 EUI 重复的地图去迷雾
+        local wantEUIReveal = not F.IsAddOnLoaded("OpenMap")
+        if edb.worldMapReveal.enabled ~= wantEUIReveal then edb.worldMapReveal.enabled = wantEUIReveal; changed = changed + 1 end
 
         if type(edb.mapTravel) ~= "table" then edb.mapTravel = {} end
         if edb.mapTravel.enabled ~= true then edb.mapTravel.enabled = true; changed = changed + 1 end
@@ -380,6 +383,23 @@ function mod:BuildLauncherPage(W, parent, y, blank)
                 return false
             end, false, GetPolestarOptions)
         end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "labeledButton",
+        text = "无限钓鱼",
+        buttonText = "打开",
+        width = 110,
+        tooltip = "打开 ForeverFishing 钓鱼设置、图鉴与鱼点路线（/ff）。",
+        onClick = function() OpenOrWarn("ForeverFishing", "/ff", "", "无限钓鱼") end,
+    }, {
+        type = "labeledButton",
+        text = "无缝大地图",
+        buttonText = "打开",
+        width = 110,
+        tooltip = "打开 OpenMap 无缝缩放艾泽拉斯地图设置（/openmap）。",
+        onClick = function() OpenOrWarn("OpenMap", "/openmap", "", "无缝大地图") end,
     })
     y = y - h
 

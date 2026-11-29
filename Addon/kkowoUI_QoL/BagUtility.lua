@@ -8,7 +8,8 @@ local _G = _G
 local F = _G.kkowoUI
 if not F then return end
 local ipairs, pairs, pcall, select, type = ipairs, pairs, pcall, select, type
-local table_sort = table.sort
+local table_sort, table_concat = table.sort, table.concat
+local math_max, math_min, math_floor = math.max, math.min, math.floor
 local string_format = string.format
 local CreateFrame = CreateFrame
 local C_Timer = C_Timer
@@ -29,7 +30,8 @@ local mod = F.RegisterModule("bagUtility", {
         v2MerchantBulkBuySeeded = false,
         autoSellJunk = true,
         autoRepair = true,
-        lowValueHelper = true,
+        vendorGlassToast = true,   -- 卖灰/修装在屏幕中上方显示 2.8s 暗玻璃收支轻胶囊并静默聊天栏刷字
+        lowValueHelper = false,    -- 默认关闭（北极星已内置包满清理），需要联动拍卖价排序时可手动开启
         useAuctionPrice = true,
         onlyWhenFull = true,
         hideQuestItems = true,
@@ -749,19 +751,85 @@ RefreshLVIL = function(forceShow, fromOptions)
 end
 
 -- 4) 智能商人助手（仅当 EllesmereUIQoL 未接管自动卖灰/修装时生效，绝不重复触发；按住 Shift 临时跳过）
+local vendorToastFrame = nil
+local vendorToastHideGen = 0
+
+local function ShowVendorGlassToast(soldCount, totalGain, repairCost, repairFailed)
+    local ST = F.StyleTokens
+    if not ST then return end
+    if F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet() then return end
+    if not vendorToastFrame then
+        local f = CreateFrame("Frame", "kkowoUI_VendorToast", _G.UIParent)
+        f:SetSize(280, 32)
+        f:SetPoint("TOP", _G.UIParent, "TOP", 0, -148)
+        f:SetFrameStrata("DIALOG")
+        f:SetFrameLevel(40)
+        f:EnableMouse(false)
+        local bg = f:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.05, 0.06, 0.09, 0.84)
+        ST.MaskTexture(f, bg, 8)
+        ST.ApplyRoundedBorder(f, 8, 0.28, 0.36, 0.48, 0.78, 5)
+        local txt = f:CreateFontString(nil, "OVERLAY")
+        ST.ApplyText(txt, 12, 0.96, 0.98, 1.00, 1)
+        txt:SetPoint("CENTER", f, "CENTER", 0, 0)
+        txt:SetJustifyH("CENTER")
+        f._text = txt
+        f:Hide()
+        vendorToastFrame = f
+    end
+    local parts = {}
+    if soldCount > 0 then
+        parts[#parts + 1] = string_format("售出 %d 件  |cff5fd3a6+%s|r", soldCount, F.FormatMoney(totalGain))
+    end
+    if repairCost > 0 then
+        if repairFailed then
+            parts[#parts + 1] = string_format("|cffe05263修理金币不足（需 %s）|r", F.FormatMoney(repairCost))
+        else
+            parts[#parts + 1] = string_format("修装 |cfff5b056-%s|r", F.FormatMoney(repairCost))
+        end
+    end
+    if soldCount > 0 and repairCost > 0 and not repairFailed then
+        local net = totalGain - repairCost
+        if net >= 0 then
+            parts[#parts + 1] = string_format("净 |cff5fd3a6+%s|r", F.FormatMoney(net))
+        else
+            parts[#parts + 1] = string_format("净 |cffe05263-%s|r", F.FormatMoney(-net))
+        end
+    end
+    if #parts == 0 then return end
+    local msg = table_concat(parts, "  ·  ")
+    vendorToastFrame._text:SetText(msg)
+    local tw = vendorToastFrame._text.GetStringWidth and F.PlainNumber(vendorToastFrame._text:GetStringWidth(), 220) or 220
+    vendorToastFrame:SetWidth(math_max(180, math_min(460, math_floor(tw + 32))))
+    vendorToastFrame:SetAlpha(0)
+    vendorToastFrame:Show()
+    F.Theme.FadeTo(vendorToastFrame, 1, 0.16, false)
+    vendorToastHideGen = vendorToastHideGen + 1
+    local gen = vendorToastHideGen
+    C_Timer.After(2.8, function()
+        if vendorToastHideGen == gen and vendorToastFrame and vendorToastFrame:IsShown() then
+            F.Theme.FadeTo(vendorToastFrame, 0, 0.28, true)
+        end
+    end)
+    return vendorToastFrame
+end
+mod.ShowVendorGlassToast = ShowVendorGlassToast
+
 local function HandleMerchantShow()
     if not mod._active then return end
     if _G.IsShiftKeyDown and _G.IsShiftKeyDown() then return end
     local db = mod:GetDB()
     local euiQoL = F.IsAddOnLoaded("EllesmereUIQoL")
     local euiDB = _G.EllesmereUIDB
+    local useToast = db.vendorGlassToast ~= false
 
+    local soldCount, totalGain = 0, 0
     local euiHandlesJunk = euiQoL and (not euiDB or euiDB.autoSellJunk ~= false)
     if db.autoSellJunk ~= false and not euiHandlesJunk then
         local C = _G.C_Container
         if C and C.GetContainerNumSlots and C.GetContainerItemInfo and C.UseContainerItem then
             local getInfo = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
-            local soldCount, totalGain = 0, 0
             for bag = 0, 4 do
                 local okS, rawSlots = pcall(C.GetContainerNumSlots, bag)
                 local slots = okS and F.PlainNumber(rawSlots, 0) or 0
@@ -786,12 +854,13 @@ local function HandleMerchantShow()
                     end
                 end
             end
-            if soldCount > 0 then
+            if soldCount > 0 and not useToast then
                 F.Print(string_format("已自动清理 %d 件灰色垃圾，收入 %s。", soldCount, F.FormatMoney(totalGain)))
             end
         end
     end
 
+    local repairCost, repairFailed = 0, false
     local euiHandlesRepair = euiQoL and (not euiDB or euiDB.autoRepair ~= false)
     if db.autoRepair ~= false and not euiHandlesRepair and _G.CanMerchantRepair and _G.CanMerchantRepair() then
         local cost, canRepair = 0, false
@@ -804,12 +873,23 @@ local function HandleMerchantShow()
             if money >= cost and _G.RepairAllItems then
                 local ok = pcall(_G.RepairAllItems, false)
                 if ok then
-                    F.Print("已自动修理全身装备，花费 " .. F.FormatMoney(cost) .. "。")
+                    repairCost = cost
+                    if not useToast then
+                        F.Print("已自动修理全身装备，花费 " .. F.FormatMoney(cost) .. "。")
+                    end
                 end
             else
-                F.Print("|cffe05263金币不足，未能自动修理|r（需 " .. F.FormatMoney(cost) .. "）。")
+                repairCost = cost
+                repairFailed = true
+                if not useToast then
+                    F.Print("|cffe05263金币不足，未能自动修理|r（需 " .. F.FormatMoney(cost) .. "）。")
+                end
             end
         end
+    end
+
+    if useToast and (soldCount > 0 or repairCost > 0) then
+        ShowVendorGlassToast(soldCount, totalGain, repairCost, repairFailed)
     end
 end
 
@@ -1708,6 +1788,11 @@ end
 
 local function HandleLootTrigger(_, event, autoLoot)
     if not (mod._active and mod:GetDB().silentFastLoot ~= false) then return end
+    -- 与 ForeverFishing 无感兼容：钓鱼拾取交由 ForeverFishing 统计与处理，避免竞争拾取通道
+    if F.IsAddOnLoaded("ForeverFishing") and _G.IsFishingLoot then
+        local okF, isFish = pcall(_G.IsFishingLoot)
+        if okF and not F.IsSecret(isFish) and isFish == true then return end
+    end
     HookLootFrameOnce()
 
     local rawNum = _G.GetNumLootItems and F.PlainNumber(_G.GetNumLootItems(), 0) or 0
@@ -1958,18 +2043,28 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "包满低价值清单",
-        tooltip = "背包已满时按价值从低到高列出可清理物品。",
-        getValue = function() return db.lowValueHelper ~= false end,
-        setValue = function(v) db.lowValueHelper = v == true end,
+        text = "卖灰修装暗玻璃轻提示",
+        tooltip = "自动卖灰或修装完成后在屏幕中上方显示 2.8s 暗玻璃收支胶囊并静默聊天栏刷字。",
+        disabled = function() return db.autoSellJunk == false and db.autoRepair == false end,
+        getValue = function() return db.vendorGlassToast ~= false end,
+        setValue = function(v) db.vendorGlassToast = v == true end,
     }, {
+        type = "toggle",
+        text = "包满低价值清单（拍卖价）",
+        tooltip = "默认关闭（北极星已内置常规满包清理）；需要结合 Auctionator 拍卖价排序防误删时可开启。",
+        getValue = function() return db.lowValueHelper == true end,
+        setValue = function(v) db.lowValueHelper = v == true end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
         type = "labeledButton",
         text = "低价值物品清单",
         buttonText = "立即查看",
         width = 110,
         tooltip = "立即打开当前背包低价值物品清单。",
         onClick = function() RefreshLVIL(true) end,
-    })
+    }, blank)
     y = y - h
 
     local function buildAdv(w, p, curY, blk)

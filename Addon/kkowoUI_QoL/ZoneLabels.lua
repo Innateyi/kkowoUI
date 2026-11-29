@@ -313,8 +313,23 @@ local function UpdateBottomHoverBar()
         return
     end
     lastHoverMap, lastHoverX, lastHoverY = mapID, cx, cy
-    local okInfo, info = pcall(_G.C_Map.GetMapInfoAtPosition, mapID, cx, cy)
-    if not okInfo then info = nil end
+    local info = nil
+    local om = _G.OpenMapAPI
+    if type(om) == "table" and om.major == 1 and om.IsStitched and om.IsStitched()
+        and om.CursorPosition and om.MapAt then
+        local okC, u, v = pcall(om.CursorPosition)
+        if okC and type(u) == "number" and type(v) == "number" then
+            local okAt, stitchedMap = pcall(om.MapAt, u, v)
+            if okAt and type(stitchedMap) == "number" and _G.C_Map.GetMapInfo then
+                local okI, mInfo = pcall(_G.C_Map.GetMapInfo, stitchedMap)
+                if okI and mInfo then info = mInfo end
+            end
+        end
+    end
+    if not info then
+        local okInfo, posInfo = pcall(_G.C_Map.GetMapInfoAtPosition, mapID, cx, cy)
+        if okInfo then info = posInfo end
+    end
     if not (info and info.name) then
         info = _G.C_Map.GetMapInfo and _G.C_Map.GetMapInfo(mapID)
     end
@@ -438,6 +453,18 @@ local function RedrawMapLabels()
     end
     HideAllLabels()
     HideAllRoutePins()
+
+    -- 与 OpenMap 无缝地图直接兼容：拼接态下提升层级并在无缝画布下交由 OpenMap 原生区域等级避免叠字，底部悬停条照常工作
+    local om = _G.OpenMapAPI
+    local omStitched = type(om) == "table" and om.major == 1 and om.IsStitched and om.IsStitched() == true
+    if omStitched and overlayLayer and om.ArtTopLevel then
+        local artTop = F.PlainNumber(om.ArtTopLevel(), 0) or 0
+        if artTop > 0 then
+            overlayLayer:SetFrameLevel(math_max(overlayLayer:GetFrameLevel(), artTop + 12))
+        end
+        UpdateBottomHoverBar()
+        return
+    end
 
     local db = mod:GetDB()
     local mapID = wmf.GetMapID and wmf:GetMapID()

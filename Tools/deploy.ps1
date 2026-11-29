@@ -89,6 +89,38 @@ foreach ($pkg in $pkgDirs) {
     Write-Host "已复制到：$dst（$nDst 个文件）" -ForegroundColor Green
 }
 
+# ---------- 2b) 配套外置插件同步（ForeverFishing + OpenMap）与过期 163UI_Info 归档 ----------
+$otherRoot = Join-Path (Split-Path -Parent $root) 'other-plugins'
+$companionMap = @(
+    @{ Name = 'ForeverFishing'; Src = (Join-Path $otherRoot 'ForeverFishing-0.9.264\ForeverFishing') },
+    @{ Name = 'OpenMap';        Src = (Join-Path $otherRoot 'OpenMap\OpenMap') }
+)
+$syncedCompanions = @()
+foreach ($cm in $companionMap) {
+    if (-not (Test-Path -LiteralPath $cm.Src)) { continue }
+    $dst = Join-Path $AddOns $cm.Name
+    if (Test-Path -LiteralPath $dst) {
+        $existing = Get-Item -LiteralPath $dst -Force
+        if ($existing.LinkType -in @('Junction', 'SymbolicLink')) {
+            [System.IO.Directory]::Delete($existing.FullName, $false)
+        } else {
+            Ensure-Dir (Join-Path $bk 'AddOns')
+            Move-Item -LiteralPath $existing.FullName -Destination (Join-Path $bk ('AddOns\' + $cm.Name))
+        }
+    }
+    & robocopy $cm.Src $dst /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "配套插件复制失败（robocopy 代码 $LASTEXITCODE）：$($cm.Src) -> $dst" }
+    $nComp = @(Get-ChildItem -LiteralPath $dst -File -Recurse).Count
+    Write-Host "已同步配套插件：$($cm.Name) -> $dst（$nComp 个文件）" -ForegroundColor Green
+    $syncedCompanions += $cm.Name
+}
+$stale163 = Join-Path $AddOns '163UI_Info'
+if (Test-Path -LiteralPath $stale163) {
+    Ensure-Dir (Join-Path $bk 'AddOns')
+    Move-Item -LiteralPath $stale163 -Destination (Join-Path $bk 'AddOns\163UI_Info')
+    Write-Host "已归档过期插件：163UI_Info -> $bk\AddOns\163UI_Info" -ForegroundColor Cyan
+}
+
 # ---------- 3) 存档与 AddOns.txt 改名迁移 ----------
 $wtfAccount = Join-Path (Split-Path -Parent (Split-Path -Parent $AddOns)) 'WTF\Account'
 if (Test-Path -LiteralPath $wtfAccount) {
@@ -147,7 +179,7 @@ if (Test-Path -LiteralPath $wtfAccount) {
         }
     }
     $txts = @(Get-ChildItem -LiteralPath $accRoot -Recurse -File -Filter 'AddOns.txt' -Force -ErrorAction SilentlyContinue)
-    $pkgNames = @($pkgDirs | ForEach-Object { $_.Name })
+    $pkgNames = @($pkgDirs | ForEach-Object { $_.Name }) + $syncedCompanions
     foreach ($t in $txts) {
         $raw = [System.IO.File]::ReadAllText($t.FullName, [System.Text.Encoding]::UTF8)
         $nl = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
