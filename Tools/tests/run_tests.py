@@ -5967,6 +5967,200 @@ def run_all():
 
     check('回归-25：第三轮实机反馈八项修复与现场日志（#1/#2/#3/#4/#5/#6/#7/#8）', t_live_feedback_round3)
 
+    # 回归-26：双翼中环状态色（挥砍暖金 / 远程冰青 / 施法柔紫 / 待机职业色）
+    def t_orb_state_ring():
+        src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
+        assert 'ORB_STATE_STYLE' in src and 'orb._stateRing' in src and 'ResolveOrbState' in src, \
+            '技能球状态环未接入'
+        assert 'melee' in src and 'ranged' in src and 'cast' in src, '技能球状态枚举缺失'
+
+        l_env, _, _ = _boot_fresh()
+        res = l_env.execute(r'''
+            local CH = kkowoUI._CoreHUD
+            local f = CreateFrame("Frame", nil, UIParent)
+            local orb = CreateFrame("Frame", nil, f)
+            orb._stateRing = orb:CreateTexture(nil, "OVERLAY")
+            orb._halo = orb:CreateTexture(nil, "BACKGROUND")
+            orb._spinArc = orb:CreateTexture(nil, "OVERLAY")
+            orb._spinArc2 = orb:CreateTexture(nil, "OVERLAY")
+            orb._burstRing = orb:CreateTexture(nil, "OVERLAY")
+            f._orb = orb
+            CH.coreFrame = f
+            local ss, os = CH.swingState, CH.orbState
+            local function clear()
+                ss.mhStart, ss.mhEnd, ss.ohStart, ss.ohEnd = 0, 0, 0, 0
+                ss.rStart, ss.rEnd = 0, 0
+                ss.activeKind, ss.autoRepeat = nil, false
+                os.castActive, os.lastSpellUntil = false, 0
+            end
+            clear()
+            ss.rStart, ss.rEnd, ss.rDur, ss.activeKind = 0, 1e9, 3, "ranged"
+            local rangedState = CH.GetOrbVisualState(1)
+            CH.RefreshOrbVisual()
+            local ranged = orb._stateRing._vertexColor
+            clear()
+            ss.mhStart, ss.mhEnd, ss.mhDur, ss.activeKind = 0, 1e9, 3, "mh"
+            local meleeState = CH.GetOrbVisualState(1)
+            CH.RefreshOrbVisual()
+            local melee = orb._stateRing._vertexColor
+            clear()
+            os.castActive = true
+            local castState = CH.GetOrbVisualState(1)
+            CH.RefreshOrbVisual()
+            local cast = orb._stateRing._vertexColor
+            clear()
+            CH.RefreshOrbVisual()
+            local idle = orb._stateRing._vertexColor
+            return {
+                rangedState = rangedState, meleeState = meleeState, castState = castState,
+                ranged = ranged, melee = melee, cast = cast, idle = idle,
+                key = orb._stateKey,
+            }
+        ''')
+        assert res.rangedState == 'ranged', f'远程状态识别错误: {res.rangedState}'
+        assert res.meleeState == 'melee', f'近战状态识别错误: {res.meleeState}'
+        assert res.castState == 'cast', f'施法状态识别错误: {res.castState}'
+        assert abs(float(res.ranged[1]) - 0.34) < 0.02 and abs(float(res.ranged[2]) - 0.80) < 0.02, \
+            f'远程环色不是冰青: {res.ranged}'
+        assert abs(float(res.melee[1]) - 1.00) < 0.02 and float(res.melee[2]) < 0.80, \
+            f'挥砍环色不是暖金: {res.melee}'
+        assert abs(float(res.cast[1]) - 0.76) < 0.02 and abs(float(res.cast[3]) - 1.00) < 0.02, \
+            f'施法环色不是柔紫: {res.cast}'
+        assert not (float(res.idle[1]) > 0.99 and float(res.idle[2]) > 0.99 and float(res.idle[3]) > 0.99), \
+            f'待机环仍是纯白: {res.idle}'
+        return f'远程={res.rangedState} 近战={res.meleeState} 施法={res.castState}，待机回职业色'
+
+    check('回归-26：双翼中环挥砍/远程/施法状态色（#12）', t_orb_state_ring)
+
+    # 回归-27：实机环境矩阵（野外/主城/5人/团本/场景/竞技场 × 战斗/机密）
+    # 目的：不是只测“能不能 Build”，而是在每种环境里真正跑模块 Refresh + 事件链。
+    def t_environment_matrix_and_bounds():
+        l_env, m_env, _ = _boot_fresh()
+        smoke = l_env.eval(r'''
+            function(tag)
+                local errs, n = {}, 0
+                for name, m in pairs(kkowoUI.Modules.All()) do
+                    if m._active then
+                        n = n + 1
+                        for _, fn in ipairs({ "Refresh", "UpdateAll", "Update" }) do
+                            if type(m[fn]) == "function" then
+                                local ok, err = pcall(m[fn], m)
+                                if not ok then errs[#errs + 1] = tag .. "/" .. name .. "." .. fn .. ": " .. tostring(err) end
+                                break
+                            end
+                        end
+                    end
+                end
+                return n, table.concat(errs, " | ")
+            end
+        ''')
+        secret_names = {
+            'UnitHealth': True, 'UnitHealthMax': True, 'UnitPower': True, 'UnitPowerMax': True,
+            'UnitCastingInfo': True, 'UnitChannelInfo': True, 'UnitAura': True,
+            'UnitExists': True, 'UnitName': True, 'UnitGUID': True, 'UnitLevel': True,
+            'GetLootRollItemInfo': True, 'GetLootRollTimeLeft': True,
+        }
+        envs = [
+            ('野外', False, 'none', False, '杜隆塔尔', '森金村', 'Kalimdor'),
+            ('主城', False, 'none', True, '奥格瑞玛', '力量谷', 'Kalimdor'),
+            ('5人本', True, 'party', False, '死亡矿井', '', '死亡矿井'),
+            ('团本', True, 'raid', False, '熔火之心', '', '熔火之心'),
+            ('场景', True, 'scenario', False, '场景战役', '', '场景战役'),
+            ('竞技场', True, 'arena', False, '纳格兰竞技场', '', '纳格兰竞技场'),
+        ]
+        phases = 0
+        for name, inst, itype, resting, zone, sub, instName in envs:
+            for combat in (False, True):
+                for secret in (False, True):
+                    tag = f'{name}/{"战斗" if combat else "脱战"}/{"机密" if secret else "明文"}'
+                    try:
+                        m_env.SetInstanceMode(inst, itype, instName)
+                        m_env.SetZoneText(zone, sub)
+                        m_env.SetResting(resting)
+                        m_env.SetInCombat(combat)
+                        m_env.SetSecretAPIs(l_env.table_from(secret_names if secret else {}))
+                        m_env.FireEvent('PLAYER_ENTERING_WORLD', False, False)
+                        m_env.FireEvent('ZONE_CHANGED_NEW_AREA')
+                        m_env.FireEvent('PLAYER_TARGET_CHANGED')
+                        m_env.FireEvent('UNIT_HEALTH', 'target')
+                        m_env.FireEvent('UNIT_POWER_UPDATE', 'player')
+                        m_env.FireEvent('UNIT_AURA', 'player')
+                        m_env.FireEvent('UNIT_AURA', 'target')
+                        if combat:
+                            m_env.FireEvent('PLAYER_REGEN_DISABLED')
+                        else:
+                            m_env.FireEvent('PLAYER_REGEN_ENABLED')
+                        m_env.FireEvent('START_LOOT_ROLL', 401, 60000)
+                        m_env.FireEvent('CANCEL_LOOT_ROLL', 401)
+                        m_env.AdvanceTime(0.8)
+                        active, errs = smoke(tag)
+                        assert int(active) >= 30, f'{tag} 活跃模块过少: {active}'
+                        assert not errs, f'{tag} 模块刷新报错: {errs}'
+                        assert l_env.eval('GetZoneText()') == zone, f'{tag} 区域文本未生效'
+                        phases += 1
+                    except Exception as e:
+                        raise AssertionError(f'{tag} 失败: {e}') from e
+
+        # 边界：0 上限经验、满级、无目标、副本内重载
+        l2, m2, _ = _boot_fresh()
+        smoke2 = l2.eval(r'''
+            function(tag)
+                local errs = {}
+                for name, m in pairs(kkowoUI.Modules.All()) do
+                    if m._active then
+                        for _, fn in ipairs({ "Refresh", "UpdateAll", "Update" }) do
+                            if type(m[fn]) == "function" then
+                                local ok, err = pcall(m[fn], m)
+                                if not ok then errs[#errs + 1] = tag .. "/" .. name .. "." .. fn .. ": " .. tostring(err) end
+                                break
+                            end
+                        end
+                    end
+                end
+                return table.concat(errs, " | ")
+            end
+        ''')
+        l2.execute(r'''
+            local xp = kkowoUI.Modules.Get("xpBar")
+            if xp then xp:GetDB().hideAtMaxLevel = false end
+            UnitLevel = function() return 45 end
+            UnitXP = function() return 0 end
+            UnitXPMax = function() return 0 end
+            GetXPExhaustion = function() return 0 end
+        ''')
+        m2.SetInstanceMode(True, 'party', '死亡矿井')
+        m2.SetInCombat(True)
+        m2.FireEvent('PLAYER_ENTERING_WORLD', True, False)
+        m2.FireEvent('PLAYER_TARGET_CHANGED')
+        m2.FireEvent('PLAYER_XP_UPDATE', 'player')
+        m2.FireEvent('UNIT_HEALTH', 'target')
+        m2.AdvanceTime(0.8)
+        errs = smoke2('0经验上限')
+        assert not errs, f'0 经验上限刷新报错: {errs}'
+
+        l2.execute(r'''
+            UnitExists = function() return false end
+            UnitHealth = function() return 0 end
+            UnitHealthMax = function() return 0 end
+        ''')
+        m2.FireEvent('PLAYER_TARGET_CHANGED')
+        m2.FireEvent('UNIT_HEALTH', 'target')
+        m2.AdvanceTime(0.5)
+        errs = smoke2('无目标/0血')
+        assert not errs, f'无目标/0血刷新报错: {errs}'
+
+        l2.execute('UnitLevel = function() return 80 end')
+        m2.SetInCombat(False)
+        m2.FireEvent('PLAYER_REGEN_ENABLED')
+        m2.FireEvent('PLAYER_ENTERING_WORLD', True, True)
+        m2.AdvanceTime(1.2)
+        errs = smoke2('副本内重载/满级')
+        assert not errs, f'副本内重载/满级刷新报错: {errs}'
+
+        return f'{phases} 组环境矩阵（6 地图 × 战斗/脱战 × 明文/机密）+ 0经验上限/无目标/副本重载边界全部通过'
+
+    check('回归-27：实机环境矩阵与 0经验/空目标/重载边界（#6）', t_environment_matrix_and_bounds)
+
     print(f'\n离线测试汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

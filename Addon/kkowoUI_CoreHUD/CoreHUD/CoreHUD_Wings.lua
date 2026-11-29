@@ -156,12 +156,29 @@ local function UnitExistsSafeLocal(unit)
     return ok and not F.IsSecret(ex) and ex == true
 end
 
+local ORB_STATE_STYLE = {
+    melee  = { 1.00, 0.74, 0.32, 0.94 }, -- 挥砍/近战平砍：暖金
+    ranged = { 0.34, 0.80, 1.00, 0.94 }, -- 射箭/远程平A：冰青
+    cast   = { 0.76, 0.58, 1.00, 0.98 }, -- 施放技能：柔紫
+}
+
+-- 技能球状态优先级：施法 > 近战挥砍 > 远程射击；待机回职业色。
+local function ResolveOrbState(now)
+    if orbState.castActive or now < (orbState.lastSpellUntil or 0) then return "cast" end
+    if swingState.activeKind == "ranged" and swingState.rEnd > now then return "ranged" end
+    if swingState.mhEnd > now or swingState.ohEnd > now then return "melee" end
+    if swingState.rEnd > now or swingState.autoRepeat then return "ranged" end
+    return "idle"
+end
+
 local function UpdateOrbAmbientGlow()
     if not (CH.coreFrame and CH.coreFrame._orb) then return end
     local orb = CH.coreFrame._orb
     local r1, g1, b1, r2, g2, b2 = ST.GetClassGradient()
     local inCombat = IsPlayerInCombatSafe()
-    local energized = inCombat or orbState.castActive or (GetTime() < (orbState.lastSpellUntil or 0))
+    local now = GetTime()
+    local orbStateKey = ResolveOrbState(now)
+    local energized = inCombat or orbState.castActive or (now < (orbState.lastSpellUntil or 0))
 
     if orb._halo then
         orb._halo:SetVertexColor(r2, g2, b2, 1)
@@ -200,7 +217,29 @@ local function UpdateOrbAmbientGlow()
     if orb._burstRing then
         orb._burstRing:SetVertexColor(r2, g2, b2, 1)
     end
+    -- 外圈状态色：待机职业色、挥砍暖金、远程冰青、施法柔紫。
+    -- 只改环，不动图标本体，保持现有流光玻璃质感。
+    if orb._stateRing then
+        local st = ORB_STATE_STYLE[orbStateKey]
+        local sr, sg, sb, sa
+        if st then
+            sr, sg, sb, sa = st[1], st[2], st[3], st[4]
+        else
+            sr, sg, sb = r2, g2, b2
+            sa = inCombat and 0.74 or 0.48
+        end
+        if orb._stateKey ~= orbStateKey or orb._stateCombat ~= inCombat then
+            orb._stateKey = orbStateKey
+            orb._stateCombat = inCombat
+            orb._stateRing:SetVertexColor(sr, sg, sb, sa)
+        end
+        orb._stateRing:SetShown(true)
+    end
 end
+
+-- 供本地场景测试/诊断直接读取或重刷技能球状态色（不改变正式事件链）
+CH.GetOrbVisualState = ResolveOrbState
+CH.RefreshOrbVisual = UpdateOrbAmbientGlow
 
 SetCombatBadge = function(on, animate)
     local badge = CH.coreFrame and CH.coreFrame._orb and CH.coreFrame._orb._combatIcon
@@ -1583,6 +1622,7 @@ local function SyncUpperSwingVisual()
         end
         if sw._flow then sw._flow:SetEnabled(false) end
         CH.swingTicker:Hide()
+        UpdateOrbAmbientGlow()
         return
     end
 
@@ -1955,6 +1995,16 @@ local function BuildCoreHUD()
     orbRing:SetTexture(ST.TEX.CIRCLE_RING)
     orbRing:SetVertexColor(0.10, 0.12, 0.16, 0.96)
     orb._ring = orbRing
+
+    -- 状态外环：覆盖在深色结构环上，用暖金/冰青/柔紫区分挥砍、远程、施法。
+    -- ADD 只提亮环线，不改变中间的技能图标与玻璃底。
+    local stateRing = orb:CreateTexture(nil, "OVERLAY", nil, 6)
+    stateRing:SetAllPoints()
+    stateRing:SetTexture(ST.TEX.CIRCLE_RING)
+    stateRing:SetBlendMode("ADD")
+    stateRing:SetVertexColor(0.30, 0.32, 0.38, 0.55)
+    orb._stateRing = stateRing
+    orb._stateKey = nil
 
     -- 右上角小交叉双剑战斗标识
     -- 战斗徽章：与技能球同风格的小圆章（暗底 + 战斗红细环 + 柔光呼吸 + 居中小剑），进战弹入、脱战淡出

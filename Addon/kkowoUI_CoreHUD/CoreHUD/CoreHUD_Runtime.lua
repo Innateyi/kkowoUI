@@ -1770,8 +1770,14 @@ function mod:OnEnable()
             SetOrbTimerArc(now, dur)
         end
     end)
-    self:RegisterEvent("START_AUTOREPEAT_SPELL", function() swingState.autoRepeat = true end)
-    self:RegisterEvent("STOP_AUTOREPEAT_SPELL", function() swingState.autoRepeat = false end)
+    self:RegisterEvent("START_AUTOREPEAT_SPELL", function()
+        swingState.autoRepeat = true
+        if CH.RefreshOrbVisual then CH.RefreshOrbVisual() end
+    end)
+    self:RegisterEvent("STOP_AUTOREPEAT_SPELL", function()
+        swingState.autoRepeat = false
+        if CH.RefreshOrbVisual then CH.RefreshOrbVisual() end
+    end)
     self:RegisterEvent("PLAYER_STARTED_MOVING", function() swingState.moving = true end)
     self:RegisterEvent("PLAYER_STOPPED_MOVING", function() swingState.moving = false end)
 

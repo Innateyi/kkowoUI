@@ -6,6 +6,8 @@ local _inCombat = false
 local _inInstance = false
 local _instanceType = "none"
 local _instanceName = "Kalimdor"
+local _zoneText = "杜隆塔尔"
+local _subZoneText = "森金村"
 local _resting = false
 local _cvarEvents = false
 local _aurasSecret = false
@@ -1275,8 +1277,8 @@ function IsInRaid() return false end
 function IsInInstance() return _inInstance == true, _instanceType or "none" end
 function GetInstanceInfo() return _instanceName or "Kalimdor", _instanceType or "none", 0, "", 0, 0, false, 1 end
 function IsResting() return _resting == true end
-function GetZoneText() return "杜隆塔尔" end
-function GetSubZoneText() return "森金村" end
+function GetZoneText() return _zoneText or "杜隆塔尔" end
+function GetSubZoneText() return _subZoneText or "森金村" end
 function GetBuildInfo() return "1.15.8", "60000", "Nov 2026", 16001 end
 function GetFramerate() return 120 end
 function GetNetStats() return 0, 0, 20, 22 end
@@ -1668,6 +1670,10 @@ function M.SetInstanceMode(inInst, instType, instName)
     _instanceType = instType or (inInst and "party" or "none")
     _instanceName = instName or (inInst and "死亡矿井" or "Kalimdor")
 end
+function M.SetZoneText(zone, sub)
+    _zoneText = zone
+    _subZoneText = sub or zone
+end
 function M.SetResting(v)
     _resting = v == true
     M.FireEvent("PLAYER_UPDATE_RESTING")
@@ -1725,6 +1731,8 @@ function M.ResetScenario()
     _inInstance = false
     _instanceType = "none"
     _instanceName = "Kalimdor"
+    _zoneText = "杜隆塔尔"
+    _subZoneText = "森金村"
     _aurasSecret = false
     _secretAPIs = {}
     _zeroReturnAPIs = {}
