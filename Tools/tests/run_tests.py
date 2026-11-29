@@ -5557,6 +5557,89 @@ def run_all():
 
     check('回归-19：ROLL 条真实按钮点击 BoP/非BoP/机密矩阵（#3）', t_rollbars_real_button_clicks)
 
+    # 回归-20：#7 经验条迁到左上角、严格两行信息、段间不再硬割裂
+    def t_xpbar_topleft_two_lines_blended():
+        src = (ADDON_BASE / 'kkowoUI_QoL' / 'XPBar.lua').read_text(encoding='utf-8')
+        assert 'defaultPoint = "TOPLEFT"' in src and 'defaultX = 22' in src, '经验条默认锚点未改到屏幕左上角'
+        assert 'v10TopLeftXP' in src, '老存档缺少一次性左上角迁移标记'
+        assert 'PlaceBlend' in src and 'blendA' in src, '经验条段间融合叠层缺失（仍会一刀切）'
+        assert 'fx.questSeam:Hide()' in src, '经验条仍可能显示 1px 硬分隔线'
+        assert 'xpTexts.levelTime:Hide()' in src and 'xpTexts.sessionTime:Hide()' in src, \
+            '本级/本次计时未压掉，信息超过两行'
+        assert '双倍 0%' not in src and '可交 0%' not in src, '双倍/可交为 0 时仍占位'
+
+        l_env, m_env, _ = _boot_fresh()
+        res = l_env.execute(r'''
+            local xpMod = kkowoUI.Modules.Get("xpBar")
+            xpMod:GetDB().hideAtMaxLevel = false
+            UnitLevel = function() return 45 end
+            UnitXP = function() return 5000 end
+            UnitXPMax = function() return 10000 end
+            GetXPExhaustion = function() return 2000 end
+            xpMod:Refresh()
+
+            local f = _G.kkowoUI_XPBar
+            local pt, _, rpt, x, y = f:GetPoint(1)
+            local texts = {}
+            local dbg = {}
+            local function walk(frame)
+                for _, r in ipairs({ frame:GetRegions() }) do
+                    local ot = r.GetObjectType and r:GetObjectType() or "?"
+                    local t = r.GetText and r:GetText() or nil
+                    if #dbg < 24 then dbg[#dbg + 1] = tostring(ot) .. ":" .. tostring(t) end
+                    if ot == "FontString" and type(t) == "string" and t ~= "" then texts[#texts + 1] = t end
+                end
+                for _, c in ipairs({ frame:GetChildren() }) do walk(c) end
+            end
+            walk(f)
+            return { point = pt, rel = rpt, x = x, y = y, texts = texts, joined = table.concat(texts, "|") }
+        ''')
+        assert str(res.point) == 'TOPLEFT', f'经验条未在左上角: {res.point}/{res.rel} ({res.x},{res.y})'
+        joined = str(res.joined)
+        assert '剩余' in joined, f'第二行缺少剩余经验: {joined!r}'
+        assert ' / ' in joined, f'第一行缺少 当前/上限: {joined!r}'
+        assert '双倍 0%' not in joined and '可交 0%' not in joined, f'零值资源仍占行: {joined!r}'
+        assert '本级' not in joined and '本次' not in joined, f'计时信息未移除，超过两行: {joined!r}'
+
+        return f'左上角锚点 {res.point} + 两行(当前/上限、剩余+预计) + 零值不占位 + 段间渐变融合'
+
+    check('回归-20：经验条左上角两行信息与段间融合（#7）', t_xpbar_topleft_two_lines_blended)
+
+    # 回归-21：#5 威胁条（EllesmereUIThreatMeterFrame）接入统一圆角皮肤
+    def t_threat_window_skin():
+        src = (ADDON_BASE / 'kkowoUI_Integrations' / 'DamageMeterSkin.lua').read_text(encoding='utf-8')
+        assert 'SkinThreatWindowImpl' in src and 'EllesmereUIThreatMeterFrame' in src, \
+            '威胁条独立窗口未接入皮肤链路'
+        assert 'HookScript("OnShow"' in src, '威胁条 OnShow 未重刷皮肤（重载/重开窗口会掉样式）'
+
+        l_env, m_env, _ = _boot_fresh()
+        res = l_env.execute(r'''
+            local f = CreateFrame("Frame", "EllesmereUIThreatMeterFrame", UIParent)
+            local row = {}
+            row.fill = CreateFrame("StatusBar", nil, f)
+            row.fill:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+            row.bg = f:CreateTexture(nil, "BACKGROUND")
+            row.classIcon = f:CreateTexture(nil, "ARTWORK")
+            row.petIcon = f:CreateTexture(nil, "ARTWORK")
+            row.label = f:CreateFontString(nil, "OVERLAY")
+            row.value = f:CreateFontString(nil, "OVERLAY")
+            f.rows = { row }
+            local mod = kkowoUI.Modules.Get("damageMeterSkin")
+            mod.SkinThreatWindow(f)
+            local tex = row.fill:GetStatusBarTexture()
+            local first = tex._masks and #tex._masks or 0
+            mod.SkinThreatWindow(f)  -- 幂等：OnShow 重入不应叠加遮罩
+            local second = tex._masks and #tex._masks or 0
+            return { first = first, second = second, hooked = f:GetScript("OnShow") ~= nil }
+        ''')
+        assert res.first >= 1, f'威胁条进度条未加圆角遮罩: {res.first}'
+        assert res.first == res.second, f'威胁条重复刷皮肤叠加遮罩: {res.first} -> {res.second}'
+        assert res.hooked is True, '威胁条 OnShow 钩子未挂上'
+
+        return f'威胁窗 row.fill 遮罩 {res.first} 个、重复刷不叠加、OnShow 已挂'
+
+    check('回归-21：威胁条独立窗口圆角皮肤（#5）', t_threat_window_skin)
+
     print(f'\n离线测试汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

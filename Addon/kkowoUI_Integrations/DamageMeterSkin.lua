@@ -433,6 +433,8 @@ local function SkinWindowBars(w)
     end
 end
 
+local SkinThreatWindow  -- 前置声明：RefreshAll 先于威胁窗皮肤定义
+
 local function RefreshAll()
     local I = GetDMInternals()
     if I then
@@ -458,10 +460,68 @@ local function RefreshAll()
     end
     local tt = FindDMTooltipFrame()
     if tt then HookBreakdownTooltip(tt) end
+
+    -- 威胁统计窗独立于 DamageMeters 的 _windows，单独接入（未创建时等它 OnShow 再补）
+    local threat = _G.EllesmereUIThreatMeterFrame
+    if threat then SkinThreatWindow(threat) end
+end
+
+-- ---------------------------------------------------------------------------
+-- 3) 威胁统计窗（EllesmereUIThreatMeterFrame）：与伤害统计同一套圆角进度条与图标圆角
+--    EUI 的 ThreatMeter 是独立窗口（不走 DamageMeters 的 _windows），此前完全没进皮肤链路，
+--    所以左下威胁条一直是原生平条 + 方角，与右上伤害统计的流光玻璃观感割裂。
+-- ---------------------------------------------------------------------------
+local threatWindows = setmetatable({}, { __mode = "k" })
+
+local function SkinThreatWindowImpl(f)
+    if not (mod._active and IsSafe(f) and type(f.rows) == "table") then return end
+    local rad = GetBarRadius()
+    local rec = threatWindows[f]
+    if not rec then
+        rec = { rows = {} }
+        threatWindows[f] = rec
+    end
+    rec.rows = {}
+    for _, row in ipairs(f.rows) do
+        if type(row) == "table" and row.fill then
+            ApplyRoundedStatusBar(row.fill, true, rad, true)
+            if row.bg and ST and ST.MaskTexture then
+                ST.MaskTexture(row, row.bg, rad)
+            end
+            if row.classIcon then
+                ApplyRoundedIcon(row, row.classIcon, true, math_min(rad, 4), 18)
+            end
+            if row.petIcon then
+                ApplyRoundedIcon(row, row.petIcon, true, math_min(rad, 4), 18)
+            end
+            rec.rows[#rec.rows + 1] = row
+        end
+    end
+    if not rec.hooked and f.HookScript then
+        rec.hooked = true
+        f:HookScript("OnShow", function()
+            if mod._active then SkinThreatWindow(f) end
+        end)
+    end
+end
+
+SkinThreatWindow = SkinThreatWindowImpl
+mod.SkinThreatWindow = SkinThreatWindowImpl  -- 供测试/外部窗口重刷直接调用（幂等）
+
+local function UnskinThreatWindows()
+    for f, rec in pairs(threatWindows) do
+        for _, row in ipairs(rec.rows or {}) do
+            if row.fill then ApplyRoundedStatusBar(row.fill, false, 4, false) end
+            if ST and ST.ClearRoundedMask then ST.ClearRoundedMask(row) end
+            if row.classIcon then ApplyRoundedIcon(row, row.classIcon, false, 4, 18) end
+            if row.petIcon then ApplyRoundedIcon(row, row.petIcon, false, 4, 18) end
+        end
+        rec.rows = {}
+    end
 end
 
 function mod:OnEnable()
-    if not F.IsAddOnLoaded("EllesmereUIDamageMeters") then return end
+    if not F.IsAddOnLoaded("EllesmereUIDamageMeters") and not F.IsAddOnLoaded("EllesmereUIForeverEssentials") then return end
     RefreshAll()
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         RefreshAll()
@@ -472,6 +532,7 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+    UnskinThreatWindows()
     for fillBar in pairs(allTrackedBars) do
         ApplyRoundedStatusBar(fillBar, false, 4, false)
     end

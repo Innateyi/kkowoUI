@@ -142,6 +142,7 @@ local levelUpGlideGen = 0
 local activeQuestHex = "fcc87c"
 local activeQuestCol = { 0.99, 0.78, 0.48 }
 local activeFillCol = { 0.80, 0.66, 1.00 }
+local activeRestedCol = { 0.45, 0.86, 1.00 }
 local levelHalo, ilvlHalo
 local fx = {}
 local activeIlvlHex = ILVL_AION_HEX
@@ -644,7 +645,7 @@ local function SyncUnifiedHoverVisual()
     end
 end
 
-local function UpdateBarGlow(cur, max, questXP)
+local function UpdateBarGlow(cur, max, questXP, rested)
     if not xpFrame then return end
     local db = mod:GetDB()
     local glowOn = db.softGlow ~= false
@@ -655,6 +656,8 @@ local function UpdateBarGlow(cur, max, questXP)
     local showQuest = db.showQuestXP ~= false and (questXP or 0) > 0
     local qEndW = showQuest and math_floor(w * Clamp01(((cur or 0) + questXP) / math_max(1, max or 1)) + 0.5) or fillW
     local qW = math_max(0, qEndW - fillW)
+    local showRested = db.showRested ~= false and (rested or 0) > 0
+    local restedEndW = showRested and math_floor(w * Clamp01(((cur or 0) + rested) / math_max(1, max or 1)) + 0.5) or fillW
 
     -- 3 段均匀高斯背光晕：仅贴合已填充进度，空槽保持纯净深邃，无中心鼓包与方框糊边
     if glowOn and fillW > 2 then
@@ -669,17 +672,45 @@ local function UpdateBarGlow(cur, max, questXP)
         HideThreeSliceGlow(fx.questBloom)
     end
 
-    -- 紫色经验与暖橙可交任务段之间留 1px 柔和分隔线，无刺眼白竖线
-    if fx.questSeam then
-        if showQuest and qW > 1 and fillW > 2 and fillW < w - 2 then
-            fx.questSeam:ClearAllPoints()
-            fx.questSeam:SetPoint("TOP", xpFrame, "TOPLEFT", fillW, 0)
-            fx.questSeam:SetPoint("BOTTOM", xpFrame, "BOTTOMLEFT", fillW, 0)
-            fx.questSeam:Show()
-        else
-            fx.questSeam:Hide()
+    -- 交接处不再画 1px 硬分隔线：用 18px 双色渐变叠层把 紫/橙/双倍 三段融在一起，
+    -- 段与段之间不再出现「一刀切」的竖向割裂。
+    local function PlaceBlend(tex, x, c1, a1, c2, a2)
+        if not tex then return end
+        if not (x and x > 6 and x < w - 6) then tex:Hide(); return end
+        tex:ClearAllPoints()
+        tex:SetPoint("TOPLEFT", xpFrame, "TOPLEFT", x - 9, 0)
+        tex:SetPoint("BOTTOMLEFT", xpFrame, "BOTTOMLEFT", x - 9, 0)
+        tex:SetWidth(18)
+        local CC = _G.CreateColor
+        local ok = false
+        if CC then
+            ok = pcall(tex.SetGradient, tex, "HORIZONTAL",
+                CC(c1[1], c1[2], c1[3], a1), CC(c2[1], c2[2], c2[3], a2))
         end
+        if not ok then tex:SetColorTexture(c2[1], c2[2], c2[3], a2) end
+        tex:Show()
     end
+
+    local EMPTY = { 0.03, 0.04, 0.07 }
+    if showQuest then
+        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeQuestCol, 0.82)
+        if showRested and restedEndW > qEndW + 2 then
+            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 0.82, activeRestedCol, 0.26)
+            PlaceBlend(fx.blendC, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
+        else
+            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 0.82, EMPTY, 0)
+            if fx.blendC then fx.blendC:Hide() end
+        end
+    elseif showRested and restedEndW > fillW + 2 then
+        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeRestedCol, 0.26)
+        PlaceBlend(fx.blendB, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
+        if fx.blendC then fx.blendC:Hide() end
+    else
+        if fx.blendA then fx.blendA:Hide() end
+        if fx.blendB then fx.blendB:Hide() end
+        if fx.blendC then fx.blendC:Hide() end
+    end
+    if fx.questSeam then fx.questSeam:Hide() end
 end
 
 local function ApplyVisuals()
@@ -698,6 +729,7 @@ local function ApplyVisuals()
     activeFillCol = fillEnd
     activeQuestHex = questHex
     activeQuestCol = questEnd
+    activeRestedCol = restedCol
     activeIlvlHex = ilvlHex
 
     if xpFrame then
@@ -775,7 +807,7 @@ local function ApplyVisuals()
         -- 统一整体悬停与拖拽热区
         if xpHitBox then
             local leftExt = showEmblem and (math_max(40, iconSz + 6) + emblemGap) or 0
-            local topExt = topGap + pctSize + (db.showTopTimers and (subSize + 6) or 3)
+            local topExt = topGap + pctSize + 3
             local botExt = (showBottom or showEmblem) and (math_max(subSize, 12) + 10) or 4
             xpHitBox:ClearAllPoints()
             xpHitBox:SetPoint("TOPLEFT", xpFrame, "TOPLEFT", -leftExt, topExt)
@@ -1054,7 +1086,6 @@ local function UpdateXP()
     end
 
     local showEmblem = db.showEmblem ~= false
-    local showBottom = db.showBottomStats ~= false
     local curPct = cur / max * 100
 
     if not showEmblem then
@@ -1082,67 +1113,40 @@ local function UpdateXP()
         if xpTexts.percentAfter then xpTexts.percentAfter:Hide() end
     end
 
-    -- 上排右侧（关闭条下统计且启用左侧徽标时，直接切换图2极简风格：右显「预计 XX分」）
-    if showEmblem and not showBottom then
-        if etaRate > 1 then
-            local etaSec = rem / etaRate * 3600
-            xpTexts.xp:SetText((etaIsRef and "参考预计 " or "预计 ") .. FormatDuration(etaSec))
-        else
-            xpTexts.xp:SetText(string_format("%s / %s", FormatComma(cur), FormatComma(max)))
-        end
-    elseif (db.width or 430) >= 360 then
-        xpTexts.xp:SetText(string_format("%s / %s |cffb8c4d6· 剩余 %s|r", FormatComma(cur), FormatComma(max), FormatComma(rem)))
+    -- 上排右侧只留「当前 / 上限」；剩余与预计合并到下排左侧，整体严格两行信息
+    xpTexts.xp:SetText(string_format("%s / %s", FormatComma(cur), FormatComma(max)))
+
+    -- 下排左：剩余 + 预计（同一条，不再额外占行）
+    if etaRate > 1 then
+        local etaSec = rem / etaRate * 3600
+        xpTexts.rate:SetText(string_format("剩余 %s |cffb8c7dc· %s%s|r",
+            FormatComma(rem), etaIsRef and "参考预计 " or "预计 ", FormatDuration(etaSec)))
     else
-        xpTexts.xp:SetText(string_format("%s / %s", FormatComma(cur), FormatComma(max)))
+        xpTexts.rate:SetText(string_format("剩余 %s", FormatComma(rem)))
     end
+    xpTexts.rate:Show()
 
-    if db.showTopTimers == true then
-        xpTexts.levelTime:SetText("本级 " .. FormatDuration(levelSec))
-        xpTexts.sessionTime:SetText("本次 " .. FormatDuration(sessionSec))
-        xpTexts.levelTime:Show()
-        xpTexts.sessionTime:Show()
-    else
-        xpTexts.levelTime:Hide()
-        xpTexts.sessionTime:Hide()
+    -- 上排计时永远不占行；等级已由左侧徽标承载
+    xpTexts.levelTime:Hide()
+    xpTexts.sessionTime:Hide()
+
+    -- 下排右：只在真的有可交 / 双倍时出现，0% 不再占位（两行信息保持干净）
+    local rightParts = {}
+    if db.showQuestXP ~= false and questXP > 0 then
+        rightParts[#rightParts + 1] = string_format("可交 |cff%s+%.1f%%|r", activeQuestHex, questXP / max * 100)
     end
-
-    if showBottom then
-        if etaRate > 1 then
-            local etaSec = rem / etaRate * 3600
-            xpTexts.rate:SetText(string_format("%s %s |cffb8c7dc· %s/时%s|r",
-                etaIsRef and "参考预计" or "预计", FormatDuration(etaSec), F.FormatShortNumber(etaRate),
-                etaIsRef and "（上次）" or ""))
-        else
-            xpTexts.rate:SetText("|cffb0bfd4预计升级 · 计算中...|r")
-        end
-
-        local rightParts = {}
-        if db.showQuestXP ~= false then
-            local qPct = questXP / max * 100
-            if questXP > 0 then
-                rightParts[#rightParts + 1] = string_format("可交 |cff%s+%.1f%%|r", activeQuestHex, qPct)
-            else
-                rightParts[#rightParts + 1] = "|cffa8b6ca可交 0%|r"
-            end
-        end
-        if db.showRested ~= false then
-            local rPct = rested / max * 100
-            if rested > 0 then
-                rightParts[#rightParts + 1] = string_format("双倍 |cff5cd4ff%.0f%%|r", rPct)
-            else
-                rightParts[#rightParts + 1] = "|cffa8b6ca双倍 0%|r"
-            end
-        end
+    if db.showRested ~= false and rested > 0 then
+        rightParts[#rightParts + 1] = string_format("双倍 |cff5cd4ff%.0f%%|r", rested / max * 100)
+    end
+    if #rightParts > 0 then
         xpTexts.completedRested:SetText(table_concat(rightParts, "   "))
-        xpTexts.rate:Show()
         xpTexts.completedRested:Show()
     else
-        xpTexts.rate:Hide()
         xpTexts.completedRested:Hide()
     end
 
     xpFrame:Show()
-    UpdateBarGlow(cur, max, questXP)
+    UpdateBarGlow(cur, max, questXP, rested)
     UpdateEmblemStats()
 end
 
@@ -1309,6 +1313,14 @@ local function CreateFrames()
     fx.questSeam:SetColorTexture(0.04, 0.05, 0.08, 0.55)
     fx.questSeam:Hide()
 
+    -- 段间融合叠层（紫→橙→双倍，18px 双色渐变；替代原先 1px 硬分隔线）
+    for _, key in ipairs({ "blendA", "blendB", "blendC" }) do
+        local tex = ov:CreateTexture(nil, "ARTWORK", nil, 5)
+        tex:SetTexture(F.Theme.FLAT_TEX)
+        tex:Hide()
+        fx[key] = tex
+    end
+
     -- 可选 10% 极细刻度线（默认关闭，保持纯净通透条）
     xpFrame._ticks = {}
     for idx = 1, 9 do
@@ -1456,11 +1468,11 @@ local function CreateFrames()
         frame = xpFrame,
         order = 15,
         allowShiftDrag = false,
-        -- 默认贴屏幕顶部视觉居中（计入左侧职业徽印宽度偏移，确保整体视觉中轴与屏幕中线对齐）
-        defaultPoint = "TOP",
-        defaultRelPoint = "TOP",
-        defaultX = 25,
-        defaultY = -36,
+        -- 默认贴屏幕左上角（不遮任务栏/小地图），锁定后仍可 Shift 拖动微调
+        defaultPoint = "TOPLEFT",
+        defaultRelPoint = "TOPLEFT",
+        defaultX = 22,
+        defaultY = -22,
         -- 告知 EUI 解锁模式包含左侧徽印与上下方文字的真实视觉包围盒，居中吸附时严格按整体视觉中心对齐
         getInsets = function()
             local db = mod:GetDB()
@@ -1472,7 +1484,7 @@ local function CreateFrames()
             local showBottom = db.showBottomStats ~= false
             local iconSz = math_max(28, math_min(34, h + pctSize + 10))
             local leftExt = showEmblem and (math_max(40, iconSz + 6) + 9) or 0
-            local topExt = 6 + pctSize + (db.showTopTimers and (subSize + 6) or 2)
+            local topExt = 6 + pctSize + 2
             local botExt = (showBottom or showEmblem) and (math_max(subSize, 12) + 8) or 2
             return -leftExt, 0, -topExt, -botExt
         end,
@@ -1567,6 +1579,15 @@ function mod:OnEnable()
         db.v8SleekPillXP = true
         if db.height == 10 then
             db.height = 7
+        end
+    end
+    if not db.v10TopLeftXP then
+        db.v10TopLeftXP = true
+        -- 一次性迁到屏幕左上角并压成两行信息（老存档的居中位置不再沿用；之后拖动仍照常保存）
+        db.showTopTimers = false
+        db.showBottomStats = true
+        if F.DB and F.DB.SavePosition then
+            F.DB.SavePosition("XPBar", "TOPLEFT", "TOPLEFT", 22, -22)
         end
     end
 
@@ -1772,15 +1793,6 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             getValue = function() return db.softGlow ~= false end,
             setValue = function(v) db.softGlow = v == true; self:Refresh() end,
         })
-        curY = curY - rh
-
-        _, rh = w:DualRow(p, curY, {
-            type = "toggle",
-            text = "显示升级耗时",
-            tooltip = "在条上额外显示本级与本次耗时，关闭后悬停仍可查看。",
-            getValue = function() return db.showTopTimers == true end,
-            setValue = function(v) db.showTopTimers = v == true; self:Refresh() end,
-        }, blk)
         curY = curY - rh
         return curY
     end
