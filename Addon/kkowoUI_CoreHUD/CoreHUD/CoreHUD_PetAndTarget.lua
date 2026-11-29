@@ -637,7 +637,7 @@ local function BuildPetHUD()
         delay = 0.16, reverse = false, color = ST.COLORS.trail,
     })
     hpBar._flow = M.AttachBarLivingFlow(hpBar, hpBar._bar, {
-        reverse = false, period = 3.4, peakAlpha = 0.26, softAlpha = 0.14, depthAlpha = 0.20, depthSoftAlpha = 0.11,
+        reverse = false, period = 3.0, peakAlpha = 0.32, softAlpha = 0.18, depthAlpha = 0.26, depthSoftAlpha = 0.14,
     })
     f._hpBar = hpBar
 

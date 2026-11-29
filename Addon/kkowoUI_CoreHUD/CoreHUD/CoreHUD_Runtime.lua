@@ -690,14 +690,10 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
             CH.topTargetFrame:Hide()
         else
             local wasShown = CH.topTargetFrame:IsShown()
-            if isTargetSwitch == true and ST.IsFXEnabled("fx_targetArrive") and M.PlayFrameArriveSlide then
+            if isTargetSwitch == true then
+                -- 换目标时不再做整框淡入/滑入：整框 alpha 从 0.72→1 会被看成“目标条闪一下”，
+                -- 和条内流光叠在一起更像闪断。目标条只负责持续流光，出现/切换都保持稳定。
                 CH.topTargetFrame:Show()
-                M.PlayFrameArriveSlide(CH.topTargetFrame, {
-                    dx = 8,
-                    startAlpha = wasShown and 0.72 or 0.35,
-                    duration = 0.14,
-                    fadeDuration = 0.08,
-                })
             elseif instant and not wasShown then
                 CH.topTargetFrame:SetAlpha(0)
                 CH.topTargetFrame:Show()

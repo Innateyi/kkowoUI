@@ -865,6 +865,8 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         _enabled       = opts.enabled ~= false,
         _active        = false,
         _maskedRad     = -1,
+        _layoutW       = -1,
+        _layoutH       = -1,
     }
 
     local function IsFlowWantPlay()
@@ -975,6 +977,8 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         if rad ~= nil then
             ctrl._maskedRad = rad
         end
+        ctrl._layoutW = w
+        ctrl._layoutH = h
     end
 
     function ctrl:SyncMask(rad)
@@ -1024,6 +1028,14 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         local want = self._enabled and (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_barFlow", self._fxOverride)) == true
         if not want or not self._active then
             self:Refresh(rad)
+            return
+        end
+        -- 换目标/重设样式时尺寸和圆角通常没变：只重绑裁剪层，连 LayoutFlow 都不要跑，
+        -- 避免每换一个目标就把正在播放的 mover 重新定位造成一帧跳动。
+        local w = F.PlainNumber(self._bar.GetWidth and self._bar:GetWidth(), 0) or 0
+        local h = F.PlainNumber(self._bar.GetHeight and self._bar:GetHeight(), 0) or 0
+        if w == self._layoutW and h == self._layoutH and (rad == nil or rad == self._maskedRad) then
+            self:RebindClip()
             return
         end
         LayoutFlow(rad)

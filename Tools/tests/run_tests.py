@@ -6289,8 +6289,17 @@ def run_all():
         assert 'PaintCDMBarBg' in modern_src and '0.44' in modern_src, '冷却条底槽未统一成施法条半透明'
         assert '0.44' in swing_src and '0.44' in weapon_src, '挥砍/武器附魔底槽未统一成施法条半透明'
         assert 'FADE_IN_TEX' in xp_src and 'FADE_OUT_TEX' in xp_src, '经验条仍未改用 alpha 渐变贴图'
-        for fname in ('FadeIn.tga', 'FadeOut.tga'):
-            assert (ADDON_BASE / 'kkowoUI_Media' / 'Media' / 'Textures' / fname).is_file(), f'缺失 alpha 渐变贴图: {fname}'
+        for fname, left_a, right_a in (('FadeIn.tga', 0, 255), ('FadeOut.tga', 255, 0)):
+            p = ADDON_BASE / 'kkowoUI_Media' / 'Media' / 'Textures' / fname
+            assert p.is_file(), f'缺失 alpha 渐变贴图: {fname}'
+            try:
+                from PIL import Image
+                im = Image.open(p).convert('RGBA')
+                assert im.size == (256, 64), f'{fname} 尺寸必须是 256x64，当前 {im.size}'
+                assert im.getpixel((0, 32))[3] == left_a and im.getpixel((255, 32))[3] == right_a, \
+                    f'{fname} alpha 渐变方向不对'
+            except ImportError:
+                pass
 
         l_env, m_env, _ = _boot_fresh()
         res = l_env.execute(r'''
