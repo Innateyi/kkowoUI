@@ -601,6 +601,7 @@ local function BuildCastbarOverlay()
         defaultX = 0,
         defaultY = 215,
         allowShiftDrag = false,
+        getInsets = function() return F.Mover.ContentInsets(f, 2) end,
         -- 覆盖在 ERB / 单位框架施法条上时跟随宿主（拖宿主即可），只有暴雪宿主模式才由它自己占位
         isHidden = function() return not (mod._active and castHostKind == "blizz") end,
         isAnchored = function() return castHostKind ~= "blizz" end,

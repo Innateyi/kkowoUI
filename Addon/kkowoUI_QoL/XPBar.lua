@@ -141,6 +141,7 @@ local lastWatchedFaction = nil
 local levelUpGlideGen = 0
 local activeQuestHex = "fcc87c"
 local activeQuestCol = { 0.99, 0.78, 0.48 }
+local activeQuestTail = { 0.88, 0.59, 0.28 }
 local activeFillCol = { 0.80, 0.66, 1.00 }
 local activeFillStart = { 0.46, 0.36, 0.82 }
 local activeRestedCol = { 0.45, 0.86, 1.00 }
@@ -159,6 +160,15 @@ local function Clamp01(v)
     if v < 0 then return 0 end
     if v > 1 then return 1 end
     return v
+end
+
+local function MixColor(a, b, t)
+    t = Clamp01(t or 0)
+    return {
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    }
 end
 
 local function FormatComma(n)
@@ -693,13 +703,18 @@ local function UpdateBarGlow(cur, max, questXP, rested)
     end
 
     local EMPTY = { 0.03, 0.04, 0.07 }
+    local questA = 0.58
+    -- 可交任务段本身也做「亮→暗」渐变；融合叠层取同一位置的渐变值，
+    -- 避免末端出现一条比条体更亮的竖带，再被硬切成空槽。
+    local qAtFill = MixColor(activeQuestCol, activeQuestTail, fillW / math_max(1, w))
+    local qAtEnd = MixColor(activeQuestCol, activeQuestTail, qEndW / math_max(1, w))
     if showQuest then
-        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, activeQuestCol, 1.0)
+        PlaceBlend(fx.blendA, fillW, activeFillCol, 1, qAtFill, questA)
         if showRested and restedEndW > qEndW + 2 then
-            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 1.0, activeRestedCol, 0.55)
+            PlaceBlend(fx.blendB, qEndW, qAtEnd, questA, activeRestedCol, 0.55)
             PlaceBlend(fx.blendC, restedEndW, activeRestedCol, 0.26, EMPTY, 0)
         else
-            PlaceBlend(fx.blendB, qEndW, activeQuestCol, 1.0, EMPTY, 0)
+            PlaceBlend(fx.blendB, qEndW, qAtEnd, questA, EMPTY, 0)
             if fx.blendC then fx.blendC:Hide() end
         end
     elseif showRested and restedEndW > fillW + 2 then
@@ -731,6 +746,7 @@ local function ApplyVisuals()
     activeFillStart = fillStart
     activeQuestHex = questHex
     activeQuestCol = questEnd
+    activeQuestTail = questStart
     activeRestedCol = restedCol
     activeIlvlHex = ilvlHex
 
@@ -743,7 +759,7 @@ local function ApplyVisuals()
         -- 水平哑光平滑渐变三层填充（无塑料感垂直高光）
         local restedDim = { restedCol[1] * 0.72, restedCol[2] * 0.72, restedCol[3] * 0.74 }
         ApplyHorizBarColor(restedBar, restedDim, restedCol, 0.30)
-        ApplyHorizBarColor(questBar,  questStart, questEnd,  0.86)
+        ApplyHorizBarColor(questBar,  questEnd, questStart, 0.58)
         ApplyHorizBarColor(xpBar,     fillStart,  fillEnd,   1.00)
         if xpFrame._flow and xpFrame._flow.SetEnabled then
             xpFrame._flow:SetEnabled(mod._active == true)

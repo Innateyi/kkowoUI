@@ -27,6 +27,7 @@ F.Recorder = REC
 local SCHEMA_VERSION = 2
 local AUTO_ARM_KEY = "v1_initial"
 local AUTO_ARM_KEY_V2 = "v2_motion_fx"
+local AUTO_ARM_KEY_V3 = "v3_acceptance_20261129"
 local MAX_SESSION_ENTRIES = 1200
 local MAX_TOTAL_ENTRIES = 2000
 local MAX_SESSIONS = 4
@@ -289,6 +290,19 @@ end
 
 function FieldLog.Mark(text)
     FieldLog.Note("mark", text or "")
+end
+
+-- 仅取物品名；副本内可能返回机密值，读不到就留空，绝不影响掷点。
+local function SafeRollItemName(rollID)
+    if type(rollID) == "nil" or F.IsSecret(rollID) then return nil end
+    local fn = _G.GetLootRollItemInfo
+    if type(fn) ~= "function" then
+        fn = _G.C_Loot and _G.C_Loot.GetLootRollItemInfo
+    end
+    if type(fn) ~= "function" then return nil end
+    local ok, _, itemName = pcall(fn, rollID)
+    if ok and not F.IsSecret(itemName) then return CleanLogText(itemName, 120) end
+    return nil
 end
 
 function FieldLog.Status()
@@ -1091,6 +1105,7 @@ local function StartSession(instType, instName, instID, reason)
         args = { n = 1, v = { PackValue(reason or "auto", false) } },
         apis = apis,
     })
+    if REC.UpdateMarkButton then REC.UpdateMarkButton() end
 end
 
 local function StopSession(reason, silent)
@@ -1128,6 +1143,7 @@ local function StopSession(reason, silent)
     db.armed = false
     db.activeInstance = nil
     SyncRecordEventRegistration(false)
+    if REC.UpdateMarkButton then REC.UpdateMarkButton() end
 
     if wasRecording and not silent then
         F.Print("本次副本录像已保存（" .. tostring(instName or "副本") .. "，共 " .. tostring(savedCount)
@@ -1295,6 +1311,7 @@ function REC.Clear()
     db.currentSession = nil
     db.sessions = {}
     db.lastSession = nil
+    if REC.UpdateMarkButton then REC.UpdateMarkButton() end
     F.Print("已清空全部实机录像数据（不会重新触发首次自动待录）。")
 end
 
@@ -1348,6 +1365,85 @@ function REC.Mark(note)
     return snap
 end
 
+-- 录制中显示一个可拖动的小「记」按钮：副本里不用打字，点一下就是一次现场标记。
+local markButton
+local function SaveMarkButtonPos(btn)
+    local point, _, relPoint, x, y = btn:GetPoint(1)
+    if point then
+        EnsureDB().markPos = { point = point, relPoint = relPoint, x = x, y = y }
+    end
+end
+
+local function EnsureMarkButton()
+    if markButton then return markButton end
+    local btn = CreateFrame("Button", "kkowoUIRecMarkButton", _G.UIParent, "BackdropTemplate")
+    btn:SetSize(30, 30)
+    btn:SetFrameStrata("MEDIUM")
+    btn:SetClampedToScreen(true)
+    btn:SetMovable(true)
+    btn:RegisterForDrag("LeftButton")
+    btn:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8x8",
+        edgeFile = "Interface\\Buttons\\WHITE8x8",
+        edgeSize = 1,
+    })
+    btn:SetBackdropColor(0.035, 0.045, 0.075, 0.92)
+    btn:SetBackdropBorderColor(0.76, 0.58, 1.00, 0.82)
+
+    local dot = btn:CreateTexture(nil, "ARTWORK")
+    dot:SetSize(7, 7)
+    dot:SetPoint("CENTER", btn, "CENTER", 0, 5)
+    dot:SetTexture("Interface\\Common\\Indicator-Yellow")
+    dot:SetVertexColor(1.00, 0.74, 0.32, 0.96)
+    local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    fs:SetPoint("BOTTOM", btn, "BOTTOM", 0, 3)
+    fs:SetText("记")
+    fs:SetTextColor(0.92, 0.94, 0.98, 0.95)
+
+    btn:SetScript("OnClick", function()
+        if REC.Mark then REC.Mark("") end
+    end)
+    btn:SetScript("OnDragStart", function(self)
+        self:StartMoving()
+    end)
+    btn:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        SaveMarkButtonPos(self)
+    end)
+    btn:SetScript("OnEnter", function(self)
+        local tt = _G.GameTooltip
+        if not tt then return end
+        tt:SetOwner(self, "ANCHOR_RIGHT")
+        tt:AddLine("验收标记", 0.92, 0.94, 1.00)
+        tt:AddLine("点击记录当前区域 / 实例 / 战斗 / 鼠标框体。", 0.72, 0.75, 0.82)
+        tt:AddLine("拖动可移动；不需要时不用管，离开副本自动收起。", 0.60, 0.64, 0.72)
+        tt:Show()
+    end)
+    btn:SetScript("OnLeave", function()
+        if _G.GameTooltip then _G.GameTooltip:Hide() end
+    end)
+
+    local pos = EnsureDB().markPos
+    if type(pos) == "table" and type(pos.point) == "string" then
+        btn:SetPoint(pos.point, _G.UIParent, pos.relPoint or pos.point, pos.x or 0, pos.y or 0)
+    else
+        btn:SetPoint("TOPLEFT", _G.UIParent, "TOPLEFT", 12, -96)
+    end
+    btn:Hide()
+    markButton = btn
+    return btn
+end
+
+function REC.UpdateMarkButton()
+    local db = EnsureDB()
+    if db.recording ~= true then
+        if markButton then markButton:Hide() end
+        return
+    end
+    local btn = EnsureMarkButton()
+    btn:Show()
+end
+
 function REC.HandleSlash(rest)
     local raw = F.PlainString(rest, "") or ""
     raw = raw:gsub("^%s+", ""):gsub("%s+$", "")
@@ -1390,11 +1486,17 @@ watchFrame:RegisterEvent("PLAYER_LOGOUT")
 watchFrame:RegisterEvent("ADDON_ACTION_BLOCKED")
 watchFrame:RegisterEvent("ADDON_ACTION_FORBIDDEN")
 watchFrame:RegisterEvent("LUA_WARNING")
-watchFrame:SetScript("OnEvent", function(_, event, a1, a2)
+watchFrame:RegisterEvent("ENCOUNTER_START")
+watchFrame:RegisterEvent("ENCOUNTER_END")
+watchFrame:RegisterEvent("START_LOOT_ROLL")
+watchFrame:RegisterEvent("CONFIRM_LOOT_ROLL")
+watchFrame:RegisterEvent("CANCEL_LOOT_ROLL")
+watchFrame:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
     if event == "PLAYER_LOGIN" then
         FieldLog.Note("session", "login")
         REC.EnsureAutoArm(AUTO_ARM_KEY)
         REC.EnsureAutoArm(AUTO_ARM_KEY_V2)
+        REC.EnsureAutoArm(AUTO_ARM_KEY_V3)
         if type(REC._pendingAutoArmKeys) == "table" then
             for i = 1, #REC._pendingAutoArmKeys do
                 REC.EnsureAutoArm(REC._pendingAutoArmKeys[i])
@@ -1405,14 +1507,27 @@ watchFrame:SetScript("OnEvent", function(_, event, a1, a2)
         if db.recording then
             SyncRecordEventRegistration(true)
         end
+        if REC.UpdateMarkButton then REC.UpdateMarkButton() end
     elseif event == "PLAYER_ENTERING_WORLD" then
         local zone, instType = FieldContext()
+        FieldLog.Note("scene", "enter", { zone = zone, instanceType = instType })
         FieldLog.Note("zone", "enter", { zone = zone, instanceType = instType })
         EvaluateInstanceTransition("PLAYER_ENTERING_WORLD", a1, a2)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         local zone, instType = FieldContext()
+        FieldLog.Note("scene", "change", { zone = zone, instanceType = instType })
         FieldLog.Note("zone", "change", { zone = zone, instanceType = instType })
         EvaluateInstanceTransition("ZONE_CHANGED_NEW_AREA", nil, nil)
+    elseif event == "ENCOUNTER_START" then
+        FieldLog.Note("encounter", "start", { name = a2, difficulty = a3, groupSize = a4 })
+    elseif event == "ENCOUNTER_END" then
+        FieldLog.Note("encounter", "end", { name = a2, difficulty = a3, groupSize = a4, success = a5 })
+    elseif event == "START_LOOT_ROLL" then
+        FieldLog.Note("roll", "start", { rollID = a1, item = SafeRollItemName(a1) })
+    elseif event == "CONFIRM_LOOT_ROLL" then
+        FieldLog.Note("roll", "confirm", { rollID = a1, rollType = a2 })
+    elseif event == "CANCEL_LOOT_ROLL" then
+        FieldLog.Note("roll", "cancel", { rollID = a1 })
     else
         FieldEvent(event, event, a1, a2)
     end

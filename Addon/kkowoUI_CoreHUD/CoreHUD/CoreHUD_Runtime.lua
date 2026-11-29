@@ -794,6 +794,7 @@ CH.UpdateTopTargetHUD = UpdateTopTargetHUD
 --  5) EUI 原生单位框体残影挂钩与可选联动隐藏（战斗安全、可无损还原）
 ----------------------------------------------------------------------
 local SyncHiddenEUIFrames -- 前向声明
+local InstallEUIUnlockSuppression -- 前向声明
 
 -- EUI 玩家/目标框体平滑联动：仅在 fx_smoothMain 开启时写入 smoothing，关闭或停用时完整还原用户 EUI 原值
 local euiOrigSmoothing = setmetatable({}, { __mode = "k" })
@@ -856,11 +857,13 @@ local function AttachEUITrails()
                         if CH.euiTrailTarget then CH.euiTrailTarget:SyncAnchor() end
                         SyncEUISmoothing()
                         SyncHiddenEUIFrames()
+                        InstallEUIUnlockSuppression()
                     end
                 end)
             end
         end)
     end
+    InstallEUIUnlockSuppression()
 end
 
 local EUI_UF_GLOBALS = {
@@ -919,18 +922,52 @@ local function IsPlayerInCombatSafe()
     return false
 end
 
+-- EUI 解锁模式会把「正常运行中被 kkowoUI 接管的 EUI 框体」也摆出来让你拖。
+-- 这些框体在正常界面里根本看不见，继续出现只会挡住真正要调的 kkowoUI 元素。
+-- 这里只给 EUI 已注册的玩家/宠物/目标/目标的目标元素加一个只读 isHidden 包装，
+-- 不删除注册、不改 EUI 设置；关掉 kkowo 对应模块或打开「保留原始 EUI」就自动恢复。
+local EUI_UNLOCK_SUPPRESS_KEYS = { player = true, pet = true, target = true, targettarget = true }
+
+local function IsEUIUnitReplacedByKkowo(key)
+    if not (mod._active and mod:GetDB().keepOriginalEUI ~= true) then return false end
+    local db = mod:GetDB()
+    if key == "player" then return db.showCoreHUD ~= false end
+    if key == "pet" then return db.showPetFrame ~= false end
+    return db.enableTopTarget ~= false
+end
+
+InstallEUIUnlockSuppression = function()
+    local EUI = _G.EllesmereUI
+    local elems = EUI and EUI._unlockRegisteredElements
+    if type(elems) ~= "table" then return end
+    for key in pairs(EUI_UNLOCK_SUPPRESS_KEYS) do
+        local elem = elems[key]
+        if type(elem) == "table" and not elem._kkUnlockSuppressed then
+            local orig = elem.isHidden
+            elem.isHidden = function(k)
+                if IsEUIUnitReplacedByKkowo(key) then return true end
+                if type(orig) == "function" then return orig(k) end
+                return false
+            end
+            elem._kkUnlockSuppressed = true
+        end
+    end
+end
+CH.InstallEUIUnlockSuppression = InstallEUIUnlockSuppression
+
 SyncHiddenEUIFrames = function()
     local db = mod:GetDB()
     local active = mod._active == true
     local autoHide = active and (db.keepOriginalEUI ~= true)
 
-    local targetBar = db.enableTopTarget ~= false
-    if CH.GetTargetBarVisible then targetBar = CH.GetTargetBarVisible("target") == true end
+    local targetOwnedByKkowo = db.enableTopTarget ~= false
+    -- 只要 kkowoUI 接管了目标显示（含「仅姓名板」），EUI 目标框与目标的目标都必须一起让位。
+    -- 以前只在 GetTargetBarVisible()==true 时隐藏，导致「普通怪=仅姓名板」时 EUI 目标框又冒出来。
     local wantHide = {
         player       = autoHide and (db.showCoreHUD ~= false),
         pet          = autoHide and (db.showPetFrame ~= false),
-        target       = autoHide and targetBar,
-        targettarget = autoHide and targetBar,
+        target       = autoHide and targetOwnedByKkowo,
+        targettarget = autoHide and targetOwnedByKkowo,
     }
 
     local combatNow = (_G.InCombatLockdown and _G.InCombatLockdown()) == true
@@ -1010,6 +1047,7 @@ SyncHiddenEUIFrames = function()
             end
         end
     end)
+    InstallEUIUnlockSuppression()
 end
 
 ----------------------------------------------------------------------

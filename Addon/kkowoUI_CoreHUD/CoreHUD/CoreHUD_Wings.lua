@@ -2286,6 +2286,7 @@ local function BuildCoreHUD()
         defaultX = 0,
         defaultY = -238,
         allowShiftDrag = false,
+        getInsets = function() return F.Mover.ContentInsets(f, 2) end,
         isHidden = function() return not (mod._active and mod:GetDB().showCoreHUD ~= false) end,
     })
     f:EnableMouse(false)

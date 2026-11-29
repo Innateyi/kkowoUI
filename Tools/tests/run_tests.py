@@ -6205,6 +6205,149 @@ def run_all():
 
     check('回归-27：实机环境矩阵与 0经验/空目标/重载边界（#6）', t_environment_matrix_and_bounds)
 
+    # 回归-28：零打字验收（自动场景/首领/掷点标记 + 一键“记”按钮）与目标条流光不闪断
+    def t_zero_typing_and_target_flow():
+        rec_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'LiveRecorder.lua').read_text(encoding='utf-8')
+        assert 'kkowoUIRecMarkButton' in rec_src and 'UpdateMarkButton' in rec_src, '一键验收标记按钮未接入'
+        assert 'ENCOUNTER_START' in rec_src and 'START_LOOT_ROLL' in rec_src, '首领/掷点未自动写入现场日志'
+        motion_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'MotionEngine.lua').read_text(encoding='utf-8')
+        target_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
+        xp_src = (ADDON_BASE / 'kkowoUI_QoL' / 'XPBar.lua').read_text(encoding='utf-8')
+        assert 'function ctrl:RebindClip' in motion_src, '流光裁剪层轻量重绑 API 缺失'
+        assert 'RebindClip' in target_src and 'totBar:HookScript' in target_src, '目标条 OnShow 未轻量重绑流光'
+        assert 'activeQuestTail' in xp_src and 'questA = 0.58' in xp_src, '经验条可交任务段仍未做同色衰减'
+
+        l_env, m_env, _ = _boot_fresh()
+        m_env.SetInstanceMode(True, 'party', '死亡矿井')
+        m_env.FireEvent('PLAYER_ENTERING_WORLD', False, False)
+        m_env.AdvanceTime(0.5)
+        l_env.execute('kkowoUI.Recorder.Arm()')
+        m_env.FireEvent('ENCOUNTER_START', 123, '测试首领', 1, 5)
+        m_env.FireEvent('START_LOOT_ROLL', 401, 60000)
+        m_env.FireEvent('CONFIRM_LOOT_ROLL', 401, 1)
+        m_env.AdvanceTime(0.3)
+        res = l_env.execute(r'''
+            local REC = kkowoUI.Recorder
+            local db = kkowoUIRecordDB
+            local kinds = {}
+            for _, e in ipairs(db.fieldLog or {}) do kinds[e.k] = true end
+            REC.UpdateMarkButton()
+            local btn = _G.kkowoUIRecMarkButton
+            local shown = btn and btn:IsShown()
+            local before = (db.currentSession and db.currentSession.seq) or 0
+            if btn then btn:Click() end
+            local after = (db.currentSession and db.currentSession.seq) or 0
+
+            local f = _G.kkowoUI_TopTargetHUD
+            f:Show()
+            local flow = f._hpBar and f._hpBar._flow
+            local playing = flow and flow._active and flow._ag:IsPlaying() and flow._clip:IsShown()
+            local tile = flow and flow._tiles2 and flow._tiles2[1]
+            if flow and flow.RebindClip then flow:RebindClip() end
+            local keptTile = flow and flow._tiles2 and flow._tiles2[1] == tile
+            f:Hide()
+            return {
+                shown = shown, marked = after > before,
+                encounter = kinds.encounter == true, roll = kinds.roll == true, scene = kinds.scene == true,
+                flowPlaying = playing, keptTile = keptTile,
+            }
+        ''')
+        assert bool(res.shown) is True, '录制中“记”按钮未显示'
+        assert bool(res.marked) is True, '点击“记”按钮未写入现场标记'
+        assert bool(res.encounter) is True and bool(res.roll) is True and bool(res.scene) is True, \
+            f'自动场景/首领/掷点标签缺失: {res}'
+        assert bool(res.flowPlaying) is True, '目标条出现后流光没有持续播放'
+        assert bool(res.keptTile) is True, '轻量重绑不应重建流光瓦片'
+        return '自动场景/首领/掷点 + 一键“记”标记 + 目标条流光持续/不重建瓦片 全部通过'
+
+    check('回归-28：零打字验收与目标条流光不闪断', t_zero_typing_and_target_flow)
+
+    # 回归-29：仅姓名板时 EUI 目标框必须让位；EUI 解锁里被 kkowoUI 接管的单位框不再出现；框体按真实视觉包围盒
+    def t_eui_plate_target_and_unlock_cleanup():
+        runtime_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Runtime.lua').read_text(encoding='utf-8')
+        target_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
+        wings_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
+        mover_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'Mover.lua').read_text(encoding='utf-8')
+        assert 'targetOwnedByKkowo' in runtime_src, 'EUI 目标框仍只按 GetTargetBarVisible 隐藏，仅姓名板会漏'
+        assert 'InstallEUIUnlockSuppression' in runtime_src, 'EUI 解锁模式未清理被 kkowoUI 接管的单位框'
+        assert 'ContentInsets' in mover_src and 'ContentInsets' in target_src and 'ContentInsets' in wings_src, \
+            '解锁框体仍未按真实视觉包围盒计算'
+        assert 'getInsets = function() return F.Mover.ContentInsets(f, 2) end' in target_src, \
+            '目标/宠物框体未接入视觉包围盒'
+
+        l_env, m_env, _ = _boot_fresh()
+        res = l_env.execute(r'''
+            local function mk(name)
+                local f = CreateFrame("Frame", name, UIParent)
+                f:SetSize(120, 40)
+                f:SetPoint("CENTER")
+                f:SetAlpha(1)
+                f:Show()
+                return f
+            end
+            local player = mk("EllesmereUIUnitFrames_Player")
+            local pet = mk("EllesmereUIUnitFrames_Pet")
+            local target = mk("EllesmereUIUnitFrames_Target")
+            local tot = mk("EllesmereUIUnitFrames_TargetTarget")
+            EllesmereUI._unlockRegisteredElements = {
+                player       = { key = "player",       isHidden = function() return false end },
+                pet          = { key = "pet",          isHidden = function() return false end },
+                target       = { key = "target",       isHidden = function() return false end },
+                targettarget = { key = "targettarget", isHidden = function() return false end },
+            }
+            local db = kkowoUI.Modules.Get("coreHUD"):GetDB()
+            db.enableTopTarget = true
+            db.targetModeNormal = "plate"
+            db.keepOriginalEUI = false
+            db.showCoreHUD = true
+            db.showPetFrame = true
+            UnitExists = function(u) return u == "target" or u == "pet" or u == "targettarget" end
+            UnitIsPlayer = function() return false end
+            UnitCanAttack = function() return true end
+            UnitClassification = function() return "normal" end
+            UnitLevel = function() return 5 end
+            kkowoUI.Modules.Get("coreHUD"):OnRefresh()
+
+            local child = {
+                IsShown = function() return true end,
+                GetAlpha = function() return 1 end,
+                GetLeft = function() return 80 end,
+                GetRight = function() return 100 end,
+                GetTop = function() return 130 end,
+                GetBottom = function() return 120 end,
+            }
+            local fake = {
+                GetLeft = function() return 100 end,
+                GetRight = function() return 200 end,
+                GetTop = function() return 150 end,
+                GetBottom = function() return 100 end,
+                GetEffectiveScale = function() return 1 end,
+                GetRegions = function() return child end,
+                GetChildren = function() return end,
+            }
+            local il, ir = kkowoUI.Mover.ContentInsets(fake, 0)
+
+            return {
+                alpha = { player:GetAlpha(), pet:GetAlpha(), target:GetAlpha(), tot:GetAlpha() },
+                hidden = {
+                    EllesmereUI._unlockRegisteredElements.player.isHidden(),
+                    EllesmereUI._unlockRegisteredElements.pet.isHidden(),
+                    EllesmereUI._unlockRegisteredElements.target.isHidden(),
+                    EllesmereUI._unlockRegisteredElements.targettarget.isHidden(),
+                },
+                insetL = il, insetR = ir,
+            }
+        ''')
+        a_vals = [float(res.alpha[i]) for i in range(1, 5)]
+        h_vals = [bool(res.hidden[i]) for i in range(1, 5)]
+        assert all(a == 0.0 for a in a_vals), f'仅姓名板/EUI 接管时 EUI 单位框仍可见: alpha={a_vals} hidden={h_vals}'
+        assert all(bool(v) is True for v in h_vals), f'EUI 解锁中仍显示被 kkowoUI 接管的单位框: alpha={a_vals} hidden={h_vals}'
+        assert float(res.insetL) == -20.0, f'视觉包围盒未向左侧头像扩: left={res.insetL}'
+        assert float(res.insetR) <= 0, f'视觉包围盒右边界不应内缩: {res}'
+        return '仅姓名板隐藏 EUI 目标框 + 解锁清理被接管单位框 + 框体视觉包围盒 全部通过'
+
+    check('回归-29：EUI 仅姓名板目标框与解锁无用框体清理', t_eui_plate_target_and_unlock_cleanup)
+
     print(f'\n离线测试汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

@@ -173,6 +173,7 @@ local function BuildStandalone()
         defaultX = 0,
         defaultY = -262,
         allowShiftDrag = false,
+        getInsets = function() return F.Mover.ContentInsets(f, 2) end,
         isHidden = function() return not (mod._active and mod:GetDB().mode == "standalone") end,
     })
     f:EnableMouse(false)

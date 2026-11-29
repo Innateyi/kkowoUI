@@ -1044,6 +1044,24 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
         end
     end
 
+    -- 仅重新绑定裁剪层到当前填充纹理，不重建瓦片/不重置动画。
+    -- 目标条反复 Show/Hide、SetStatusBarTexture 时用它，避免“闪一下再静止”。
+    function ctrl:RebindClip()
+        if not (self._clip and self._bar) then return end
+        local target = self._clipTarget or self._bar:GetStatusBarTexture()
+        if target then
+            self._clip:ClearAllPoints()
+            self._clip:SetAllPoints(target)
+        end
+        if self._active then
+            self._clip:Show()
+            self._mover1:Show()
+            self._mover2:Show()
+            if not self._agDepth:IsPlaying() then self._agDepth:Play() end
+            if not self._ag:IsPlaying() then self._ag:Play() end
+        end
+    end
+
     function ctrl:SetPeriod(period)
         self._period = math_max(0.85, period or 3.0)
         if self._active then self:Refresh(self._maskedRad >= 0 and self._maskedRad or nil) end
@@ -1054,17 +1072,12 @@ function M.AttachBarLivingFlow(holder, statusBar, opts)
             if ctrl._active then LayoutFlow(ctrl._maskedRad >= 0 and ctrl._maskedRad or nil) end
         end)
     end
-    -- SetStatusBarTexture 会替换填充纹理；旧 clip 仍挂在已废弃的纹理上，
-    -- 表现就是「出现时流一下，随后变回普通条」。替换后立即重新绑定 clip。
+    -- SetStatusBarTexture 会替换填充纹理；旧 clip 仍挂在已废弃的纹理上。
+    -- 只重绑 clip，不重建瓦片/不重置动画，否则目标条每次换纹理都会闪一下。
     if (not ctrl._noHooks) and statusBar.SetStatusBarTexture and _G.hooksecurefunc then
         pcall(_G.hooksecurefunc, statusBar, "SetStatusBarTexture", function()
             if ctrl._active then
-                local target = ctrl._bar:GetStatusBarTexture()
-                if target then
-                    ctrl._clip:ClearAllPoints()
-                    ctrl._clip:SetAllPoints(target)
-                end
-                ctrl:Refresh(ctrl._maskedRad >= 0 and ctrl._maskedRad or nil)
+                ctrl:RebindClip()
             end
         end)
     end

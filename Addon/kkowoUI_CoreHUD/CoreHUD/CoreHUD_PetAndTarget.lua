@@ -680,6 +680,7 @@ local function BuildPetHUD()
         defaultX = -270,
         defaultY = -241,
         allowShiftDrag = false,
+        getInsets = function() return F.Mover.ContentInsets(f, 2) end,
         isHidden = function() return not (mod._active and mod:GetDB().showPetFrame ~= false and _G.UnitExists and _G.UnitExists("pet")) end,
     })
     f:EnableMouse(false)
@@ -786,6 +787,11 @@ local function BuildTopTargetHUD()
     totBar._nameText = totName
     totBar:Hide()
     f._totBar = totBar
+    totBar:HookScript("OnShow", function()
+        if totBar._flow and totBar._flow.RebindClip then
+            totBar._flow:RebindClip()
+        end
+    end)
 
     -- 目标增益/减益容器（挂在蓝条正下方，宽度与血蓝条 256px 对齐，绝不与右侧头像或目标的目标重叠）
     local auraHost = CreateFrame("Frame", nil, f)
@@ -795,10 +801,17 @@ local function BuildTopTargetHUD()
     auraHost:EnableMouse(false)
     f._auraHost = auraHost
 
-    -- 目标条每次重新出现都把流层重新绑到当前填充纹理，避免「出现时流一下、随后静止」
+    -- 目标条每次重新出现只重绑裁剪层，不重建流光瓦片/不重置动画，
+    -- 否则会「出现时闪一下、随后流光消失」。
     f:HookScript("OnShow", function()
-        for _, holder in ipairs({ f._hpBar, f._ppBar }) do
-            if holder and holder._flow and holder._flow.Refresh then holder._flow:Refresh() end
+        for _, holder in ipairs({ f._hpBar, f._ppBar, f._totBar }) do
+            if holder and holder._flow then
+                if holder._flow.RebindClip then
+                    holder._flow:RebindClip()
+                elseif holder._flow.Refresh then
+                    holder._flow:Refresh()
+                end
+            end
         end
     end)
 
@@ -812,6 +825,8 @@ local function BuildTopTargetHUD()
         defaultX = 0,
         defaultY = -88,
         allowShiftDrag = false,
+        -- 目标条的头像在左、目标的目标在右、BUFF 在下方，全部属于同一个可拖动整体。
+        getInsets = function() return F.Mover.ContentInsets(f, 2) end,
         isHidden = function() return not (mod._active and CH.GetTargetBarVisible("target")) end,
     })
     f:EnableMouse(false)

@@ -30,6 +30,58 @@ local function IsValidPos(pos)
         and nx == nx and ny == ny
 end
 
+-- 解锁框体的真实视觉包围盒：从框体自身矩形出发，把已经显示的子框体/贴图/文字
+-- （例如目标条左侧头像、右侧目标的目标、下方 BUFF）一起算进去。
+-- 返回 EUI 解锁模式使用的 getInsets：负值表示向外扩，不是裁掉。
+function Mover.ContentInsets(frame, pad)
+    if not (frame and frame.GetLeft) then return 0, 0, 0, 0 end
+    local fl = F.PlainNumber(frame:GetLeft(), nil)
+    local fr = F.PlainNumber(frame:GetRight(), nil)
+    local ft = F.PlainNumber(frame:GetTop(), nil)
+    local fb = F.PlainNumber(frame:GetBottom(), nil)
+    local s = F.PlainNumber(frame.GetEffectiveScale and frame:GetEffectiveScale(), 1) or 1
+    if not (fl and fr and ft and fb) or s <= 0 then return 0, 0, 0, 0 end
+
+    local minL, maxR, minB, maxT = fl, fr, fb, ft
+    local function Visit(obj, depth)
+        if not obj or depth > 5 then return end
+        local regions = obj.GetRegions and obj:GetRegions() or nil
+        if regions then
+            for _, r in ipairs({ regions }) do
+                if r and (not r.IsShown or r:IsShown()) then
+                    local a = r.GetAlpha and F.PlainNumber(r:GetAlpha(), 1) or 1
+                    if a and a > 0.02 then
+                        local l = F.PlainNumber(r.GetLeft and r:GetLeft(), nil)
+                        local rr = F.PlainNumber(r.GetRight and r:GetRight(), nil)
+                        local t = F.PlainNumber(r.GetTop and r:GetTop(), nil)
+                        local b = F.PlainNumber(r.GetBottom and r:GetBottom(), nil)
+                        if l and rr and t and b and rr > l and t > b then
+                            if l < minL then minL = l end
+                            if rr > maxR then maxR = rr end
+                            if b < minB then minB = b end
+                            if t > maxT then maxT = t end
+                        end
+                    end
+                end
+            end
+        end
+        local children = obj.GetChildren and obj:GetChildren() or nil
+        if children then
+            for _, c in ipairs({ children }) do
+                if c and (not c.IsShown or c:IsShown()) then Visit(c, depth + 1) end
+            end
+        end
+    end
+    Visit(frame, 0)
+
+    pad = F.PlainNumber(pad, 1.5) or 1.5
+    local dl = (fl - minL) / s + pad
+    local dr = (maxR - fr) / s + pad
+    local dt = (maxT - ft) / s + pad
+    local db = (fb - minB) / s + pad
+    return -dl, -dr, -dt, -db
+end
+
 local registeredElements = {}
 local registeredApply = {}
 local pendingUnlock = {}
