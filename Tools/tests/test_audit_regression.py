@@ -380,9 +380,16 @@ def run_all():
             dm.SkinThreatWindow(tf)
             local glassHidden0 = glass ~= nil and (not glass:IsShown())
 
-            -- Tooltip unified 0.80 default alpha
+            -- Tooltip unified 0.80 default alpha + live EnsureFallbackRoundMask execution
             local ts = kkowoUI.Modules.Get("tooltipStyle")
             local tipAlpha = ts and ts:GetDB().glassOpacity
+            local bgTex = GameTooltip:CreateTexture(nil, "BACKGROUND")
+            bgTex:SetAllPoints(GameTooltip)
+            GameTooltip:Show()
+            local okTipPaint, errTipPaint = pcall(function()
+                if ts and ts.OnRefresh then ts:OnRefresh() end
+            end)
+            assert(okTipPaint, "TooltipStyle OnRefresh/EnsureFallbackRoundMask 报错: " .. tostring(errTipPaint))
 
             -- EUI LootRolls bridge (real EUI v9.9.6 stores lootRolls under EllesmereUI._ModuleNS.EllesmereUIQoL.db.profile)
             local lrDB = { enabled = false }

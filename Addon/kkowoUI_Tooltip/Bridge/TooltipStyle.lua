@@ -1997,7 +1997,7 @@ local function EnsureFallbackRoundMask(tip)
         ST.ClearRoundedMask(tip)
         return
     end
-    local radius = GetPrettyRadius()
+    local radius = GetPrettyRoundRadius()
     for _, reg in ipairs({ tip:GetRegions() }) do
         if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" then
             local layer = reg.GetDrawLayer and F.PlainString(reg:GetDrawLayer(), nil) or nil

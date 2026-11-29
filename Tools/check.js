@@ -5,6 +5,7 @@
 //       7) 禁止 x and not F.IsSecret(x) 倒置机密值判断顺序
 //       8) 禁止 local x = obj:GetRegions()/GetChildren() 裸接多返回值（应包成 { obj:GetRegions() }）
 //       9) 禁止 DualRow 缺少第 4 参（应显式传 rightCfg 或 blank）
+//      10) 禁止裸调用未声明全局函数（拦截如 GetPrettyRadius() 拼写错函数名）
 'use strict';
 
 const fs = require('fs');
@@ -52,6 +53,12 @@ const ALLOWED_GLOBAL_PREFIXES = [
   'BINDING_HEADER_KKOWOUI_',
   'BINDING_NAME_KKOWOUI_',
 ];
+const ALLOWED_GLOBAL_CALLS = new Set([
+  'assert', 'collectgarbage', 'error', 'getmetatable', 'ipairs', 'loadstring',
+  'next', 'pairs', 'pcall', 'print', 'rawequal', 'rawget', 'rawset', 'select',
+  'setmetatable', 'tonumber', 'tostring', 'type', 'unpack', 'xpcall',
+  'CreateFrame',
+]);
 const LOCAL_STDLIB_ALIAS_RE = /^(?:math|string|table|bit)_[A-Za-z0-9_]+$/;
 function isAllowedGlobal(name) {
   if (ALLOWED_GLOBALS.has(name)) return true;
@@ -206,6 +213,13 @@ function checkFile(filePath) {
         return;
 
       case 'CallExpression': {
+        // 检查裸调用未声明全局函数（本项目所有 WoW API 均走 _G.xxx 或文件顶层 local 缓存）
+        if (node.base && node.base.type === 'Identifier') {
+          const fnName = node.base.name;
+          if (!hasLocal(fnName) && !ALLOWED_GLOBAL_CALLS.has(fnName)) {
+            errors.push(`${rel}:${node.loc.start.line}: 调用了未声明的全局函数 ${fnName}()（疑似拼写错误或漏声明 local）`);
+          }
+        }
         // 检查 DualRow 缺少第 4 个槽位参数（易导致半行右侧异常）
         if (node.base && node.base.type === 'MemberExpression' && node.base.indexer === ':'
           && node.base.identifier && node.base.identifier.type === 'Identifier'
