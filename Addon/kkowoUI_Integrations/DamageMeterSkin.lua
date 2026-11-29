@@ -473,7 +473,7 @@ mod.SkinWindow = SkinWindowBars  -- 供测试/其它统计窗口直接重刷（�
 local SkinThreatWindow  -- 前置声明：RefreshAll 先于威胁窗皮肤定义
 
 local function RefreshAll()
-    local I = GetDMInternals()
+    local I, ns = GetDMInternals()
     if I then
         if not dmHooked then
             dmHooked = true
@@ -486,6 +486,14 @@ local function RefreshAll()
                 _G.hooksecurefunc(I, "EnsureTooltipFrame", function()
                     local tt = FindDMTooltipFrame()
                     if tt then HookBreakdownTooltip(tt) end
+                end)
+            end
+            -- 切换统计类型/改边框样式时 EUI 会重建 windowBorderTarget 的描边贴图，
+            -- 新贴图需要重新套圆角，否则治疗/承伤面板又会变回直角。
+            if ns and type(ns.ApplyWindowBorder) == "function" then
+                _G.hooksecurefunc(ns, "ApplyWindowBorder", function()
+                    if type(I._windows) ~= "table" then return end
+                    for _, w in ipairs(I._windows) do SkinWindowBars(w) end
                 end)
             end
         end
