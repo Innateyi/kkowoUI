@@ -76,8 +76,9 @@ function Mover.ContentInsets(frame, pad)
     end
 
     local function Visit(obj, depth, parentScale, clipL, clipR, clipB, clipT)
-        if not obj or depth > 5 or obj._kkMoverIgnore then return end
+        if not obj or depth > 5 then return end
         if F.IsForbiddenFrame and F.IsForbiddenFrame(obj) then return end
+        if obj._kkMoverIgnore then return end
 
         local objScale = parentScale
         if obj.GetEffectiveScale then
@@ -91,7 +92,7 @@ function Mover.ContentInsets(frame, pad)
         local nextClipL, nextClipR, nextClipB, nextClipT = clipL, clipR, clipB, clipT
         if obj.DoesClipChildren then
             local okC, clips = pcall(obj.DoesClipChildren, obj)
-            if okC and clips == true then
+            if okC and (not F.IsSecret(clips)) and clips == true then
                 local cl, cr, cb, ct = ReadBoundsInFrameSpace(obj, objScale)
                 if cl then
                     if not nextClipL or cl > nextClipL then nextClipL = cl end
@@ -107,11 +108,11 @@ function Mover.ContentInsets(frame, pad)
             if okReg and type(regions) == "table" then
                 for i = 1, #regions do
                     local r = regions[i]
-                    if r and not r._kkMoverIgnore and not (F.IsForbiddenFrame and F.IsForbiddenFrame(r)) then
+                    if r and not (F.IsForbiddenFrame and F.IsForbiddenFrame(r)) and not r._kkMoverIgnore then
                         local isMask = false
                         if r.IsObjectType then
                             local okM, m = pcall(r.IsObjectType, r, "MaskTexture")
-                            if okM and m == true then isMask = true end
+                            if okM and (not F.IsSecret(m)) and m == true then isMask = true end
                         end
                         if not isMask then
                             local shown = true
@@ -152,7 +153,7 @@ function Mover.ContentInsets(frame, pad)
             if okCh and type(children) == "table" then
                 for i = 1, #children do
                     local c = children[i]
-                    if c and not c._kkMoverIgnore and not (F.IsForbiddenFrame and F.IsForbiddenFrame(c)) then
+                    if c and not (F.IsForbiddenFrame and F.IsForbiddenFrame(c)) and not c._kkMoverIgnore then
                         local shown = true
                         if c.IsShown then
                             local okSh, sh = pcall(c.IsShown, c)
@@ -365,8 +366,10 @@ function Mover.Register(opts)
             order = opts.order or 50,
             getFrame = function() return frame end,
             getSize = function()
-                local s = frame.GetScale and frame:GetScale() or 1
-                return frame:GetWidth() * s, frame:GetHeight() * s
+                local s = F.PlainNumber(frame.GetScale and frame:GetScale(), 1) or 1
+                local w = F.PlainNumber(frame.GetWidth and frame:GetWidth(), 0) or 0
+                local h = F.PlainNumber(frame.GetHeight and frame:GetHeight(), 0) or 0
+                return w * s, h * s
             end,
             -- EUI UnlockMode 协议：savePosition(barKey, point, relPoint, x, y)
             -- 兼容直接 4 参调用或带首参 key 的 5 参调用，彻底杜绝坐标错位损坏

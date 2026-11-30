@@ -1802,21 +1802,30 @@ local function MeasureOrbLatency()
     return lat
 end
 
-local function OnCastBegin(isChannel, castGUID, spellID, isUpdate)
+local function OnCastBegin(isChannel, castGUID, spellID, isUpdate, retried)
     local fn = isChannel and _G.UnitChannelInfo or _G.UnitCastingInfo
     if not fn then return end
-    local ok, name, _, tex, startMS, endMS = pcall(fn, "player")
-    if not ok or type(tex) == "nil" then return end
+    local ok, name, _, tex, startMS, endMS, _, r7, r8, r9 = pcall(fn, "player")
+    if not ok or type(tex) == "nil" then
+        if isChannel and not isUpdate and not retried then
+            C_Timer.After(0, function()
+                if mod._active then OnCastBegin(true, castGUID, spellID, false, true) end
+            end)
+        end
+        return
+    end
     local pName = F.PlainString(name, nil)
-    local pSid = F.PlainNumber(spellID, nil)
+    -- UnitChannelInfo 第 8 返为 spellID；UnitCastingInfo 第 9 返为 spellID
+    local infoSid = isChannel and F.PlainNumber(r8, nil) or F.PlainNumber(r9, nil)
+    local pSid = F.PlainNumber(spellID, nil) or infoSid
     if IsPermanentOrAspectSpell(pSid, pName) then return end
     local sMS = F.PlainNumber(startMS, nil)
     local eMS = F.PlainNumber(endMS, nil)
     local dur = (sMS and eMS and eMS > sMS) and ((eMS - sMS) / 1000)
         or ((CH.GetSpellCastTimeSafe and CH.GetSpellCastTimeSafe(pSid) or 0) / 1000)
     orbState.castActive = true
-    orbState.castSpellID = pSid or orbState.castSpellID
-    orbState.castName = pName or orbState.castName
+    orbState.castSpellID = pSid or (isUpdate and orbState.castSpellID or nil)
+    orbState.castName = pName or (isUpdate and orbState.castName or nil)
     orbState.castIsChannel = isChannel == true
     orbState.castSchool = CH.GetSpellSchoolSafe and CH.GetSpellSchoolSafe(orbState.castName, orbState.castSpellID) or nil
     orbState.castDuration = dur
@@ -1837,6 +1846,7 @@ local function OnCastBegin(isChannel, castGUID, spellID, isUpdate)
             isChannel = isChannel == true,
             latency = orbState.castLatency or 0,
             spellID = orbState.castSpellID,
+            spellName = orbState.castName,
         })
     end
 end

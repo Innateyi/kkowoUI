@@ -892,18 +892,32 @@ def run_all():
             local orb = cf._orb
             local mod = kkowoUI.Modules.Get("coreHUD")
 
-            -- F2: Luminous Cast-Orb ring + latency arc + channel ticks + delay pulse + interrupt finish
+            -- F2: Luminous Cast-Orb ring + latency arc + radial channel ticks ABOVE cd (Wrack / Mind Flay / 15-tick Hellfire) + delay pulse + interrupt finish
+            local function countOrbTicks()
+                local n = 0
+                if orb._tickDots then
+                    for _, d in ipairs(orb._tickDots) do if d:IsShown() then n = n + 1 end end
+                end
+                return n
+            end
             CH.SetOrbTimerArc(GetTime(), 2.5, 1.0, 0.43, 0.11, { isCast = true, isChannel = true, latency = 0.25, spellID = 5143 })
             local castRingShown = orb._cd:IsShown() and orb._cdGlow:IsShown()
             local latencyShown = orb._latencyCD and orb._latencyCD:IsShown()
-            local tickCount = 0
-            if orb._tickDots then
-                for _, d in ipairs(orb._tickDots) do if d:IsShown() then tickCount = tickCount + 1 end end
-            end
+            local tickCount = countOrbTicks()
+            local tickHostAboveCD = orb._tickHost ~= nil and orb._tickHost:GetFrameLevel() > orb._cd:GetFrameLevel()
+            -- Warlock Wrack (折磨, 1316697 = 6 ticks -> 5 dividers)
+            CH.SetOrbTimerArc(GetTime(), 6.0, 0.62, 0.36, 0.96, { isCast = true, isChannel = true, spellID = 1316697, spellName = "折磨" })
+            local wrackOrbTicks = countOrbTicks()
+            -- Priest Mind Flay by name alias (精神鞭挞, nil spellID -> 3 ticks -> 2 dividers)
+            CH.SetOrbTimerArc(GetTime(), 3.0, 0.62, 0.36, 0.96, { isCast = true, isChannel = true, spellID = nil, spellName = "精神鞭挞" })
+            local flayOrbTicks = countOrbTicks()
+            -- 15-tick Hellfire / 15s Drain Life (403677 -> 14 dividers)
+            CH.SetOrbTimerArc(GetTime(), 15.0, 0.62, 0.36, 0.96, { isCast = true, isChannel = true, spellID = 403677, spellName = "吸取生命" })
+            local drain15OrbTicks = countOrbTicks()
             local delayOK = pcall(CH.PlayOrbDelayPulse) == true
             local finishOK = pcall(CH.PlayOrbCastFinish, "interrupt") == true
             CH.SetOrbTimerArc(nil, nil)
-            local clearedClean = (not orb._cd:IsShown()) and (not orb._latencyCD:IsShown())
+            local clearedClean = (not orb._cd:IsShown()) and (not orb._latencyCD:IsShown()) and countOrbTicks() == 0
 
             -- #1 Rested Indicator: OOC resting -> shown & breathing; unlock quiet -> animation stopped; combat/outside -> hidden
             local origRest = _G.IsResting
@@ -946,15 +960,32 @@ def run_all():
             _G.UnitPower, _G.UnitPowerMax, _G.UnitPowerType, _G.UnitThreatSituation, _G.UnitAffectingCombat = origUP, origUM, origPT, origTS, origCbt
             CH.UpdateThreatAndManaGlow()
 
-            -- #8 CastbarMotion compactWithOrb & targetInterruptVisual switches
+            -- #8 CastbarMotion standalone full bar default + Mover secret DoesClipChildren guard
             local cm = kkowoUI.Modules.Get("castbarMotion")
             local cmDB = cm and cm:GetDB()
             local orbCastActive = mod:IsOrbCastRingActive() == true
+            local ov = _G.kkowoUI_CastbarOverlay
+            -- Test secret DoesClipChildren boolean on a child frame inside Mover.ContentInsets (BugSack #28)
+            local secHolder = CreateFrame("Frame", nil, UIParent)
+            secHolder:SetSize(200, 40)
+            local secChild = CreateFrame("Frame", nil, secHolder)
+            secChild:SetSize(40, 20)
+            local secretBool = {}
+            local origSec = _G.issecretvalue
+            _G.issecretvalue = function(v) return v == secretBool or (origSec and origSec(v)) end
+            secChild.DoesClipChildren = function() return secretBool end
+            secChild.IsObjectType = function() return secretBool end
+            local moverSecretOK = pcall(kkowoUI.Mover.ContentInsets, secHolder, 2) == true
+            _G.issecretvalue = origSec
 
             return {
                 castRingShown = castRingShown,
                 latencyShown = latencyShown,
                 tickCount = tickCount,
+                tickHostAboveCD = tickHostAboveCD,
+                wrackOrbTicks = wrackOrbTicks,
+                flayOrbTicks = flayOrbTicks,
+                drain15OrbTicks = drain15OrbTicks,
                 delayOK = delayOK,
                 finishOK = finishOK,
                 clearedClean = clearedClean,
@@ -968,21 +999,54 @@ def run_all():
                 lowManaShown = lowManaShown,
                 otShown = otShown,
                 orbCastActive = orbCastActive,
-                cmCompact = cmDB and cmDB.compactWithOrb == true,
+                cmFullBarDefault = cmDB and cmDB.compactWithOrb == false,
                 cmInterrupt = cmDB and cmDB.targetInterruptVisual == true,
+                cmTickHostAboveBar = ov ~= nil and ov._tickHost ~= nil and ov._tickHost:GetFrameLevel() > ov._bar:GetFrameLevel(),
+                moverSecretOK = moverSecretOK,
             }
         end)()''')
-        assert res.castRingShown and res.latencyShown and int(res.tickCount) == 2 and res.delayOK and res.finishOK and res.clearedClean, \
+        # Verify CastbarMotion standalone bar actually renders 5 tick dividers for Warlock Wrack (1316697)
+        lua.execute(r'''
+            _G.__origUCI_t19 = _G.UnitChannelInfo
+            local tNow = GetTime() * 1000
+            _G.UnitChannelInfo = function(u)
+                if u == "player" then return "折磨", "折磨", 136163, tNow, tNow + 6000, false, false, 1316697 end
+            end
+        ''')
+        mock.FireEvent('UNIT_SPELLCAST_CHANNEL_START', 'player', 'guid-wrack-2', 1316697)
+        cb_res = lua.eval(r'''(function()
+            local ov = _G.kkowoUI_CastbarOverlay
+            local shownTicks = 0
+            if ov and ov._ticks then
+                for _, tk in ipairs(ov._ticks) do if tk:IsShown() then shownTicks = shownTicks + 1 end end
+            end
+            local barA = ov and ov._bar and ov._bar:GetAlpha() or 0
+            local ovShown = ov and ov:IsShown() == true
+            _G.UnitChannelInfo = _G.__origUCI_t19
+            _G.__origUCI_t19 = nil
+            return { shownTicks = shownTicks, barA = barA, ovShown = ovShown }
+        end)()''')
+        mock.FireEvent('UNIT_SPELLCAST_CHANNEL_STOP', 'player', 'guid-wrack-2', 1316697)
+        mover_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'Mover.lua').read_text(encoding='utf-8')
+        assert 'not F.IsSecret(clips)' in mover_src and 'not F.IsSecret(m)' in mover_src, \
+            'Mover.lua 缺少 DoesClipChildren / IsObjectType 的 12.1 机密布尔守卫'
+        assert res.castRingShown and res.latencyShown and int(res.tickCount) == 2 and res.tickHostAboveCD and res.delayOK and res.finishOK and res.clearedClean, \
             f'F2 施法星环/延迟弧/引导刻度/打退/打断异常: {res}'
+        assert int(res.wrackOrbTicks) == 5 and int(res.flayOrbTicks) == 2 and int(res.drain15OrbTicks) == 14, \
+            f'施法圆环引导分段跳数异常(折磨=5/鞭挞=2/15s吸取=14): {res}'
         assert res.restShownOOC and res.restQuietUnlock and res.restHiddenOutside, f'#1 休息星光 Zzz 状态切换异常: {res}'
         assert int(res.ticksNoUnit) == 0 and int(res.ticksWithTarget) == 1 and res.outOfRangeDetected and int(res.ticksAfterClear) == 0, \
             f'#2 超距淡隐或无目标零轮询异常: {res}'
         assert res.lowManaShown and res.otShown, f'#3 低蓝/OT 边缘呼吸预警异常: {res}'
-        assert res.orbCastActive and res.cmCompact and res.cmInterrupt, f'施法条精简胶囊或 #8 目标可打断默认项异常: {res}'
+        assert res.orbCastActive and res.cmFullBarDefault and res.cmInterrupt and res.cmTickHostAboveBar, \
+            f'施法条独立完整条默认项/刻度层/#8 目标可打断异常: {res}'
+        assert res.moverSecretOK, 'Mover.ContentInsets 遇 12.1 机密 DoesClipChildren 布尔值不应抛错'
+        assert cb_res.ovShown and float(cb_res.barA) >= 0.99 and int(cb_res.shownTicks) == 5, \
+            f'独立施法条折磨(1316697)应显示完整横条与 5 条分段刻度: {cb_res}'
         cm_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CastbarMotion.lua').read_text(encoding='utf-8')
         assert 'targetCastEvFrame' in cm_src and 'SetAlphaFromBoolean' in cm_src, \
             'CastbarMotion 缺少独立 targetCastEvFrame 或 12.1 SetAlphaFromBoolean 机密适配'
-        return 'F2施法星环(延迟弧+引导刻度+打退+打断) + #1休息Zzz(解锁静默) + #2超距(无目标0轮询) + #3OT/低蓝 + #8目标打断全部通过'
+        return 'F2施法星环(延迟弧+径向分段刻度[折磨5/鞭挞2/15s14]+打退+打断) + 独立施法条(5段刻度) + Mover机密守卫 + #1/#2/#3/#8 全部通过'
 
     check('审计回归-19：F2 施法星环与 #1/#2/#3/#8/#9 状态微指示器', test_19_cast_orb_and_micro_indicators)
 

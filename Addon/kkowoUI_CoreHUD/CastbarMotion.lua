@@ -32,7 +32,8 @@ local mod = F.RegisterModule("castbarMotion", {
     defaults = {
         enabled = true,
         hideIconWhenOrb = true,       -- 中央技能球开启时自动隐藏施法条左侧重复图标
-        compactWithOrb = true,        -- 中央技能球环形施法开启时收拢为极简「法术名 + 读秒」暗玻璃副胶囊（关=完整横条）
+        compactWithOrb = false,       -- 默认独立显示完整横条（含进度与引导分段刻度）；开启后收拢为极简胶囊
+        v2FullCastbarMigrated = false,
         textOutside = true,           -- 技能名与时间清爽排布在条外下方（左下/右下）
         showLatency = true,
         showChannelTicks = true,
@@ -44,36 +45,6 @@ local mod = F.RegisterModule("castbarMotion", {
         barHeight = 14,
     },
 })
-
--- 经典/无限服主流引导法术跳数表（按法术名或 ID 自动匹配）
-local CHANNEL_TICKS_BY_ID = {
-    [5143] = 3, [5144] = 4, [5145] = 5, [8416] = 5, [8417] = 5, [10211] = 5, [10212] = 5, [25345] = 5, -- 奥术飞弹
-    [10] = 8, [6141] = 8, [8427] = 8, [10185] = 8, [10186] = 8, [10187] = 8, -- 暴风雪
-    [12051] = 4, -- 唤醒
-    [15407] = 3, [17311] = 3, [17312] = 3, [17313] = 3, [17314] = 3, [18807] = 3, -- 精神鞭笞
-    [689] = 5, [699] = 5, [709] = 5, [7651] = 5, [11699] = 5, [11700] = 5, -- 吸取生命
-    [1120] = 5, [8288] = 5, [8289] = 5, [11675] = 5, -- 吸取灵魂
-    [5138] = 5, [6226] = 5, [11703] = 5, [11704] = 5, -- 吸取法力
-    [5740] = 4, [6219] = 4, [11677] = 4, [11678] = 4, -- 火焰之雨
-    [1949] = 15, [11683] = 15, [11684] = 15, -- 地狱烈焰
-    [1510] = 6, [14294] = 6, [14295] = 6, -- 乱射
-    [740] = 5, [8918] = 5, [9862] = 5, [9863] = 5, -- 宁静
-    [16914] = 10, [17401] = 10, [17402] = 10, -- 飓风
-}
-
-local CHANNEL_TICKS_BY_NAME = {
-    ["奥术飞弹"] = 5, ["Arcane Missiles"] = 5,
-    ["暴风雪"] = 8, ["Blizzard"] = 8,
-    ["唤醒"] = 4, ["Evocation"] = 4,
-    ["精神鞭笞"] = 3, ["Mind Flay"] = 3,
-    ["吸取生命"] = 5, ["Drain Life"] = 5,
-    ["吸取灵魂"] = 5, ["Drain Soul"] = 5,
-    ["吸取法力"] = 5, ["Drain Mana"] = 5,
-    ["火焰之雨"] = 4, ["Rain of Fire"] = 4,
-    ["乱射"] = 6, ["Volley"] = 6,
-    ["宁静"] = 5, ["Tranquility"] = 5,
-    ["飓风"] = 10, ["Hurricane"] = 10,
-}
 
 local overlay = nil
 local ghostFrame = nil
@@ -377,7 +348,7 @@ end
 
 local function ShouldUseCompactOrbPill()
     local db = mod:GetDB()
-    if db.compactWithOrb == false then return false end
+    if db.compactWithOrb ~= true then return false end
     local core = F.Modules.Get("coreHUD")
     if core and core.IsOrbCastRingActive and core:IsOrbCastRingActive() then
         return true
@@ -447,7 +418,13 @@ local function RefreshOverlayChrome()
         overlay._bar:SetAlpha(0)
         if overlay._latency then overlay._latency:Hide() end
         if overlay._ticks then
-            for i = 1, 15 do if overlay._ticks[i] then overlay._ticks[i]:Hide() end end
+            for i = 1, 15 do
+                local tk = overlay._ticks[i]
+                if tk then
+                    tk:Hide()
+                    if tk._shadow then tk._shadow:Hide() end
+                end
+            end
         end
     else
         local r1, g1, b1 = ST.GetClassGradient()
@@ -566,15 +543,23 @@ local function BuildCastbarOverlay()
     lat:Hide()
     f._latency = lat
 
-    -- 引导跳数刻度池
+    -- 引导跳数刻度池：挂在高于填充与流光的独立子层（低于文字层），2px 高对比白线 + 暗底描边，浅黄/深紫底均清晰可见
+    local tickHost = CreateFrame("Frame", nil, barHost)
+    tickHost:SetAllPoints(barHost)
+    tickHost:SetFrameLevel(sb:GetFrameLevel() + 6)
+    tickHost:EnableMouse(false)
+    f._tickHost = tickHost
     f._ticks = {}
     for i = 1, 15 do
-        local tk = sb:CreateTexture(nil, "OVERLAY", nil, 3)
-        tk:SetWidth(1)
-        tk:SetPoint("TOP", sb, "TOP", 0, -1)
-        tk:SetPoint("BOTTOM", sb, "BOTTOM", 0, 1)
-        tk:SetColorTexture(1, 1, 1, 0.45)
+        local tkBg = tickHost:CreateTexture(nil, "OVERLAY", nil, 1)
+        tkBg:SetWidth(3)
+        tkBg:SetColorTexture(0, 0, 0, 0.48)
+        tkBg:Hide()
+        local tk = tickHost:CreateTexture(nil, "OVERLAY", nil, 2)
+        tk:SetWidth(2)
+        tk:SetColorTexture(1, 1, 1, 0.92)
         tk:Hide()
+        tk._shadow = tkBg
         f._ticks[i] = tk
     end
 
@@ -762,20 +747,49 @@ function F._BuildDemoCastbar(parent, w, h, fxOverride)
     return f
 end
 
+local function HideChannelTicks()
+    if not (overlay and overlay._ticks) then return end
+    for i = 1, 15 do
+        local tk = overlay._ticks[i]
+        if tk then
+            tk:Hide()
+            if tk._shadow then tk._shadow:Hide() end
+        end
+    end
+end
+
 local function LayoutChannelTicks(spellID, spellName)
     if not overlay then return end
-    for i = 1, 15 do overlay._ticks[i]:Hide() end
+    HideChannelTicks()
     if mod:GetDB().showChannelTicks == false then return end
-    local count = (spellID and CHANNEL_TICKS_BY_ID[spellID]) or (spellName and CHANNEL_TICKS_BY_NAME[spellName]) or 0
+    local count = (ST.GetChannelTicks and ST.GetChannelTicks(spellID, spellName, castState.duration)) or 0
     if count <= 1 then return end
-    local w = F.PlainNumber(overlay._barHost:GetWidth(), 220) or 220
+    local w = F.PlainNumber(overlay._barHost:GetWidth(), nil)
+    if not w or w <= 0 then
+        local ovW = F.PlainNumber(overlay:GetWidth(), 249) or 249
+        local iconOff = (overlay._iconBox and overlay._iconBox:IsShown())
+            and ((F.PlainNumber(overlay._iconBox:GetWidth(), 16) or 16) + 4) or 0
+        w = math_max(40, ovW - iconOff)
+    end
+    local px = (ST.GetPixelSize and ST.GetPixelSize(overlay._barHost)) or 1
+    local coreW = math_max(1.5, 2 * px)
+    local bgW = coreW + math_max(1, px)
     local nTicks = math_min(15, count - 1)
     for i = 1, nTicks do
         local tk = overlay._ticks[i]
+        local x = w * (i / count)
         tk:ClearAllPoints()
-        tk:SetPoint("TOP", overlay._barHost, "TOPLEFT", w * (i / count), -1)
-        tk:SetPoint("BOTTOM", overlay._barHost, "BOTTOMLEFT", w * (i / count), 1)
+        tk:SetWidth(coreW)
+        tk:SetPoint("TOP", overlay._barHost, "TOPLEFT", x, -1)
+        tk:SetPoint("BOTTOM", overlay._barHost, "BOTTOMLEFT", x, 1)
         tk:Show()
+        if tk._shadow then
+            tk._shadow:ClearAllPoints()
+            tk._shadow:SetWidth(bgW)
+            tk._shadow:SetPoint("TOP", overlay._barHost, "TOPLEFT", x, -1)
+            tk._shadow:SetPoint("BOTTOM", overlay._barHost, "BOTTOMLEFT", x, 1)
+            tk._shadow:Show()
+        end
     end
 end
 
@@ -1022,7 +1036,7 @@ local function ApplySecretUninterruptibleOverlay(notInt)
     overlay._lockTex:Hide()
 end
 
-local function StartCast(isChannel, isEmpower)
+local function StartCast(isChannel, isEmpower, retried)
     BuildCastbarOverlay()
     local fn = isChannel and _G.UnitChannelInfo or _G.UnitCastingInfo
     if not fn then return end
@@ -1036,7 +1050,15 @@ local function StartCast(isChannel, isEmpower)
         notInt = castID
         castID = nil
     end
-    if type(name) == "nil" then return end
+    if type(name) == "nil" then
+        -- 引导快速重施（切条连按）首帧 UnitChannelInfo 可能瞬空，下一帧补偿重试一次
+        if isChannel and not retried then
+            C_Timer.After(0, function()
+                if mod._active then StartCast(true, isEmpower, true) end
+            end)
+        end
+        return
+    end
 
     local sMS = F.PlainNumber(startMS, nil)
     local eMS = F.PlainNumber(endMS, nil)
@@ -1124,7 +1146,7 @@ local function StartCast(isChannel, isEmpower)
         if isChannel then
             LayoutChannelTicks(castState.spellID, castState.spellName)
         else
-            for i = 1, 15 do overlay._ticks[i]:Hide() end
+            HideChannelTicks()
         end
         if overlay._spark then
             overlay._spark:SetShown(mod:GetDB().showSpark ~= false)
@@ -1132,7 +1154,7 @@ local function StartCast(isChannel, isEmpower)
         end
     else
         if overlay._latency then overlay._latency:Hide() end
-        for i = 1, 15 do overlay._ticks[i]:Hide() end
+        HideChannelTicks()
         if overlay._spark then overlay._spark:SetShown(false) end
     end
 
@@ -1323,6 +1345,13 @@ local function AttachTargetCastSpark()
 end
 
 function mod:OnEnable()
+    local db = self:GetDB()
+    if not db.v2FullCastbarMigrated then
+        db.v2FullCastbarMigrated = true
+        if db.compactWithOrb == true then
+            db.compactWithOrb = false
+        end
+    end
     BuildCastbarOverlay()
     ApplyHostMute(true)
     AttachTargetCastSpark()
@@ -1487,8 +1516,8 @@ function mod:BuildOptions(W, parent, y, enableSlot)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
         text = "中球精简条",
-        tooltip = "开启中球施法环时，横条收拢为「法术名 + 读秒」小胶囊。",
-        getValue = function() return db.compactWithOrb ~= false end,
+        tooltip = "开启后横条收拢为小胶囊；关闭则独立显示完整施法条。",
+        getValue = function() return db.compactWithOrb == true end,
         setValue = function(v) db.compactWithOrb = v == true; RefreshOverlayChrome() end,
     })
     y = y - h

@@ -549,38 +549,51 @@ local function UpdateOrbAppearance(triggerBurst)
     UpdateOrbAmbientGlow()
 end
 
-local ORB_CHANNEL_TICKS = {
-    [5143] = 3, [5144] = 4, [5145] = 5, [8416] = 5, [8417] = 5, [10211] = 5, [10212] = 5, [25345] = 5,
-    [10] = 8, [6141] = 8, [8427] = 8, [10185] = 8, [10186] = 8, [10187] = 8,
-    [12051] = 4, [15407] = 3, [17311] = 3, [17312] = 3, [17313] = 3, [17314] = 3, [18807] = 3,
-    [689] = 5, [699] = 5, [709] = 5, [7651] = 5, [11699] = 5, [11700] = 5,
-    [1120] = 5, [8288] = 5, [8289] = 5, [11675] = 5,
-    [5138] = 5, [6226] = 5, [11703] = 5, [11704] = 5,
-    [5740] = 4, [6219] = 4, [11677] = 4, [11678] = 4,
-    [1949] = 15, [11683] = 15, [11684] = 15,
-    [1510] = 6, [14294] = 6, [14295] = 6,
-    [740] = 5, [8918] = 5, [9862] = 5, [9863] = 5,
-    [16914] = 10, [17401] = 10, [17402] = 10,
-}
-
-local function SetOrbChannelTicks(spellID, show)
-    local orb = CH.coreFrame and CH.coreFrame._orb
+local function HideOrbChannelTicks(orb)
     if not (orb and orb._tickDots) then return end
-    local count = (show and spellID and ORB_CHANNEL_TICKS[spellID]) or 0
-    if count <= 1 or count > 10 then
-        for i = 1, #orb._tickDots do orb._tickDots[i]:Hide() end
-        return
-    end
-    local r = (F.PlainNumber(orb:GetWidth(), 44) or 44) * 0.5 + 1
     for i = 1, #orb._tickDots do
         local dot = orb._tickDots[i]
-        if i < count then
+        if dot then
+            dot:Hide()
+            if dot._shadow then dot._shadow:Hide() end
+        end
+    end
+end
+
+local function SetOrbChannelTicks(spellID, show, spellName, duration)
+    local orb = CH.coreFrame and CH.coreFrame._orb
+    if not (orb and orb._tickDots) then return end
+    local count = (show and ST.GetChannelTicks and ST.GetChannelTicks(spellID, spellName, duration)) or 0
+    if count <= 1 or count > 16 then
+        HideOrbChannelTicks(orb)
+        return
+    end
+    local orbW = F.PlainNumber(orb:GetWidth(), 44) or 44
+    local r = orbW * 0.5 + 0.5
+    local tickLen = (count > 8) and 6 or 7
+    local tickThick = (count > 8) and 1.5 or 2
+    local nTicks = math_min(#orb._tickDots, count - 1)
+    for i = 1, #orb._tickDots do
+        local dot = orb._tickDots[i]
+        if i <= nTicks then
             local ang = (math_pi * 0.5) - (2 * math_pi * (i / count))
+            local ox = math_cos(ang) * r
+            local oy = math_sin(ang) * r
             dot:ClearAllPoints()
-            dot:SetPoint("CENTER", orb, "CENTER", math_cos(ang) * r, math_sin(ang) * r)
+            dot:SetSize(tickLen, tickThick)
+            dot:SetPoint("CENTER", orb, "CENTER", ox, oy)
+            if dot.SetRotation then pcall(dot.SetRotation, dot, ang) end
             dot:Show()
+            if dot._shadow then
+                dot._shadow:ClearAllPoints()
+                dot._shadow:SetSize(tickLen + 2, tickThick + 2)
+                dot._shadow:SetPoint("CENTER", orb, "CENTER", ox, oy)
+                if dot._shadow.SetRotation then pcall(dot._shadow.SetRotation, dot._shadow, ang) end
+                dot._shadow:Show()
+            end
         else
             dot:Hide()
+            if dot._shadow then dot._shadow:Hide() end
         end
     end
 end
@@ -648,16 +661,16 @@ local function SetOrbTimerArc(startTime, duration, activeColorR, activeColorG, a
         end
         if isCast then
             SetOrbLatencyArc(duration, opts and opts.latency or 0, isChannel)
-            SetOrbChannelTicks(opts and opts.spellID, isChannel)
+            SetOrbChannelTicks(opts and opts.spellID, isChannel, opts and opts.spellName, duration)
         else
             SetOrbLatencyArc(nil, nil, false)
-            SetOrbChannelTicks(nil, false)
+            SetOrbChannelTicks(nil, false, nil, nil)
         end
     else
         if cd then cd:Hide() end
         if cdGlow then cdGlow:Hide() end
         SetOrbLatencyArc(nil, nil, false)
-        SetOrbChannelTicks(nil, false)
+        SetOrbChannelTicks(nil, false, nil, nil)
     end
     UpdateOrbAmbientGlow()
 end
@@ -2452,14 +2465,28 @@ local function BuildCoreHUD()
     latCD:Hide()
     orb._latencyCD = latCD
 
-    -- 引导法术圆环刻度点（仅引导法术按跳数点亮）
+    -- 引导法术圆环径向分段刻度（独立置于 Cooldown 施法环之上 +5 层，2px 白线 + 暗底描边，最多支持 15 跳）
+    local tickHost = CreateFrame("Frame", nil, orb)
+    tickHost:SetAllPoints(orb)
+    tickHost:SetFrameLevel(orb:GetFrameLevel() + 5)
+    tickHost:EnableMouse(false)
+    tickHost._kkMoverIgnore = true
+    orb._tickHost = tickHost
     local tickDots = {}
-    for ti = 1, 9 do
-        local td = orb:CreateTexture(nil, "OVERLAY", nil, 7)
-        td:SetSize(4, 4)
-        td:SetTexture(ST.TEX.CIRCLE_MASK)
-        td:SetVertexColor(1.00, 0.96, 0.84, 0.92)
+    for ti = 1, 15 do
+        local tdBg = tickHost:CreateTexture(nil, "OVERLAY", nil, 1)
+        tdBg:SetSize(9, 4)
+        tdBg:SetTexture(ST.TEX.FLAT)
+        tdBg:SetVertexColor(0.02, 0.03, 0.05, 0.78)
+        if M.DisablePixelSnap then M.DisablePixelSnap(tdBg) end
+        tdBg:Hide()
+        local td = tickHost:CreateTexture(nil, "OVERLAY", nil, 2)
+        td:SetSize(7, 2)
+        td:SetTexture(ST.TEX.FLAT)
+        td:SetVertexColor(1.00, 0.98, 0.92, 0.96)
+        if M.DisablePixelSnap then M.DisablePixelSnap(td) end
         td:Hide()
+        td._shadow = tdBg
         tickDots[ti] = td
     end
     orb._tickDots = tickDots
