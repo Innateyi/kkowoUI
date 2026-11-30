@@ -593,6 +593,9 @@ local function UpdatePetHUD(instant)
     local exists = UnitExistsSafe("pet")
     if not (mod._active and db.showPetFrame ~= false and exists) then
         HidePetFeedMenu()
+        CH.petFrame._kkOutOfRange = false
+        if CH.petFrame._rangeBadge then CH.petFrame._rangeBadge:Hide() end
+        if F.Theme and F.Theme.StopFade then F.Theme.StopFade(CH.petFrame, CH.lastIdleAlpha or 1) end
         CH.petFrame:Hide()
         return
     end
@@ -768,6 +771,9 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
                 if tot._nameText then tot._nameText:SetText("") end
                 tot:Hide()
             end
+            CH.topTargetFrame._kkOutOfRange = false
+            if CH.topTargetFrame._rangeBadge then CH.topTargetFrame._rangeBadge:Hide() end
+            if F.Theme and F.Theme.StopFade then F.Theme.StopFade(CH.topTargetFrame, 1) end
             CH.topTargetFrame:Hide()
             if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
         else
@@ -1527,10 +1533,17 @@ local function ApplyFrameRangeFade(frame, unit, enabled)
     if not frame then return end
     local unlockOn = M.IsUnlockQuiet()
     local oocAlpha = (frame == CH.petFrame and CH.lastIdleAlpha) or 1.0
-    if not enabled or unlockOn or not frame:IsShown() or not UnitExistsSafe(unit) then
+    local shown = F.SafeIsShown(frame)
+    if not enabled or unlockOn or not shown or not UnitExistsSafe(unit) then
         if frame._kkOutOfRange then
             frame._kkOutOfRange = false
-            F.Theme.FadeTo(frame, oocAlpha, 0.14, false)
+            if shown then
+                F.Theme.FadeTo(frame, oocAlpha, 0.14, false)
+            elseif F.Theme and F.Theme.StopFade then
+                F.Theme.StopFade(frame, oocAlpha)
+            else
+                frame:SetAlpha(oocAlpha)
+            end
         end
         if frame._rangeBadge then frame._rangeBadge:Hide() end
         return

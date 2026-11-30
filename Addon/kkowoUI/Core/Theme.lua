@@ -748,6 +748,15 @@ local function HideFrameAtZeroSafe(frame)
     end
 end
 
+function Theme.StopFade(frame, snapAlpha)
+    if not frame then return end
+    local ag = fadeGroups[frame]
+    if ag and ag:IsPlaying() then ag:Stop() end
+    if snapAlpha ~= nil and frame.SetAlpha then
+        frame:SetAlpha(snapAlpha)
+    end
+end
+
 function Theme.FadeTo(frame, toAlpha, duration, hideAtZero)
     if not (frame and frame.SetAlpha) then return end
     local goal = toAlpha or 1

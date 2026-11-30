@@ -1784,6 +1784,74 @@ def run_all():
 
     check('审计回归-25：高频边界条件全量覆盖测试', test_25_high_frequency_edge_cases)
 
+    # 26. Out-of-range NPC target / pet clear MUST NOT resurrect hidden frame via Theme.FadeTo
+    def test_26_out_of_range_target_clear_no_zombie():
+        lua, mock, _ = boot_full()
+        # 1) Select distant NPC (out of range -> _kkOutOfRange = true, alpha faded)
+        mock.SetUnit('target', lua.table_from({
+            'exists': True, 'name': '暴风城旅店老板', 'guid': 'Creature-0-1-0-1-6740-1',
+            'hp': 5000, 'hpMax': 5000, 'canAttack': False, 'isFriend': True,
+        }))
+        lua.execute(r'''
+            _G.__T26_ORIG_UIR = _G.UnitInRange
+            _G.__T26_ORIG_CID = _G.CheckInteractDistance
+            _G.UnitInRange = function(u)
+                if u == "target" or u == "pet" then return false, true end
+                return true, true
+            end
+            _G.CheckInteractDistance = function() return false end
+        ''')
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        mock.AdvanceTime(0.30)
+        mid_tgt = lua.eval(r'''(function()
+            local tf = kkowoUI._CoreHUD.topTargetFrame
+            return { shown = tf:IsShown(), oor = tf._kkOutOfRange == true, badge = tf._rangeBadge and tf._rangeBadge:IsShown() }
+        end)()''')
+
+        # 2) Walk further away / press ESC -> WoW clears target -> PLAYER_TARGET_CHANGED fires
+        #    BUG REGRESSION: previously SyncRangeFadeTicker -> ApplyFrameRangeFade called Theme.FadeTo(tf, 1.0, 0.14)
+        #    which called tf:Show() and resurrected the hidden target frame permanently!
+        mock.SetUnit('target', None)
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        mock.AdvanceTime(0.50)
+        after_tgt = lua.eval(r'''(function()
+            local tf = kkowoUI._CoreHUD.topTargetFrame
+            return { shown = tf:IsShown(), oor = tf._kkOutOfRange == true, badge = tf._rangeBadge and tf._rangeBadge:IsShown() }
+        end)()''')
+
+        # 3) Same regression for Pet: out-of-range pet dismissed -> petFrame MUST stay hidden!
+        mock.SetUnit('pet', lua.table_from({
+            'exists': True, 'name': '断牙', 'hp': 1800, 'hpMax': 2000, 'power': 80, 'powerMax': 100, 'powerType': 2,
+        }))
+        mock.FireEvent('UNIT_PET', 'player')
+        mock.AdvanceTime(0.30)
+        mid_pet = lua.eval(r'''(function()
+            local pf = kkowoUI._CoreHUD.petFrame
+            return { shown = pf:IsShown(), oor = pf._kkOutOfRange == true }
+        end)()''')
+        mock.SetUnit('pet', None)
+        mock.FireEvent('UNIT_PET', 'player')
+        mock.AdvanceTime(0.50)
+        after_pet = lua.eval(r'''(function()
+            local pf = kkowoUI._CoreHUD.petFrame
+            return { shown = pf:IsShown(), oor = pf._kkOutOfRange == true }
+        end)()''')
+
+        lua.execute(r'''
+            _G.UnitInRange = _G.__T26_ORIG_UIR
+            _G.CheckInteractDistance = _G.__T26_ORIG_CID
+        ''')
+
+        assert mid_tgt.shown is True and mid_tgt.oor is True, f'超距 NPC 未进入超距淡隐态: {dict(mid_tgt)}'
+        assert after_tgt.shown is False and after_tgt.oor is False and after_tgt.badge is False, \
+            f'NPC 离远脱目标后目标条被 Theme.FadeTo 复活残留（ESC 关不掉 Bug）: {dict(after_tgt)}'
+        assert mid_pet.shown is True and mid_pet.oor is True, f'超距宠物未进入超距淡隐态: {dict(mid_pet)}'
+        assert after_pet.shown is False and after_pet.oor is False, \
+            f'超距宠物解散后宠物框体被复活残留: {dict(after_pet)}'
+        return 'NPC超距脱目标(不复活/不残留) + 超距宠物解散(不复活/不残留) 双链路防回归通过'
+
+    check('审计回归-26：超距目标脱离与超距宠物解散不复活（ESC 关不掉根因）', test_26_out_of_range_target_clear_no_zombie)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 
