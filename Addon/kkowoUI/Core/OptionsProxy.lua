@@ -95,12 +95,12 @@ F.OPTION_GROUPS = {
     {
         key   = "ChatSocial",
         title = "聊天与社交",
-        desc  = "聊天条、气泡、社交与邮件、拾取播报、掷点条、耐久与坐骑。",
+        desc  = "聊天条、气泡、社交与邮件、拾取播报、耐久与坐骑。",
         pages = { "聊天条", "气泡与社交", "拾取与耐久" },
         pageMap = {
             ["聊天条"]     = { "chatBar" },
             ["气泡与社交"] = { "chatBubbles", "socialTools" },
-            ["拾取与耐久"] = { "bagUtility", "lootToast", "rollBars", "durability", "mountSpeedSwap" },
+            ["拾取与耐久"] = { "bagUtility", "lootToast", "durability", "mountSpeedSwap" },
         },
     },
     {
@@ -153,7 +153,7 @@ RegisterWithEUI()
 --   • 被 kkowoUI / ForeverFishing 接管的 EUI 开关在 EUI 面板中显示为关闭且置灰，
 --     悬停提示接管来源；一旦关闭 kkowoUI 对应模块（或勾选保留 EUI 原生框体），
 --     EUI 面板自动恢复原开关状态与可编辑性。
---   • 绝不禁用 EUI 施法条宿主（kkowoUI 复用其施法引擎）或 EUI 掷点条（kkowoUI 仅做皮肤桥接）。
+--   • 绝不禁用 EUI 施法条宿主（kkowoUI 复用其施法引擎）或 EUI 掷点条（ModernChrome 仅做轻量外观美化）。
 -- ---------------------------------------------------------------------------
 local function IsModActive(key)
     local m = F.Modules and F.Modules.Get and F.Modules.Get(key)

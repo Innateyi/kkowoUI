@@ -542,7 +542,12 @@ function UI.HandleSlash(msg)
         if F.DumpTrainerDebug then F.DumpTrainerDebug() end
     elseif cmd == "wp" or cmd == "proc" then
         local wp = F.Modules.Get("weaponProcs")
-        if wp and wp.TogglePreview then wp:TogglePreview() end
+        local sub = type(rest) == "string" and rest:match("^%s*(%S+)") or nil
+        if sub == "debug" or sub == "diag" then
+            if wp and wp.DumpDiagnostics then wp:DumpDiagnostics() end
+        elseif wp and wp.TogglePreview then
+            wp:TogglePreview()
+        end
     elseif cmd == "keys" or cmd == "keybind" then
         local kb = F.EnsureKeybindBoardLoaded and F.EnsureKeybindBoardLoaded() or F.Modules.Get("keybindBoard")
         if kb and kb.ToggleBoard then kb:ToggleBoard() end

@@ -5,6 +5,7 @@
 --       （替代 Patches/eui_friendly_player_names.py；仅首次安装放行）
 --    2) 姓名板任务计数与怪物名字防重叠 + 上方槽位字号自动对齐
 --       （替代 Patches/eui_np_questtext_name.py；零污染 hooksecurefunc）
+--    3) 大地图打开首帧防自动缩放跳动（零补丁兜底 OpenMap FlushLogRefit 同尺寸误重置）
 --  所有状态均存放在弱表中，绝不向暴雪/EUI 框体写入自定义字段。
 ----------------------------------------------------------------------
 local _G = _G
@@ -15,8 +16,8 @@ local ipairs, math_abs, math_max, pairs, pcall, setmetatable, type =
 local C_Timer = C_Timer
 
 local mod = F.RegisterModule("euiRuntimeFixes", {
-    title = "姓名板防重叠",
-    desc = "防止登录强开友方玩家名字，并避免姓名板任务计数遮挡怪名。",
+    title = "生态运行时修复",
+    desc = "防止登录强开友方名、姓名板计数压字、下拉菜单重叠及打开大地图自动跳缩放。",
     group = "theme",
     order = 42,
     defaults = {
@@ -24,6 +25,7 @@ local mod = F.RegisterModule("euiRuntimeFixes", {
         guardFriendlyNameCVar = true,
         fixNameplateQuestOverlap = true,
         fixMenuOverlap = true,
+        fixWorldMapOpenZoom = true,
     },
 })
 
@@ -615,9 +617,252 @@ local function AttachCDMGreyGlowHints()
     ScanForDesaturatedButtons(main, 0)
 end
 
+----------------------------------------------------------------------
+--  5) 打开大地图首帧防自动缩放跳动（零补丁兼容 OpenMap）
+--     根因：窗口化打开 WorldMapFrame 且任务日志展开时，OpenMap 的 Log:OnShow
+--     延迟一帧执行 FlushLogRefit -> Refit -> sc:ResetZoom()；此时 OpenMap
+--     live 视图已写入且画布宽高未变，ResetView 落入整图默认缩放，导致开图后
+--     第 1 帧突然缩放跳动。本守卫严格晚于 OpenMap 挂接 ResetZoom，仅在同地图、
+--     同画布尺寸、无用户操作、非战斗且非任务详情页的开图 0.30s 窗口内同步恢复
+--     首帧已落定的 OpenMap 视角，零闪屏、零污染、不改动任何第三方插件文件。
+----------------------------------------------------------------------
+local wmZoomHookedFrame = setmetatable({}, { __mode = "k" })
+local wmZoomHookedSC = setmetatable({}, { __mode = "k" })
+local wmZoomRestoring = false
+local wmOpenSession = nil
+
+local function GetOpenMapWorldMap()
+    local om = _G.OpenMap
+    if type(om) ~= "table" or type(om.GetModule) ~= "function" then
+        return nil
+    end
+    local ok, wmMod = pcall(om.GetModule, om, "worldmap")
+    if ok and type(wmMod) == "table" and type(wmMod.ViewNow) == "function" and type(wmMod.ShowNow) == "function" then
+        return wmMod
+    end
+    return nil
+end
+
+local function IsOpenMapStitchedNow(wmMod)
+    local api = _G.OpenMapAPI
+    if type(api) == "table" and type(api.IsStitched) == "function" then
+        local ok, st = pcall(api.IsStitched)
+        if ok and (not F.IsSecret(st)) then
+            return st == true
+        end
+    end
+    if type(wmMod) == "table" and type(wmMod.IsStitched) == "function" then
+        local ok, st = pcall(wmMod.IsStitched)
+        if ok and (not F.IsSecret(st)) then
+            return st == true
+        end
+    end
+    return false
+end
+
+local function ReadOpenMapView(wmMod)
+    if type(wmMod) == "table" and type(wmMod.ViewNow) == "function" then
+        local ok, u, v, zoom = pcall(wmMod.ViewNow)
+        if ok then
+            local nu = F.PlainNumber(u, nil)
+            local nv = F.PlainNumber(v, nil)
+            local nz = F.PlainNumber(zoom, nil)
+            if nu and nv and nz and nz > 0 then
+                return nu, nv, nz
+            end
+        end
+    end
+    local api = _G.OpenMapAPI
+    if type(api) == "table" and type(api.GetView) == "function" then
+        local ok, u, v, zoom = pcall(api.GetView)
+        if ok then
+            local nu = F.PlainNumber(u, nil)
+            local nv = F.PlainNumber(v, nil)
+            local nz = F.PlainNumber(zoom, nil)
+            if nu and nv and nz and nz > 0 then
+                return nu, nv, nz
+            end
+        end
+    end
+    return nil, nil, nil
+end
+
+local function IsWorldMapMaximized(wmf)
+    if not IsSafeFrame(wmf) then return false end
+    if type(wmf.IsMaximized) == "function" then
+        local ok, mx = pcall(wmf.IsMaximized, wmf)
+        if ok and (not F.IsSecret(mx)) then
+            return mx == true
+        end
+    end
+    return false
+end
+
+local function IsQuestDetailsShown()
+    local qmf = _G.QuestMapFrame
+    local df = type(qmf) == "table" and qmf.DetailsFrame or nil
+    return df ~= nil and F.SafeIsShown(df)
+end
+
+local function ClearWorldMapOpenSession()
+    wmOpenSession = nil
+end
+
+local function MarkWorldMapUserActed()
+    if wmOpenSession then
+        wmOpenSession.userActed = true
+    end
+end
+
+local function CaptureWorldMapOpenSession(wmf, now)
+    if not (mod._active and mod:GetDB().fixWorldMapOpenZoom ~= false) then
+        wmOpenSession = nil
+        return
+    end
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        wmOpenSession = nil
+        return
+    end
+    if not IsSafeFrame(wmf) or not F.SafeIsShown(wmf) or IsWorldMapMaximized(wmf) or IsQuestDetailsShown() then
+        wmOpenSession = nil
+        return
+    end
+    local sc = wmf.ScrollContainer
+    if not IsSafeFrame(sc) then
+        wmOpenSession = nil
+        return
+    end
+    local wmMod = GetOpenMapWorldMap()
+    if not (wmMod and IsOpenMapStitchedNow(wmMod)) then
+        wmOpenSession = nil
+        return
+    end
+    local u, v, zoom = ReadOpenMapView(wmMod)
+    if not u then
+        wmOpenSession = nil
+        return
+    end
+    local curW = F.PlainNumber(sc.GetWidth and sc:GetWidth(), nil)
+    local curH = F.PlainNumber(sc.GetHeight and sc:GetHeight(), nil)
+    local mapID = wmf.GetMapID and F.PlainNumber(wmf:GetMapID(), nil) or nil
+    if not (curW and curH and curW > 0 and curH > 0 and mapID) then
+        wmOpenSession = nil
+        return
+    end
+    wmOpenSession = {
+        at = now,
+        u = u,
+        v = v,
+        zoom = zoom,
+        w = curW,
+        h = curH,
+        mapID = mapID,
+        userActed = false,
+        restored = false,
+    }
+end
+
+local function OnWorldMapResetZoom(sc)
+    if wmZoomRestoring then return end
+    if not (mod._active and mod:GetDB().fixWorldMapOpenZoom ~= false) then return end
+    local sess = wmOpenSession
+    if not sess or sess.userActed or sess.restored then return end
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        wmOpenSession = nil
+        return
+    end
+    local wmf = _G.WorldMapFrame
+    if not IsSafeFrame(wmf) or not F.SafeIsShown(wmf) or IsWorldMapMaximized(wmf) or IsQuestDetailsShown() then
+        wmOpenSession = nil
+        return
+    end
+    local now = _G.GetTime and F.PlainNumber(_G.GetTime(), 0) or 0
+    -- 首帧内发生的所有合法初始化重置（含 Window.Apply / 首开构建）实时刷新基准视角
+    if now <= sess.at then
+        CaptureWorldMapOpenSession(wmf, sess.at)
+        return
+    end
+    local elapsed = now - sess.at
+    if elapsed > 0.30 then
+        wmOpenSession = nil
+        return
+    end
+    local wmMod = GetOpenMapWorldMap()
+    if not (wmMod and IsOpenMapStitchedNow(wmMod)) then
+        wmOpenSession = nil
+        return
+    end
+    local mapID = wmf.GetMapID and F.PlainNumber(wmf:GetMapID(), nil) or nil
+    if not mapID or mapID ~= sess.mapID then
+        wmOpenSession = nil
+        return
+    end
+    local curW = F.PlainNumber(sc and sc.GetWidth and sc:GetWidth(), nil)
+    local curH = F.PlainNumber(sc and sc.GetHeight and sc:GetHeight(), nil)
+    if not (curW and curH) then return end
+    -- 若画布尺寸真正变化（如玩家开关任务日志或拖拽缩放窗口），放行 OpenMap 正常重排
+    if math_abs(curW - sess.w) > 4 or math_abs(curH - sess.h) > 4 then
+        wmOpenSession = nil
+        return
+    end
+    local curU, curV, curZoom = ReadOpenMapView(wmMod)
+    if not curU then return end
+    local drifted = math_abs(curU - sess.u) > 1e-3
+        or math_abs(curV - sess.v) > 1e-3
+        or math_abs(curZoom - sess.zoom) > 1e-2
+    if not drifted then return end
+
+    wmZoomRestoring = true
+    sess.restored = true
+    pcall(wmMod.ShowNow, sess.u, sess.v, sess.zoom)
+    wmZoomRestoring = false
+end
+
+local function EnsureWorldMapOpenZoomGuard()
+    local wmf = _G.WorldMapFrame
+    if not IsSafeFrame(wmf) then return false end
+    local sc = wmf.ScrollContainer
+    if not IsSafeFrame(sc) then return false end
+    -- 等 OpenMap 完成 WorldMap Setup（ViewNow/ShowNow 就绪）再挂钩，确保严格排在 OpenMap 的 ResetZoom 钩子之后
+    local wmMod = GetOpenMapWorldMap()
+    if not wmMod then return false end
+
+    if not wmZoomHookedSC[sc] then
+        wmZoomHookedSC[sc] = true
+        if type(sc.ResetZoom) == "function" and _G.hooksecurefunc then
+            _G.hooksecurefunc(sc, "ResetZoom", OnWorldMapResetZoom)
+        end
+        if sc.HookScript then
+            sc:HookScript("OnMouseDown", MarkWorldMapUserActed)
+            sc:HookScript("OnMouseWheel", MarkWorldMapUserActed)
+        end
+    end
+    if not wmZoomHookedFrame[wmf] then
+        wmZoomHookedFrame[wmf] = true
+        if wmf.HookScript then
+            wmf:HookScript("OnShow", function(self)
+                local now = _G.GetTime and F.PlainNumber(_G.GetTime(), 0) or 0
+                CaptureWorldMapOpenSession(self, now)
+            end)
+            wmf:HookScript("OnHide", ClearWorldMapOpenSession)
+        end
+        if _G.hooksecurefunc then
+            if type(wmf.Maximize) == "function" then
+                _G.hooksecurefunc(wmf, "Maximize", ClearWorldMapOpenSession)
+            end
+            if type(wmf.Minimize) == "function" then
+                _G.hooksecurefunc(wmf, "Minimize", ClearWorldMapOpenSession)
+            end
+        end
+    end
+    return true
+end
+mod.EnsureWorldMapOpenZoomGuard = EnsureWorldMapOpenZoomGuard
+
 function mod:OnEnable()
     InstallEUISetCVarHook()
     EnsureMenuOverlapHooks()
+    EnsureWorldMapOpenZoomGuard()
     self:RegisterEvent("PLAYER_TARGET_CHANGED", ClearStaleCDMTargetDebuffOverlays)
     local function OnTargetStateChanged()
         if IsTargetMissingOrDead() then ClearStaleCDMTargetDebuffOverlays() end
@@ -647,18 +892,30 @@ function mod:OnEnable()
     end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         EnsureMenuOverlapHooks()
-        C_Timer.After(0.5, ScanAllPlates)
+        EnsureWorldMapOpenZoomGuard()
+        C_Timer.After(0.5, function()
+            if mod._active then
+                EnsureWorldMapOpenZoomGuard()
+                ScanAllPlates()
+            end
+        end)
     end)
-    C_Timer.After(0.5, ScanAllPlates)
+    C_Timer.After(0.5, function()
+        if mod._active then
+            EnsureWorldMapOpenZoomGuard()
+            ScanAllPlates()
+        end
+    end)
 end
 
 function mod:OnDisable()
     RestoreEUISetCVarHook()
+    ClearWorldMapOpenSession()
     for i = #openMenus, 1, -1 do openMenus[i] = nil end
     for i = #menuPending, 1, -1 do menuPending[i] = nil end
 end
 
-function mod:BuildOptions(W, parent, y, enableSlot)
+function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
@@ -685,6 +942,17 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         getValue = function() return db.fixMenuOverlap ~= false end,
         setValue = function(v) db.fixMenuOverlap = v == true end,
     })
+    y = y - h
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "开图防跳缩放",
+        tooltip = "拦截 OpenMap 窗口化开图首帧后的误重置缩放，保留正常缩放与拖拽。",
+        getValue = function() return db.fixWorldMapOpenZoom ~= false end,
+        setValue = function(v)
+            db.fixWorldMapOpenZoom = v == true
+            if db.fixWorldMapOpenZoom then EnsureWorldMapOpenZoomGuard() else ClearWorldMapOpenSession() end
+        end,
+    }, blank)
     y = y - h
     return y
 end

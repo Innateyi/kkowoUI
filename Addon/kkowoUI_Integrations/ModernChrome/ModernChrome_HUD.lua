@@ -1647,6 +1647,198 @@ local function SkinModernPopups()
     end
 end
 
+----------------------------------------------------------------------
+--  7c) EUI 掷点条（EllesmereUILootRolls）轻量圆角与材质统一
+--      • 绝不篡改 EUI lootRolls.enabled；仅在 EUI 掷点条存在时按当前圆角与条材质美化
+--      • 停用 ModernChrome 或圆角设为 0 时无损还原原生材质与边框
+----------------------------------------------------------------------
+local euiLootSkinned = setmetatable({}, { __mode = "k" })
+local euiLootHooked = setmetatable({}, { __mode = "k" })
+local euiLootGlobalApplyHooked = false
+local euiLootLRApplyHooked = false
+local euiLootLRStyleHooked = false
+local euiLootLRSamplesHooked = false
+
+local function SkinOneEUILootRow(row, active)
+    if not row or F.IsForbiddenFrame(row) then return end
+    local ST = F.StyleTokens
+    if not ST then return end
+    local rad = active and ST.GetCornerRadius(5) or 0
+    local EUI = _G.EllesmereUI
+    local PP = type(EUI) == "table" and type(EUI.PP) == "table" and EUI.PP or nil
+    local lr = type(EUI) == "table" and type(EUI._LootRolls) == "table" and EUI._LootRolls or nil
+
+    local bar = row.bar
+    if bar and not F.IsForbiddenFrame(bar) then
+        local rec = euiLootSkinned[bar]
+        if not rec then
+            rec = {}
+            local ft = bar.GetStatusBarTexture and bar:GetStatusBarTexture() or nil
+            if ft and not F.IsForbiddenFrame(ft) and ft.GetTexture then
+                local okT, t = pcall(ft.GetTexture, ft)
+                if okT and (not F.IsSecret(t)) and (type(t) == "string" or type(t) == "number") then
+                    rec.origTex = t
+                end
+            end
+            euiLootSkinned[bar] = rec
+        end
+        local barBg = row.barBg or row.bg
+        if active then
+            if bar.SetStatusBarTexture then
+                local wantFill = ST.GetBarFillTexture and ST.GetBarFillTexture(false) or ST.TEX.FLAT
+                pcall(bar.SetStatusBarTexture, bar, wantFill)
+            end
+            local barH = F.PlainNumber(bar.GetHeight and bar:GetHeight(), 14) or 14
+            local barRad = rad > 0 and math_min(rad, math_max(2, math_floor(barH * 0.45))) or 0
+            ST.ClearRoundedMask(bar)
+            if barRad > 0 then
+                if PP and type(PP.HideBorder) == "function" then
+                    pcall(PP.HideBorder, bar)
+                    rec.hidBarBorder = true
+                end
+                local ft = bar.GetStatusBarTexture and bar:GetStatusBarTexture() or nil
+                if ft and not F.IsForbiddenFrame(ft) then ST.MaskTexture(bar, ft, barRad) end
+                if barBg and not F.IsForbiddenFrame(barBg) then ST.MaskTexture(bar, barBg, barRad) end
+                ST.ApplyRoundedBorder(bar, barRad, 0.05, 0.06, 0.09, 0.88, 6)
+            else
+                ST.ApplyRoundedBorder(bar, 0)
+                if rec.hidBarBorder and PP and type(PP.ShowBorder) == "function" then
+                    local wantBorder = true
+                    if lr and type(lr.Get) == "function" then
+                        local okB, bVal = pcall(lr.Get, "barBorder")
+                        if okB and (not F.IsSecret(bVal)) and bVal == false then wantBorder = false end
+                    end
+                    if wantBorder then pcall(PP.ShowBorder, bar) end
+                    rec.hidBarBorder = nil
+                end
+            end
+        else
+            ST.ApplyRoundedBorder(bar, 0)
+            ST.ClearRoundedMask(bar)
+            if rec.origTex and bar.SetStatusBarTexture then
+                pcall(bar.SetStatusBarTexture, bar, rec.origTex)
+            end
+            if rec.hidBarBorder and PP and type(PP.ShowBorder) == "function" then
+                local wantBorder = true
+                if lr and type(lr.Get) == "function" then
+                    local okB, bVal = pcall(lr.Get, "barBorder")
+                    if okB and (not F.IsSecret(bVal)) and bVal == false then wantBorder = false end
+                end
+                if wantBorder then pcall(PP.ShowBorder, bar) end
+                rec.hidBarBorder = nil
+            end
+        end
+    end
+
+    local iconBtn = row.icon
+    if iconBtn and not F.IsForbiddenFrame(iconBtn) then
+        local irec = euiLootSkinned[iconBtn]
+        if not irec then
+            irec = {}
+            euiLootSkinned[iconBtn] = irec
+        end
+        local iconTex = row.iconTex or iconBtn.tex or iconBtn.icon or iconBtn.Icon
+        if not iconTex and iconBtn.GetRegions then
+            for _, reg in ipairs({ iconBtn:GetRegions() }) do
+                if reg and not F.IsForbiddenFrame(reg) and reg.GetObjectType then
+                    local okOT, ot = pcall(reg.GetObjectType, reg)
+                    if okOT and (not F.IsSecret(ot)) and ot == "Texture" then
+                        iconTex = reg
+                        break
+                    end
+                end
+            end
+        end
+        local iconRad = rad > 0 and math_min(rad, 5) or 0
+        if active and iconRad > 0 and iconTex and not F.IsForbiddenFrame(iconTex) then
+            if PP and type(PP.HideBorder) == "function" then
+                pcall(PP.HideBorder, iconBtn)
+                irec.hidIconBorder = true
+            end
+            ST.ClearRoundedMask(iconBtn)
+            ST.MaskTexture(iconBtn, iconTex, iconRad)
+            ST.ApplyRoundedBorder(iconBtn, iconRad, 0.05, 0.06, 0.09, 0.90, 5)
+        else
+            ST.ApplyRoundedBorder(iconBtn, 0)
+            ST.ClearRoundedMask(iconBtn)
+            if irec.hidIconBorder and PP and type(PP.ShowBorder) == "function" then
+                local wantBorder = true
+                if lr and type(lr.Get) == "function" then
+                    local okB, bVal = pcall(lr.Get, "iconBorder")
+                    if okB and (not F.IsSecret(bVal)) and bVal == false then wantBorder = false end
+                end
+                if wantBorder then pcall(PP.ShowBorder, iconBtn) end
+                irec.hidIconBorder = nil
+            end
+        end
+    end
+end
+
+local function SkinEUILootRolls(forceActive)
+    local active
+    if forceActive ~= nil then
+        active = forceActive == true
+    else
+        active = mod._active == true
+    end
+    local EUI = _G.EllesmereUI
+    local lr = type(EUI) == "table" and type(EUI._LootRolls) == "table" and EUI._LootRolls or nil
+    if active and _G.hooksecurefunc then
+        if not euiLootGlobalApplyHooked and type(_G._EUI_LootRolls_Apply) == "function" then
+            euiLootGlobalApplyHooked = true
+            _G.hooksecurefunc("_EUI_LootRolls_Apply", function()
+                if mod._active then SkinEUILootRolls(true) end
+            end)
+        end
+        if lr then
+            if not euiLootLRApplyHooked and type(lr.Apply) == "function" then
+                euiLootLRApplyHooked = true
+                _G.hooksecurefunc(lr, "Apply", function()
+                    if mod._active then SkinEUILootRolls(true) end
+                end)
+            end
+            if not euiLootLRStyleHooked and type(lr.ApplyStyle) == "function" then
+                euiLootLRStyleHooked = true
+                _G.hooksecurefunc(lr, "ApplyStyle", function()
+                    if mod._active then SkinEUILootRolls(true) end
+                end)
+            end
+            if not euiLootLRSamplesHooked and type(lr.ShowSamples) == "function" then
+                euiLootLRSamplesHooked = true
+                _G.hooksecurefunc(lr, "ShowSamples", function()
+                    if mod._active then
+                        SkinEUILootRolls(true)
+                        if C_Timer and C_Timer.After then
+                            C_Timer.After(0, function() if mod._active then SkinEUILootRolls(true) end end)
+                        end
+                    end
+                end)
+            end
+        end
+    end
+    local anchor = _G.EllesmereUILootRolls
+    if not anchor or F.IsForbiddenFrame(anchor) then return end
+    if active and not euiLootHooked[anchor] and anchor.HookScript then
+        euiLootHooked[anchor] = true
+        anchor:HookScript("OnShow", function()
+            if mod._active then
+                SkinEUILootRolls(true)
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0, function() if mod._active then SkinEUILootRolls(true) end end)
+                end
+            end
+        end)
+    end
+    if anchor.GetChildren then
+        for _, child in ipairs({ anchor:GetChildren() }) do
+            if child and not F.IsForbiddenFrame(child) and (child.bar or child.icon) then
+                SkinOneEUILootRow(child, active)
+            end
+        end
+    end
+end
+
+MC.SkinEUILootRolls = SkinEUILootRolls
 MC.SkinModernPopups = SkinModernPopups
 MC.ApplyUnifiedResourceBars = ApplyUnifiedResourceBars
 MC.RestoreResourceBarsStyle = RestoreResourceBarsStyle

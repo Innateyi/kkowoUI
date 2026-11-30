@@ -65,12 +65,12 @@ local PRESET_CATEGORY_TITLES = {
 
 local PRESETS = {
     -- 一、武器特效（自身增益 / 目标减益 / 12.1 直伤附魔）
-    { key = "crusader",      cat = "weapon", ids = { 20007 }, fallback = "神圣力量",         source = "附魔：十字军",              learnByName = true, color = { 0.98, 0.80, 0.34 }, school = "Holy" },
-    { key = "sulthraze",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 11658 }, fallback = "苏萨斯", source = "武器：鞭笞者苏萨斯（目标减益）", learnByName = true, color = { 0.76, 0.44, 0.98 }, school = "Shadow" },
-    { key = "felstriker",    cat = "weapon", ids = { 16551 }, fallback = "恶魔之击",         item = 12590,                        learnByName = true, color = { 0.62, 0.92, 0.36 }, school = "Shadow" },
-    { key = "nightfall",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 23605 }, fallback = "法术易伤", source = "武器：夜幕（目标减益）", learnByName = true, color = { 0.68, 0.46, 0.98 }, school = "Shadow" },
-    { key = "thunderfury",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 21992 }, fallback = "逐风者之怒", source = "武器：雷霆之怒（目标减益）", learnByName = true, color = { 0.36, 0.84, 0.98 }, school = "Nature" },
-    { key = "annihilator",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 16928 }, fallback = "护甲削弱", source = "武器：歼灭者（目标减益）", learnByName = true, color = { 0.92, 0.68, 0.38 }, school = "Physical" },
+    { key = "crusader",      cat = "weapon", ids = { 20007 }, fallback = "神圣力量",         aliases = { "神圣力量", "Holy Strength" }, source = "附魔：十字军",              learnByName = true, color = { 0.98, 0.80, 0.34 }, school = "Holy" },
+    { key = "sulthraze",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 11658 }, fallback = "苏萨斯", aliases = { "苏萨斯", "鞭笞者苏萨斯", "苏萨斯之怒", "Sul'thraze" }, source = "武器：鞭笞者苏萨斯（目标减益）", learnByName = true, color = { 0.76, 0.44, 0.98 }, school = "Shadow" },
+    { key = "felstriker",    cat = "weapon", ids = { 16551 }, fallback = "恶魔之击",         aliases = { "恶魔之击", "Felstriker" }, item = 12590,                        learnByName = true, color = { 0.62, 0.92, 0.36 }, school = "Shadow" },
+    { key = "nightfall",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 23605 }, fallback = "法术易伤", aliases = { "法术易伤", "夜幕", "Spell Vulnerability" }, source = "武器：夜幕（目标减益）", learnByName = true, color = { 0.68, 0.46, 0.98 }, school = "Shadow" },
+    { key = "thunderfury",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 21992 }, fallback = "逐风者之怒", aliases = { "逐风者之怒", "雷霆之怒", "Thunderfury" }, source = "武器：雷霆之怒（目标减益）", learnByName = true, color = { 0.36, 0.84, 0.98 }, school = "Nature" },
+    { key = "annihilator",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 16928 }, fallback = "护甲削弱", aliases = { "护甲削弱", "歼灭者", "Armor Shatter" }, source = "武器：歼灭者（目标减益）", learnByName = true, color = { 0.92, 0.68, 0.38 }, school = "Physical" },
     { key = "empyrean",      cat = "weapon", ids = { 21165 }, fallback = "苍穹急速",         item = 17112,                                            color = { 0.98, 0.56, 0.30 }, school = "Holy" },
     { key = "untamed",       cat = "weapon", ids = { 23719 }, fallback = "狂野之怒",         item = 19334,                        learnByName = true, color = { 0.94, 0.38, 0.42 }, school = "Physical" },
     { key = "bonereaver",    cat = "weapon", ids = { 21153 }, fallback = "削骨之刃",         item = 17076,                        learnByName = true, color = { 0.78, 0.84, 0.94 }, school = "Physical" },
@@ -127,7 +127,7 @@ local MAX_RECENT = 16
 -- 运行状态
 ----------------------------------------------------------------------
 local procAnchor, enchAnchor, driver = nil, nil, nil
-local entries, entryByKey, idIndex, nameIndex = {}, {}, {}, {}
+local entries, entryByKey, idIndex, nameIndex, aliasEntries = {}, {}, {}, {}, {}
 local layout = nil
 local layoutGen = 0
 local procRows, enchRows = {}, {}
@@ -141,7 +141,17 @@ local enchNameCache = {}    -- [inv .. ":" .. enchantID] = 名称（false = 认�
 local enchSessionStart = 0
 local inCombat = false
 local recent, recentOrder = {}, {}
-local engine = { container = nil, fp = nil, failed = false, styleKeys = {}, gen = 0, initErr = nil }
+local engine = {
+    container = nil,
+    targetContainer = nil,
+    targetGroupKeys = {},
+    targetCap = nil,
+    fp = nil,
+    failed = false,
+    styleKeys = {},
+    gen = 0,
+    initErr = nil,
+}
 local auraScanPending = false
 local tickAccum = 0
 local colorGen = 0          -- 颜色改动计数：自绘条比对它决定要不要重新上色
@@ -304,6 +314,7 @@ end
 local function BuildEntries()
     local db = mod:GetDB()
     for i = #entries, 1, -1 do entries[i] = nil end
+    for i = #aliasEntries, 1, -1 do aliasEntries[i] = nil end
     for k in pairs(entryByKey) do entryByKey[k] = nil end
     for k in pairs(idIndex) do idIndex[k] = nil end
     for k in pairs(nameIndex) do nameIndex[k] = nil end
@@ -330,10 +341,24 @@ local function BuildEntries()
             for _, id in ipairs(p.ids) do AddID(e, id) end
             e.label = SpellName(p.ids[1]) or p.fallback
             e.icon = SpellIcon(p.ids[1])
-            -- 名称无歧义的预设允许脱战按名称自动学习无限服新法术 ID，避免客户端改 ID 后追踪失效
+            -- 名称无歧义的预设允许脱战按名称/别名自动学习无限服新法术 ID，避免客户端改 ID 后追踪失效
             if p.learnByName then
                 if e.label and e.label ~= "" and not nameIndex[e.label] then nameIndex[e.label] = e end
                 if p.fallback and p.fallback ~= "" and not nameIndex[p.fallback] then nameIndex[p.fallback] = e end
+                if type(p.aliases) == "table" then
+                    local needles = {}
+                    for _, al in ipairs(p.aliases) do
+                        if type(al) == "string" and al ~= "" then
+                            if not nameIndex[al] then nameIndex[al] = e end
+                            if #al >= 4 then
+                                needles[#needles + 1] = al:lower()
+                            end
+                        end
+                    end
+                    if #needles > 0 then
+                        aliasEntries[#aliasEntries + 1] = { entry = e, needles = needles }
+                    end
+                end
             end
             Add(e)
         end
@@ -1016,8 +1041,9 @@ local function ReadEnchants()
                 if ok and not F.IsSecret(list) and type(list) == "table" then
                     for _, e in ipairs(list) do
                         if type(e) == "table" and not F.IsSecret(e) then
+                            -- 无限服 C_Item.GetWeaponEnchantInfo(wsv) 返回的 slotID 为 Enum.WeaponSlot (0/1/2) 而非装备槽位 (16/17/18)
                             local eSlot = F.PlainNumber(e.slotID, nil)
-                            if not eSlot or eSlot == w.inv then
+                            if not eSlot or eSlot == w.inv or eSlot == wsv or eSlot == w.wsIdx then
                                 local has = e.hasEnchant
                                 local leftMs = F.PlainNumber(e.timeLeft, nil) or F.PlainNumber(e.timeRemaining, nil)
                                 if not F.IsSecret(has) and has == true and leftMs and leftMs > 0 then
@@ -1048,12 +1074,17 @@ local function ReadEnchants()
             if ok and type(info) == "table" and not F.IsSecret(info) then
                 local hasExp = info.hasExpirationTime
                 local leftMs = F.PlainNumber(info.remainingTimeMs, nil)
-                if not F.IsSecret(hasExp) and hasExp == true and leftMs and leftMs > 0 then
+                local expTime = F.PlainNumber(info.expirationTime, nil)
+                local leftSec = (leftMs and leftMs > 0) and (leftMs / 1000)
+                    or (expTime and expTime > GetTime() and (expTime - GetTime()))
+                    or nil
+                local expOK = (hasExp == nil) or ((not F.IsSecret(hasExp)) and hasExp == true)
+                if expOK and leftSec and leftSec > 0 then
                     AddEnchant(
                         w.slot, w.inv, w.label,
                         "temp",
                         F.PlainNumber(info.enchantID, 0) or 0,
-                        leftMs / 1000,
+                        leftSec,
                         F.PlainNumber(info.chargesRemaining, 0) or 0,
                         nil
                     )
@@ -1330,6 +1361,38 @@ local function IsTargetAliveSafe()
     return true
 end
 
+local function IsTargetHostileAliveSafe()
+    if not IsTargetAliveSafe() then return false end
+    if _G.UnitCanAssist then
+        local okA, canAssist = pcall(_G.UnitCanAssist, "player", "target", true, true)
+        if okA and not F.IsSecret(canAssist) and canAssist == true then
+            return false
+        end
+    elseif _G.UnitIsFriend then
+        local okF, isFriend = pcall(_G.UnitIsFriend, "player", "target")
+        if okF and not F.IsSecret(isFriend) and isFriend == true then
+            return false
+        end
+    end
+    return true
+end
+
+local function MatchEntryByAlias(name, unit)
+    if type(name) ~= "string" or name == "" then return nil end
+    local low = name:lower()
+    for _, rec in ipairs(aliasEntries) do
+        local e = rec.entry
+        if e and e.enabled and (e.unit or "player") == unit then
+            for _, needle in ipairs(rec.needles) do
+                if low:find(needle, 1, true) then
+                    return e
+                end
+            end
+        end
+    end
+    return nil
+end
+
 local function ScanAuras()
     if AurasRestricted() then return false end
     local CU = _G.C_UnitAuras
@@ -1351,7 +1414,7 @@ local function ScanAuras()
                 if unit == "player" and sid and dur and dur > 0 and dur <= 180 then
                     RememberRecent(sid, name, PlainIcon(a.icon), dur)
                 end
-                local e = (sid and idIndex[sid]) or (name and nameIndex[name]) or nil
+                local e = (sid and idIndex[sid]) or (name and nameIndex[name]) or (name and MatchEntryByAlias(name, unit)) or nil
                 if e and e.enabled and (e.unit or "player") == unit and not e.instantProc then
                     if sid and not e.ids[sid] then Learn(e, sid) end
                     if dur and exp and dur > 0 then
@@ -1374,7 +1437,7 @@ local function ScanAuras()
     end
 
     if not ScanUnitFilter("player", "HELPFUL") then return false end
-    if IsTargetAliveSafe() then
+    if IsTargetHostileAliveSafe() then
         ScanUnitFilter("target", "HARMFUL")
     end
     for k in pairs(activeAuraSnapshot) do
@@ -1410,8 +1473,13 @@ local function EngineAvailable()
         and type(AK.styles) == "table"
 end
 
-local function EngineActive()
+local function EngineActiveForUnit(unit)
+    if unit == "target" then return engine.targetContainer ~= nil end
     return engine.container ~= nil
+end
+
+local function EngineActive()
+    return engine.container ~= nil or engine.targetContainer ~= nil
 end
 
 local function ReleaseEngine()
@@ -1419,6 +1487,8 @@ local function ReleaseEngine()
     local tc = engine.targetContainer
     engine.container = nil
     engine.targetContainer = nil
+    engine.targetCap = nil
+    for i = #engine.targetGroupKeys, 1, -1 do engine.targetGroupKeys[i] = nil end
     engine.hiddenForPreview = false
     for row in pairs(engineRows) do
         if row.flow and row.flow.SetEnabled then pcall(row.flow.SetEnabled, row.flow, false) end
@@ -1438,6 +1508,38 @@ local function ReleaseEngine()
             end
         end
     end
+end
+
+-- 12.1 引擎约束：目标容器不会随 PLAYER_TARGET_CHANGED 自动重扫，且对友方可协助目标会跳过 HARMFUL 的 includeSpellIDs 白名单；
+-- 与 EUI UnitFrames_AuraContainers 同法：友方/无目标/死目标时把各组上限置 0（IncGate），敌对存活目标时恢复上限并主动 UpdateAllAuras。
+local function RefreshTargetEngineContainer(forceUpdate)
+    local tc = engine.targetContainer
+    if not tc then return end
+    local AK = GetAK()
+    local allow = IsTargetHostileAliveSafe()
+    local wantCap = allow and MAX_PER_ENTRY or 0
+    local capChanged = (engine.targetCap ~= wantCap)
+    if capChanged or forceUpdate then
+        engine.targetCap = wantCap
+        for _, gKey in ipairs(engine.targetGroupKeys) do
+            if AK and type(AK.SetGroupCap) == "function" then
+                pcall(AK.SetGroupCap, tc, gKey, wantCap)
+            elseif tc.SetAuraGroupMaxFrameCount then
+                pcall(tc.SetAuraGroupMaxFrameCount, tc, gKey, wantCap)
+            end
+        end
+    end
+    if allow and not engine.hiddenForPreview and (capChanged or forceUpdate) and tc.UpdateAllAuras then
+        pcall(tc.UpdateAllAuras, tc)
+    end
+end
+
+local function RefreshAllEngineContainers()
+    local c = engine.container
+    if c and not engine.hiddenForPreview and c.UpdateAllAuras then
+        pcall(c.UpdateAllAuras, c)
+    end
+    RefreshTargetEngineContainer(true)
 end
 
 -- 引擎按钮的创建窗口：此刻按钮子框体可读写，之后（光环受限时）一律被引擎拒绝
@@ -1467,25 +1569,10 @@ local function EngineInitButton(button, d, style)
             end
             pcall(button.SetIcon, button, row.icon)
         end
-        -- 绑定一个不绘制扇形的 Cooldown 作为引擎持续时间源（与 SAO / AuraKit 同法），
-        -- 防止无限服按钮未注册 SetDurationCooldown 时丢失倒计时文字或进度源
-        if button.SetDurationCooldown then
-            local okCD, cd = pcall(CreateFrame, "Cooldown", nil, button, "CooldownFrameTemplate")
-            if okCD and cd then
-                cd:SetAllPoints(button)
-                if cd.SetDrawSwipe then pcall(cd.SetDrawSwipe, cd, false) end
-                if cd.SetDrawEdge then pcall(cd.SetDrawEdge, cd, false) end
-                if cd.SetDrawBling then pcall(cd.SetDrawBling, cd, false) end
-                if cd.SetHideCountdownNumbers then pcall(cd.SetHideCountdownNumbers, cd, true) end
-                if cd.EnableMouse then pcall(cd.EnableMouse, cd, false) end
-                pcall(button.SetDurationCooldown, button, cd)
-                row._durCD = cd
-            end
-        end
         local E = _G.Enum
         local remDir = E and E.StatusBarTimerDirection and E.StatusBarTimerDirection.RemainingTime or nil
         local immInterp = E and E.StatusBarInterpolation and E.StatusBarInterpolation.Immediate or nil
-        -- 多级探测（完整参数 -> 仅 direction[SAO无限服实测] -> 空表 -> 裸调用）
+        -- 多级探测（完整参数 -> 仅 direction -> 空表 -> 裸调用）；与 EUI 全部 SetDurationBar 实现一致，不叠加冲突的 SetDurationCooldown
         local okBar = false
         if button.SetDurationBar then
             if immInterp ~= nil or remDir ~= nil then
@@ -1506,7 +1593,8 @@ local function EngineInitButton(button, d, style)
         end
         local fmt = GetProcDurationFormatter(AK)
         if AK.SetDurationTextSafe and AK.BuildDurationTextOpts then
-            AK.SetDurationTextSafe(button, row.time, AK.BuildDurationTextOpts(fmt, AK.DECIMAL_UPDATE_INTERVAL or 0.1))
+            -- AuraKit 签名：BuildDurationTextOpts(formatter, colorCurve, updateInterval)
+            AK.SetDurationTextSafe(button, row.time, AK.BuildDurationTextOpts(fmt, nil, AK.DECIMAL_UPDATE_INTERVAL or 0.1))
         else
             pcall(button.SetDurationText, button, row.time, { textFormatter = fmt })
         end
@@ -1550,7 +1638,7 @@ local function BuildEngine()
     for _, e in ipairs(playerList) do allList[#allList + 1] = e end
     for _, e in ipairs(targetList) do allList[#allList + 1] = e end
     local fp = EngineFingerprint(allList)
-    if engine.container and engine.fp == fp then return end
+    if (engine.container or engine.targetContainer) and engine.fp == fp then return end
     ReleaseEngine()
     engine.fp = fp
     if #allList == 0 then return end
@@ -1565,6 +1653,7 @@ local function BuildEngine()
         local container = AK.CreateContainerShell(procAnchor, {
             point = { corner, procAnchor, corner, 0, yOffset or 0 },
         })
+        if container.SetSize then pcall(container.SetSize, container, L.rowW, L.h) end
         local FlowDir = _G.AnchorUtil and _G.AnchorUtil.FlowDirection
         local useVerticalAxis = (container.SetFlowLayoutAxis ~= nil)
             and (_G.AnchorUtil ~= nil and _G.AnchorUtil.FlowLayoutAxis ~= nil)
@@ -1600,6 +1689,9 @@ local function BuildEngine()
             local ids = {}
             for _, id in ipairs(e.idList) do ids[id] = true end
             local gKey = "kk_" .. e.key
+            if unit == "target" then
+                engine.targetGroupKeys[#engine.targetGroupKeys + 1] = gKey
+            end
             local entryLayout = {
                 elementWidth = L.rowW,
                 elementHeight = L.h,
@@ -1653,6 +1745,7 @@ local function BuildEngine()
         end
     else
         engine.retryOnOOC = nil
+        RefreshTargetEngineContainer(true)
         if engine.initErr then
             F.PrintOnce("kkowoUI_wp_initErr", "|cffe05263武器特效条初始化失败，请 /reload 重试：|r" .. engine.initErr)
         end
@@ -1675,7 +1768,7 @@ end
 
 local function RestyleEngine()
     local AK = GetAK()
-    if not (AK and engine.container) then return end
+    if not (AK and (engine.container or engine.targetContainer)) then return end
     for _, styleKey in pairs(engine.styleKeys) do
         if AK.RestyleSoon then
             pcall(AK.RestyleSoon, styleKey)
@@ -1700,10 +1793,19 @@ local function EnchantVisible(it, now)
 end
 
 local visibleEnch = {}
+local fallbackProcItems = {}
 local function CurrentProcItems()
     if previewItems then return previewItems.procs end
-    if EngineActive() then return nil end
-    return scanItems
+    if engine.container and engine.targetContainer then return nil end
+    if not engine.container and not engine.targetContainer then return scanItems end
+    for i = #fallbackProcItems, 1, -1 do fallbackProcItems[i] = nil end
+    for _, it in ipairs(scanItems) do
+        local u = (it.entry and it.entry.unit) or "player"
+        if not EngineActiveForUnit(u) then
+            fallbackProcItems[#fallbackProcItems + 1] = it
+        end
+    end
+    return fallbackProcItems
 end
 
 local fastEnchantLive = false
@@ -1873,7 +1975,7 @@ local function SyncEngineVisibility()
         if okS then
             engine.hiddenForPreview = false
             if c and c.UpdateAllAuras then pcall(c.UpdateAllAuras, c) end
-            if tc and tc.UpdateAllAuras then pcall(tc.UpdateAllAuras, tc) end
+            RefreshTargetEngineContainer(true)
         elseif F.RunOutOfCombat then
             F.RunOutOfCombat("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility)
         end
@@ -1912,6 +2014,38 @@ function mod:TogglePreview()
     end
     self:SetPreview(not previewOn)
     F.Print(previewOn and "已开启武器特效示例条，可用 /kk unlock 拖动，再输 /kk wp 关闭。" or "已关闭武器特效计时条示例。")
+end
+
+function mod:DumpDiagnostics()
+    RefreshEnchants()
+    local sul = entryByKey["sulthraze"]
+    local sulIDs = {}
+    if sul and type(sul.idList) == "table" then
+        for _, id in ipairs(sul.idList) do sulIDs[#sulIDs + 1] = tostring(id) end
+    end
+    F.Print(string_format(
+        "WeaponProcs 诊断: active=%s engAvail=%s failed=%s playerC=%s targetC=%s targetCap=%s restricted=%s err=%s",
+        tostring(self._active == true),
+        tostring(EngineAvailable()),
+        tostring(engine.failed == true),
+        tostring(engine.container ~= nil),
+        tostring(engine.targetContainer ~= nil),
+        tostring(engine.targetCap),
+        tostring(AurasRestricted()),
+        tostring(engine.initErr or "none")
+    ))
+    F.Print(string_format(
+        "  目标状态: alive=%s hostileAllowed=%s | sulthraze(en=%s ids=[%s])",
+        tostring(IsTargetAliveSafe()),
+        tostring(IsTargetHostileAliveSafe()),
+        tostring(sul and sul.enabled == true),
+        table.concat(sulIDs, ",")
+    ))
+    F.Print(string_format("  武器附魔(%d, mode=%s):", #enchItems, tostring(self:GetDB().enchantMode or "always")))
+    local now = GetTime()
+    for _, it in ipairs(enchItems) do
+        F.Print(string_format("    - %s (rem=%.1fs / total=%.1fs)", tostring(it.label), math_max(0, (it.exp or 0) - now), it.dur or 0))
+    end
 end
 
 ----------------------------------------------------------------------
@@ -2069,7 +2203,7 @@ local function QueueAuraScan()
     _G.C_Timer.After(0.05, function()
         auraScanPending = false
         if not mod._active then return end
-        if ScanAuras() and not EngineActive() then Wake() end
+        if ScanAuras() and (not engine.container or not engine.targetContainer) then Wake() end
     end)
 end
 
@@ -2128,14 +2262,22 @@ function mod:OnEnable()
     end
 
     self:RegisterUnitEvent("UNIT_AURA", "player", "target", QueueAuraScan)
-    self:RegisterEvent("PLAYER_TARGET_CHANGED", QueueAuraScan)
-    local function OnTargetLifeChanged()
-        if not IsTargetAliveSafe() then
+    self:RegisterEvent("PLAYER_TARGET_CHANGED", function()
+        RefreshTargetEngineContainer(true)
+        QueueAuraScan()
+    end)
+    local function OnTargetStateChanged()
+        RefreshTargetEngineContainer(false)
+        if not IsTargetHostileAliveSafe() then
             QueueAuraScan()
         end
     end
-    self:RegisterUnitEvent("UNIT_FLAGS", "target", OnTargetLifeChanged)
-    self:RegisterUnitEvent("UNIT_HEALTH", "target", OnTargetLifeChanged)
+    self:RegisterUnitEvent("UNIT_FACTION", "target", OnTargetStateChanged)
+    self:RegisterUnitEvent("UNIT_FLAGS", "target", OnTargetStateChanged)
+    self:RegisterUnitEvent("UNIT_HEALTH", "target", OnTargetStateChanged)
+    self:RegisterUnitEvent("UNIT_FACTION", "player", RefreshAllEngineContainers)
+    self:RegisterUnitEvent("UNIT_EXITED_VEHICLE", "player", RefreshAllEngineContainers)
+    self:RegisterEvent("ZONE_CHANGED_NEW_AREA", RefreshAllEngineContainers)
     self:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", function(_, _, spellID)
         local sid = F.PlainNumber(spellID, nil)
         if not sid then return end

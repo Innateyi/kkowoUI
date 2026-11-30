@@ -22,7 +22,6 @@ local MOTION_SUBMODULES = {
 
 -- 接入总开关但不随总开关停用主体功能的模块：总开关/强度变动时仅刷新其动效状态
 local FX_CONSUMER_MODULES = {
-    "rollBars",
     "weaponProcs",
     "xpBar",
     "soulstoneAlert",

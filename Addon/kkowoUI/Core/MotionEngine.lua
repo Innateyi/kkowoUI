@@ -2223,7 +2223,7 @@ function M.PlayBarArriveGlide(bar, cur, maxVal, trailCtrl, opts)
 end
 
 ----------------------------------------------------------------------
---  8) ArmClientTimerBar：客户端原生计时条统一封装（2d：RollBars / WeaponProcs / SoulstoneAlert）
+--  8) ArmClientTimerBar：客户端原生计时条统一封装（WeaponProcs / SoulstoneAlert）
 --     • 使用 C_DurationUtil.CreateDuration + StatusBar:SetTimerDuration，
 --       消除每条独立 OnUpdate，开关关闭或 API 不存在时返回 false 走旧路径
 ----------------------------------------------------------------------

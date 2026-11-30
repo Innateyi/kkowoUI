@@ -137,8 +137,6 @@ function TH.Reset(silent)
     end
     local lt = F.Modules and F.Modules.Get and F.Modules.Get("lootToast")
     if lt and lt.HidePreview then pcall(lt.HidePreview, lt) end
-    local rb = F.Modules and F.Modules.Get and F.Modules.Get("rollBars")
-    if rb and rb.HidePreview then pcall(rb.HidePreview, rb) end
     local ss = F.Modules and F.Modules.Get and F.Modules.Get("soulstoneAlert")
     if ss and ss.DismissPreview then pcall(ss.DismissPreview, ss) end
 

@@ -148,6 +148,15 @@ function mod:OnEnable()
             C_Timer.After(0, function() if mod._active and MC.SkinMirrorTimers then pcall(MC.SkinMirrorTimers) end end)
         end
     end)
+    self:RegisterEvent("START_LOOT_ROLL", function()
+        if MC.SkinEUILootRolls then
+            pcall(MC.SkinEUILootRolls)
+            C_Timer.After(0, function() if mod._active and MC.SkinEUILootRolls then pcall(MC.SkinEUILootRolls) end end)
+        end
+    end)
+    self:RegisterEvent("CANCEL_LOOT_ROLL", function()
+        if MC.SkinEUILootRolls then pcall(MC.SkinEUILootRolls) end
+    end)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
         C_Timer.After(0.5, RefreshWorldRefreshBanner)
     end)

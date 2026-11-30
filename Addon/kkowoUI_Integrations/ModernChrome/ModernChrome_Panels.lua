@@ -2630,6 +2630,7 @@ local function RefreshAllModernHUD()
     pcall(ApplyBlizzDurabilityVisibility)
     pcall(ApplyEUIBuiltinHUDSkinsOnce)
     if MC.SkinMirrorTimers then pcall(MC.SkinMirrorTimers) end
+    if MC.SkinEUILootRolls then pcall(MC.SkinEUILootRolls) end
     pcall(ApplyFlightTimerDedup)
     pcall(ApplyQuestieTownsfolkDedup, false)
     pcall(RefreshHDPetHappiness)

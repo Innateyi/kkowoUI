@@ -1265,7 +1265,7 @@ local function OnSpellSucceeded(_, _, unit, castGUID, spellID)
 end
 
 ----------------------------------------------------------------------
---  现代黑曜石卡片 UI（与 kkowoUI LootToast / RollBars 风格完全统一）
+--  现代黑曜石卡片 UI（与 kkowoUI LootToast 风格完全统一）
 ----------------------------------------------------------------------
 local function EnsureContainer()
     if container then return end

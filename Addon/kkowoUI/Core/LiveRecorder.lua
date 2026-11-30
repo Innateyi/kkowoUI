@@ -487,7 +487,9 @@ end
 local function CaptureWeaponEnchants()
     local snap = {}
     if _G.C_Item and type(_G.C_Item.GetWeaponEnchantInfo) == "function" then
-        snap.cItem = CaptureAPI(_G.C_Item.GetWeaponEnchantInfo, nil)
+        local ws = _G.Enum and _G.Enum.WeaponSlot
+        snap.cItemMH = CaptureAPI(_G.C_Item.GetWeaponEnchantInfo, nil, (ws and ws.MainHand) or 0)
+        snap.cItemOH = CaptureAPI(_G.C_Item.GetWeaponEnchantInfo, nil, (ws and ws.OffHand) or 1)
     end
     if type(_G.GetWeaponEnchantInfo) == "function" then
         snap.legacy = CaptureAPI(_G.GetWeaponEnchantInfo, nil)
