@@ -1186,7 +1186,7 @@ SyncHiddenEUIFrames = function()
                     elseif key == "player" and not fr._euiVisDriver and fr.GetAttribute then
                         -- EUI 里停用玩家框时它没有 unit：这种情况绝不把空框体重新显示出来
                         local okU, u = pcall(fr.GetAttribute, fr, "unit")
-                        if okU and type(u) ~= "nil" and not F.IsSecret(u) and fr.Show then pcall(fr.Show, fr) end
+                        if okU and not F.IsSecret(u) and type(u) ~= "nil" and fr.Show then pcall(fr.Show, fr) end
                     end
                 end
             end
@@ -1864,7 +1864,7 @@ local function OnCastBegin(isChannel, castGUID, spellID, isUpdate, retried)
     orbState.castDuration = dur
     if not isUpdate then
         orbState.castLatency = MeasureOrbLatency()
-        orbState.castGUID = (type(castGUID) ~= "nil" and not F.IsSecret(castGUID)) and castGUID or nil
+        orbState.castGUID = (not F.IsSecret(castGUID) and type(castGUID) ~= "nil") and castGUID or nil
         orbState.lastSpellIcon = nil
         orbState.lastSpellUntil = 0
         if not F.IsSecret(tex) then orbState.castIcon = tex end
@@ -1886,7 +1886,7 @@ end
 
 local function OnCastEnd(_, event, _, castGUID, spellID)
     if event ~= "UNIT_SPELLCAST_CHANNEL_STOP" then
-        if type(castGUID) ~= "nil" and not F.IsSecret(castGUID) and orbState.castGUID and castGUID ~= orbState.castGUID then
+        if not F.IsSecret(castGUID) and type(castGUID) ~= "nil" and orbState.castGUID and castGUID ~= orbState.castGUID then
             return
         end
         local sid = F.PlainNumber(spellID, nil)
@@ -2230,7 +2230,7 @@ function mod:OnEnable()
         -- 读条/引导技能（如剥皮、采矿、炉石、瞄准射击）施法完成时同步触发 SUCCEEDED：播放完成爆闪并由 OnCastEnd 归位
         local now = GetTime()
         if orbState.castActive
-            or (type(castGUID) ~= "nil" and not F.IsSecret(castGUID) and castGUID == orbState.castGUID)
+            or (not F.IsSecret(castGUID) and type(castGUID) ~= "nil" and castGUID == orbState.castGUID)
             or ((now - (orbState.lastCastEndTime or 0)) < 0.30)
             or (GetSpellCastTimeSafe(sid) > 0) then
             if orbState.castActive and not orbState.castIsChannel and CH.PlayOrbCastFinish then

@@ -52,6 +52,11 @@ def boot_full(pre_sv_lua=None, extra_addons=None):
     return lua, mock, load_addon
 
 
+def pump_cleu(lua):
+    """本客户端禁止注册 CLEU：离线用例直接用模块的注入入口走同一条解析路径。"""
+    return lua.eval('kkowoUI.Modules.Get("weaponProcs"):FeedCLEU()')
+
+
 def run_all():
     passes, failures = [], []
 
@@ -2288,6 +2293,11 @@ def run_all():
         player = lua.eval('UnitGUID("player")')
         assert player, '测试环境缺少 player GUID'
         assert lua.eval('kkowoUI.Modules.Get("weaponProcs")._active') is True, 'WeaponProcs 未激活，CLEU 未注册'
+        # 12.x 客户端禁止注册 CLEU：模块绝不能把事件挂到事件帧上（实机就是这条触发 ADDON_ACTION_FORBIDDEN）
+        assert lua.eval('kkowoUI.Modules.IsEventAllowed("COMBAT_LOG_EVENT_UNFILTERED")') is False, 'CLEU 未被核心列为红线事件'
+        assert lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().available') is False, 'WeaponProcs 仍认为 CLEU 可用'
+        assert lua.eval('(function() local f = kkowoUI.Modules.Get("weaponProcs")._eventFrame; return f ~= nil and f._events["COMBAT_LOG_EVENT_UNFILTERED"] == nil end)()') is True, \
+            'WeaponProcs 仍在事件帧上注册了 COMBAT_LOG_EVENT_UNFILTERED'
         target_a = 'Creature-0-1-2-3-4-5-A'
         target_b = 'Creature-0-1-2-3-4-5-B'
         other = 'Player-95-00000002'
@@ -2295,7 +2305,7 @@ def run_all():
         def cleu(sub, src, dst, sid, sname, amount=0, crit=False):
             mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
                                   sid, sname, 0, amount, 0, 0, 0, 0, 0, crit)
-            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+            pump_cleu(lua)
 
         def stats():
             s = lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().stats')
@@ -2453,7 +2463,7 @@ def run_all():
         def cleu(sub, src, dst, sid, sname):
             mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
                                   sid, sname, 0, 0, 0, 0, 0, 0, 0, False)
-            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+            pump_cleu(lua)
 
         cleu('SPELL_AURA_APPLIED', player, target, 11658, '苏萨斯')
         cleu('SPELL_AURA_REMOVED', player, target, 11658, '苏萨斯')
@@ -2565,7 +2575,7 @@ def run_all():
         def cleu(sub, src, dst, sid, sname, amount=0):
             mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
                                   sid, sname, 0, amount, 0, 0, 0, 0, 0, False)
-            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+            pump_cleu(lua)
 
         def det_count():
             return int(lua.eval('''(function()
@@ -2597,7 +2607,7 @@ def run_all():
         def cleu(sub):
             mock.SetCombatLogInfo(100.0, sub, False, player, 'Src', 0, 0, target, 'Dst', 0, 0,
                                   11658, '苏萨斯', 0, 0, 0, 0, 0, 0, 0, False)
-            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+            pump_cleu(lua)
 
         def counts():
             return lua.eval('''(function()
@@ -2631,7 +2641,7 @@ def run_all():
         def cleu(sub, src, dst, sid, sname):
             mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
                                   sid, sname, 0, 0, 0, 0, 0, 0, 0, False)
-            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+            pump_cleu(lua)
 
         def unknown_logs(name):
             code = '''(function()
@@ -2670,7 +2680,7 @@ def run_all():
         def cleu(sid, sname):
             mock.SetCombatLogInfo(100.0, 'SPELL_AURA_APPLIED', False, player, 'Src', 0, 0, target, 'Dst', 0, 0,
                                   sid, sname, 0, 0, 0, 0, 0, 0, 0, False)
-            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+            pump_cleu(lua)
 
         def learned(key, sid):
             code = '''(function()
@@ -2697,7 +2707,7 @@ def run_all():
         def cleu(sub, sid, sname, amount=0):
             mock.SetCombatLogInfo(100.0, sub, False, player, 'Src', 0, 0, target, 'Dst', 0, 0,
                                   sid, sname, 0, amount, 0, 0, 0, 0, 0, False)
-            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+            pump_cleu(lua)
 
         def state():
             return lua.eval('''(function()
@@ -2780,7 +2790,7 @@ def run_all():
         def cleu(sub, src, dst, sid, sname, amount=0):
             mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
                                   sid, sname, 0, amount, 0, 0, 0, 0, 0, False)
-            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+            pump_cleu(lua)
 
         def counts(guid):
             return lua.eval('''function(guid)
@@ -3223,6 +3233,54 @@ ForeverFishingDB = {
         return '退出游戏零污染确认框(脱战拦截/secure confirmClick/战斗立即隐退/开关即时生效) + ForeverFishing GUID:spec 脱敏全部通过'
 
     check('审计回归-31：ESC 退出游戏二次确认与分享脱敏 ForeverFishing GUID 回归', test_31_game_menu_quit_confirm_and_share_scrub)
+
+    # 41. 12.x 客户端 CLEU 注册红线（实机 BugSack：ADDON_ACTION_FORBIDDEN 'UNKNOWN()'）
+    def test_41_cleu_registration_redline():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local M = kkowoUI.Modules
+            local wp = M.Get("weaponProcs")
+            local allowed = M.IsEventAllowed("COMBAT_LOG_EVENT_UNFILTERED")
+            local reason = M.GetBlockedEventReason("COMBAT_LOG_EVENT_UNFILTERED")
+            local ret = wp:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED", function() end)
+            local handlers = wp._handlers
+            local frame = wp._eventFrame
+            return {
+                allowed = allowed,
+                cleuAvailable = wp:GetCLEUState().available,
+                hasReason = type(reason) == "string" and #reason > 0,
+                refused = ret == false,
+                noHandler = not (handlers and handlers["COMBAT_LOG_EVENT_UNFILTERED"]),
+                blockedRecorded = wp._blockedEvents and wp._blockedEvents["COMBAT_LOG_EVENT_UNFILTERED"] ~= nil,
+                frameClean = frame ~= nil and frame._events["COMBAT_LOG_EVENT_UNFILTERED"] == nil,
+                otherEventsAllowed = M.IsEventAllowed("PLAYER_LOGIN") == true,
+            }
+        end)()''')
+        for k, v in dict(res).items():
+            if k in ('allowed', 'cleuAvailable'):
+                assert v is False, f'CLEU 红线 {k} 应为 false: {dict(res)}'
+            else:
+                assert v is True, f'CLEU 红线断言 {k} 失败: {dict(res)}'
+
+        # 注入通路仍按原逻辑解析（真实事件永远不会到达，离线回放靠这条路）
+        player = lua.eval('UnitGUID("player")')
+        mock.SetCombatLogInfo(100.0, 'SPELL_DAMAGE', False, player, 'Src', 0, 0,
+                              'Creature-0-1-2-3-4-5-R', 'Dst', 0, 0,
+                              13897, '灼热武器', 0, 123, 0, 0, 0, 0, 0, False)
+        stats_a = int(lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().stats.damage'))
+        fed = pump_cleu(lua)
+        stats_b = int(lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().stats.damage'))
+        assert fed is True, 'FeedCLEU 注入入口在模块启用时返回 false'
+        assert stats_b > stats_a, '注入路径未按 CLEU 逻辑消费伤害事件'
+
+        # 停用后注入必须直接吞掉，不能继续往运行态里写
+        fed_off = lua.eval('(function() local wp = kkowoUI.Modules.Get("weaponProcs"); wp:Disable(); return wp:FeedCLEU() end)()')
+        assert fed_off is False, '模块停用后 FeedCLEU 仍在处理事件'
+        lua.eval('kkowoUI.Modules.Get("weaponProcs"):Enable()')
+
+        return 'CLEU 红线拒绝注册(0 次 frame:RegisterEvent) + 不挂 handler + 注入通路可用 + 停用即吞事件'
+
+    check('审计回归-41：12.x 客户端 CLEU 注册红线', test_41_cleu_registration_redline)
 
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

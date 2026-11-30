@@ -1053,7 +1053,7 @@ local function StartCast(isChannel, isEmpower, retried)
         notInt = castID
         castID = nil
     end
-    if type(name) == "nil" then
+    if not F.IsSecret(name) and type(name) == "nil" then
         -- 引导快速重施（切条连按）首帧 UnitChannelInfo 可能瞬空，下一帧补偿重试一次
         if isChannel and not retried then
             C_Timer.After(0, function()
@@ -1115,10 +1115,10 @@ local function StartCast(isChannel, isEmpower, retried)
     castState.nativeTimer = useNative
     castState.durationObj = useNative and durObj or nil
     castState.lastTimeTenths = -1
-    castState.castGUID = (type(castID) ~= "nil" and not F.IsSecret(castID)) and castID or nil
+    castState.castGUID = (not F.IsSecret(castID) and type(castID) ~= "nil") and castID or nil
     castState.spellName = F.IsSecret(name) and "" or CleanSpellName(name)
     castState.spellID = F.PlainNumber(spellID, nil)
-    castState.icon = (type(tex) ~= "nil" and not F.IsSecret(tex)) and tex or nil
+    castState.icon = (not F.IsSecret(tex) and type(tex) ~= "nil") and tex or nil
     castState.uninterruptible = (not F.IsSecret(notInt)) and (notInt == true) or false
     if castState.sentTime > 0 and (now - castState.sentTime) < 1.2 then
         castState.latency = now - castState.sentTime
@@ -1133,7 +1133,7 @@ local function StartCast(isChannel, isEmpower, retried)
         M.StopFrameAnims(ghostFrame)
         ghostFrame:Hide()
     end
-    if type(tex) ~= "nil" then
+    if not F.IsSecret(tex) and type(tex) ~= "nil" then
         pcall(overlay._iconTex.SetTexture, overlay._iconTex, tex)
     end
     if F.IsSecret(name) then
@@ -1186,7 +1186,7 @@ local function StopCast(feedbackKind, eventCastGUID)
         ApplyHostMute(true)
     end
     if not castState.active then return end
-    if not castState.isChannel and type(eventCastGUID) ~= "nil" and not F.IsSecret(eventCastGUID)
+    if not castState.isChannel and not F.IsSecret(eventCastGUID) and type(eventCastGUID) ~= "nil"
         and castState.castGUID and eventCastGUID ~= castState.castGUID then
         return
     end
@@ -1295,11 +1295,11 @@ local function UpdateTargetInterruptVisuals()
     local name, _, _, _, _, _, _, notInt = nil, nil, nil, nil, nil, nil, nil, nil
     if _G.UnitCastingInfo then
         local ok, n, _, _, _, _, _, _, ni = pcall(_G.UnitCastingInfo, "target")
-        if ok and type(n) ~= "nil" then name, notInt = n, ni end
+        if ok and not F.IsSecret(n) and type(n) ~= "nil" then name, notInt = n, ni end
     end
     if type(name) == "nil" and _G.UnitChannelInfo then
         local ok, n, _, _, _, _, _, ni = pcall(_G.UnitChannelInfo, "target")
-        if ok and type(n) ~= "nil" then name, notInt = n, ni end
+        if ok and not F.IsSecret(n) and type(n) ~= "nil" then name, notInt = n, ni end
     end
     if type(name) == "nil" then
         HideTargetInterruptVisuals()

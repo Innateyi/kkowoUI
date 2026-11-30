@@ -4,9 +4,13 @@
 --    • 攻击特效（十字军「神圣力量」、菲斯克等武器触发的自身 Buff）：触发后显示圆角持续时间条。
 --      无限服在战斗中把光环字段变成保密值，因此优先交给 EllesmereUI AuraKit 的引擎光环容器
 --      （AuraContainer）按法术 ID 匹配：条的进度与倒计时由引擎绘制，战斗中照常显示。
---      同时监听 COMBAT_LOG_EVENT_UNFILTERED（CLEU）：按 sourceGUID / destGUID 区分自身增益与
---      目标触发，按 spellId + spellName 双路匹配（无限服改 ID 时自动学习真实 ID），并把
---      伤害值 / 暴击标记送入飘字；光环接口不可读时用 CLEU 记录兜底绘制目标减益与延迟引爆条。
+--      12.x（无限服 16001）客户端禁止插件注册 COMBAT_LOG_EVENT_UNFILTERED：一旦注册，
+--      客户端立刻抛 ADDON_ACTION_FORBIDDEN（BugSack 里就是「插件 'kkowoUI' 尝试调用保护功能
+--      'UNKNOWN()'」），而且该事件在 12.x 分支根本不给数据（BigWigs 的 isModern、SAO 的
+--      AURASTACKS.MODERN 都直接跳过 CLEU）。因此这里默认不注册，只保留同一条 CLEU 解析路径
+--      供离线回放/单测用 mod:FeedCLEU 注入；线上可用信号为 UNIT_SPELLCAST_SUCCEEDED、
+--      SPELL_ACTIVATION_OVERLAY_GLOW_SHOW 与 EUI AuraKit 光环容器（飘字仍按触发显示，
+--      只是没有伤害数字，也没有「光环不可读时的 CLEU 兜底条」）。
 --    • 武器附魔（毒药 / 磨刀石 / 武器油 / 萨满灌注）：装备数据可读，自绘剩余时间条。
 --    • 两组各自接入 EUI 解锁模式移动；每个附魔 / 特效可单独设颜色；圆角跟随全局圆角半径。
 --  引擎按钮的子框体只在「创建窗口」（initializeFrame 回调）里允许插件读写，
@@ -158,6 +162,7 @@ local rt = { scanPending = false, tick = 0, color = 0 }   -- 轻量运行态：�
 
 -- CLEU（战斗日志）运行态集中在一个表里，避免继续增加文件顶层 local（Lua 5.1 上限 200）。
 local cleu = {
+    available = false,      -- 12.x 客户端不允许注册 CLEU：本机恒为 false，仅离线注入（FeedCLEU）时解析
     guid = nil,             -- 当前角色 GUID：PLAYER_LOGIN / OnEnable 时取，取不到则每次事件兜底重试
     debuffs = {},           -- [destGUID] = { [entryKey] = { exp, applied, label, colorKey, icon } }
     detonations = {},       -- [destGUID .. "|" .. entryKey] = { exp, dur, label, ... } 延迟引爆倒计时
@@ -2303,6 +2308,9 @@ end
 cleu.CollectItems = function(now)
     local out = cleu.items
     for i = #out, 1, -1 do out[i] = nil end
+    -- 12.x 客户端拿不到 CLEU：debuffs / detonations 永远是空表，直接返回，省掉每帧遍历。
+    -- 用「有没有数据」判断而不是 available，离线注入（FeedCLEU）的用例同样能画出兜底条。
+    if next(cleu.debuffs) == nil and next(cleu.detonations) == nil then return out end
     if previewItems or not mod._active then return out end
 
     for k, d in pairs(cleu.detonations) do
@@ -2499,6 +2507,8 @@ function mod:DumpDiagnostics()
         F.Print(string_format("    - %s (rem=%.1fs / total=%.1fs)", tostring(it.label), math_max(0, (it.exp or 0) - now), it.dur or 0))
     end
     -- CLEU 诊断：实机核对真实 ID / GUID / 伤害的关键入口（/kk wp debug 或 /kk rec log dump）
+    F.Print(string_format("  CLEU 注册: %s（12.x 客户端禁止插件注册战斗日志；停用时不会再有伤害数字/引爆倒计时）",
+        cleu.available and "已注册" or "停用"))
     local pG = cleu.GetPlayerGUID()
     local nDeb, nDet = 0, 0
     for _ in pairs(cleu.debuffs) do nDeb = nDeb + 1 end
@@ -2524,9 +2534,19 @@ function mod:DumpDiagnostics()
     end
 end
 
+-- 离线回放 / 单测注入入口：本客户端禁止注册 CLEU，真实事件永远到不了解析函数。
+-- 测试先用 SetCombatLogInfo 摆好现场再调这里，走与线上事件回调完全相同的解析路径；
+-- 返回 false 表示模块未启用，什么也没消费。
+function mod:FeedCLEU()
+    if not mod._active or not cleu.OnEvent then return false end
+    cleu.OnEvent()
+    return true
+end
+
 -- 测试/诊断只读快照（不暴露写入口，避免外部改坏运行态）
 function mod:GetCLEUState()
     return {
+        available = cleu.available,
         guid = cleu.guid,
         stats = cleu.stats,
         debuffs = cleu.debuffs,
@@ -2701,10 +2721,14 @@ local function QueueAuraScan()
 end
 
 function mod:OnEnable()
+    -- CLEU 是否可用由核心统一裁定（Core/Modules.lua 的 BLOCKED_EVENTS 红线）：
+    -- 12.x 客户端返回 false，此时连框体都不显示，避免留一条永远空着的兜底条。
+    cleu.available = (F.Modules and F.Modules.IsEventAllowed
+        and F.Modules.IsEventAllowed("COMBAT_LOG_EVENT_UNFILTERED")) == true
     EnsureFrames()
     procAnchor:Show()
     enchAnchor:Show()
-    if cleu.anchor then cleu.anchor:Show() end
+    if cleu.available and cleu.anchor then cleu.anchor:Show() end
     RegisterMovers()
     RequestItemData()
     -- GUID 只在启用/登录时取一次；取不到则保留 nil，由每次 CLEU 触发时兜底重试
@@ -2769,7 +2793,11 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_LOGIN", function()
         cleu.guid = cleu.PlainUnitGUID("player")
     end)
-    self:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED", cleu.OnEvent)
+    -- 禁止直接注册 CLEU：12.x 客户端会报 ADDON_ACTION_FORBIDDEN（实机 BugSack 已复现）。
+    -- 走核心红线判断，客户端将来放开时这里自动恢复，无需再改本文件。
+    if cleu.available then
+        self:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED", cleu.OnEvent)
+    end
     self:RegisterUnitEvent("UNIT_AURA", "player", "target", QueueAuraScan)
     self:RegisterEvent("PLAYER_TARGET_CHANGED", function()
         RefreshTargetEngineContainer(true)

@@ -16,8 +16,25 @@ local registry = {}
 local orderList = {}
 local modulesBooted = false
 
+-- 12.x（含无限服 16001）客户端禁止插件注册战斗日志：一旦注册，客户端立刻抛
+-- ADDON_ACTION_FORBIDDEN（BugSack 显示「插件 'kkowoUI' 尝试调用保护功能 'UNKNOWN()'」），
+-- 而且 12.x 分支本来也不给这个事件数据（BigWigs 的 isModern、SAO 的 AURASTACKS.MODERN
+-- 都直接跳过 CLEU）。集中列成红线，任何模块（现在或以后）都不可能再把它注册回去。
+local BLOCKED_EVENTS = {
+    COMBAT_LOG_EVENT_UNFILTERED = "12.x 客户端禁止插件注册战斗日志",
+}
+
 function Modules.IsBooted()
     return modulesBooted
+end
+
+-- 供模块在注册前先问一句（例如 WeaponProcs 的 CLEU 通路），客户端将来放开时无需改模块
+function Modules.IsEventAllowed(event)
+    return BLOCKED_EVENTS[event] == nil
+end
+
+function Modules.GetBlockedEventReason(event)
+    return BLOCKED_EVENTS[event]
 end
 
 local ModuleProto = {}
@@ -47,6 +64,14 @@ function ModuleProto:IsYielded()
 end
 
 function ModuleProto:RegisterEvent(event, handler)
+    local blocked = BLOCKED_EVENTS[event]
+    if blocked then
+        -- 红线事件：绝不调用 frame:RegisterEvent（那就是实机 BugSack 里那条保护调用），
+        -- 只记一笔拒绝原因，/kk 诊断或测试可直接读。
+        self._blockedEvents = self._blockedEvents or {}
+        self._blockedEvents[event] = blocked
+        return false
+    end
     if not self._eventFrame then
         local ef = CreateFrame("Frame")
         self._eventFrame = ef
@@ -60,9 +85,16 @@ function ModuleProto:RegisterEvent(event, handler)
     end
     self._handlers[event] = handler
     pcall(self._eventFrame.RegisterEvent, self._eventFrame, event)
+    return true
 end
 
 function ModuleProto:RegisterUnitEvent(event, unit1, unit2, handler)
+    local blocked = BLOCKED_EVENTS[event]
+    if blocked then
+        self._blockedEvents = self._blockedEvents or {}
+        self._blockedEvents[event] = blocked
+        return false
+    end
     if type(unit2) == "function" then
         handler = unit2
         unit2 = nil

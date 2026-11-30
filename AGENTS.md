@@ -8,6 +8,7 @@
 ## 2. 战斗安全与 WoW 12.1 机密守卫
 - **战斗保护（0 Taint）**：对受保护框体（`SecureUnitButtonTemplate`、`SecureActionButtonTemplate`、UnitFrames、ActionBars、Castbars、MirrorTimers 等）的 `SetPoint`/`SetSize`/`SetScale`/`Show`/`Hide`/`EnableMouse`/`SetAttribute` 及 `SetCVar`，必须在 `InCombatLockdown()` 时通过 `F.RunOutOfCombat(key, fn)` 或 `F.CombatDefer(key, fn)` 延后至 `PLAYER_REGEN_ENABLED` 执行；战斗中禁止动态创建或销毁受保护子框体。
 - **12.1 机密值与禁读框体**：任何 `IsForbidden()`、`IsShown()`、`DoesClipChildren()`、`IsObjectType()`、`IsDesaturated()`、`IsResting()`、`GetInstanceInfo()` 或 `Unit*()` 返回值均可能为机密值。统一使用 `F.IsForbiddenFrame(obj)`、`F.SafeIsShown(obj)`、`F.IsSecret(v)`、`F.PlainNumber(v, fb)`、`F.PlainString(v, fb)`，且在任何布尔判断或比较前先 `pcall` + 校验 `not F.IsSecret(v)`。
+- **禁止注册 `COMBAT_LOG_EVENT_UNFILTERED`**：12.x（含无限服 16001）客户端会直接抛 `ADDON_ACTION_FORBIDDEN`（BugSack 记为「尝试调用保护功能 'UNKNOWN()'」），该事件本身也不给数据。`Core/Modules.lua` 的 `BLOCKED_EVENTS` 已把它列为红线，`ModuleProto:RegisterEvent` 会拒绝；离线回放/单测走 `WeaponProcs:FeedCLEU()` 注入，不要绕过。
 
 ## 3. 视觉、动效与 EUI 解锁协议
 - **视觉与动效收口**：材质、字体、配色、圆角与 1px 像素对齐统一走 `Core/Theme.lua`、`Core/StyleTokens.lua`、`Core/MotionEngine.lua`；重锚定框体调用 `SetPoint` 前先 `ClearAllPoints()`。
