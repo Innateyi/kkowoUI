@@ -2406,7 +2406,7 @@ local function BuildCoreHUD()
     orb._icon = orbIcon
 
     -- 切换技能瞬间内核高光闪耀层
-    local orbFlash = orb:CreateTexture(nil, "OVERLAY", nil, 2)
+    local orbFlash = orb:CreateTexture(nil, "OVERLAY", nil, 1)
     orbFlash:SetPoint("TOPLEFT", orb, "TOPLEFT", 3, -3)
     orbFlash:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", -3, 3)
     orbFlash:SetTexture(ST.TEX.CIRCLE_MASK)
@@ -2455,7 +2455,7 @@ local function BuildCoreHUD()
     -- 引导法术圆环刻度点（仅引导法术按跳数点亮）
     local tickDots = {}
     for ti = 1, 9 do
-        local td = orb:CreateTexture(nil, "OVERLAY", nil, 8)
+        local td = orb:CreateTexture(nil, "OVERLAY", nil, 7)
         td:SetSize(4, 4)
         td:SetTexture(ST.TEX.CIRCLE_MASK)
         td:SetVertexColor(1.00, 0.96, 0.84, 0.92)
@@ -2477,7 +2477,7 @@ local function BuildCoreHUD()
     orb._shakeAG = shakeAG
 
     -- 受控单层彩色旋转流光弧（BLEND 着色，解锁静默）与施法反向副环
-    local spinArc = orb:CreateTexture(nil, "OVERLAY", nil, 4)
+    local spinArc = orb:CreateTexture(nil, "OVERLAY", nil, 3)
     spinArc:SetPoint("TOPLEFT", orb, "TOPLEFT", -3, 3)
     spinArc:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 3, -3)
     spinArc:SetTexture(ST.TEX.CIRCLE_ARC)
@@ -2490,7 +2490,7 @@ local function BuildCoreHUD()
         return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false and spinArc:IsVisible()
     end)
 
-    local spinArc2 = orb:CreateTexture(nil, "OVERLAY", nil, 3)
+    local spinArc2 = orb:CreateTexture(nil, "OVERLAY", nil, 2)
     spinArc2:SetPoint("TOPLEFT", orb, "TOPLEFT", -5, 5)
     spinArc2:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 5, -5)
     spinArc2:SetTexture(ST.TEX.CIRCLE_ARC)
@@ -2505,7 +2505,7 @@ local function BuildCoreHUD()
     end)
 
     -- 切技能外扩光波环（克制技能色淡出）
-    local burstRing = orb:CreateTexture(nil, "OVERLAY", nil, 6)
+    local burstRing = orb:CreateTexture(nil, "OVERLAY", nil, 5)
     burstRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -2, 2)
     burstRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 2, -2)
     burstRing:SetTexture(ST.TEX.CIRCLE_ARC)
@@ -2514,14 +2514,14 @@ local function BuildCoreHUD()
     burstRing:Hide()
     orb._burstRing = burstRing
 
-    local orbRing = orb:CreateTexture(nil, "OVERLAY", nil, 5)
+    local orbRing = orb:CreateTexture(nil, "OVERLAY", nil, 4)
     orbRing:SetAllPoints()
     orbRing:SetTexture(ST.TEX.CIRCLE_RING)
     orbRing:SetVertexColor(0.08, 0.10, 0.14, 0.96)
     orb._ring = orbRing
 
     -- 单层高饱和技能学派外环（BLEND 替代 ADD，饱和通透、零纯白过爆）
-    local stateRing = orb:CreateTexture(nil, "OVERLAY", nil, 6)
+    local stateRing = orb:CreateTexture(nil, "OVERLAY", nil, 5)
     stateRing:SetAllPoints()
     stateRing:SetTexture(ST.TEX.CIRCLE_RING)
     stateRing:SetBlendMode("BLEND")
@@ -2530,7 +2530,7 @@ local function BuildCoreHUD()
     orb._stateKey = nil
 
     -- 重施法外环（读条 >= 2.4s，BLEND 同学派色强调环）
-    local majorRing = orb:CreateTexture(nil, "OVERLAY", nil, 7)
+    local majorRing = orb:CreateTexture(nil, "OVERLAY", nil, 6)
     majorRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -3, 3)
     majorRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 3, -3)
     majorRing:SetTexture(ST.TEX.CIRCLE_RING)

@@ -480,16 +480,26 @@ end
 function RegionProto:IsEventRegistered(ev) return self._events[ev] == true end
 
 -- Texture / FontString / StatusBar / Button / EditBox / SMF / Animation methods
+local function assertDrawSublevel(apiName, sublevel)
+    if sublevel == nil then return 0 end
+    if type(sublevel) ~= "number" or sublevel < -8 or sublevel > 7 then
+        error(apiName .. "(): Sublevel must be between -8 and 7", 3)
+    end
+    return sublevel
+end
 function RegionProto:CreateTexture(name, layer, _, sublevel)
+    local sub = assertDrawSublevel("Frame:CreateTexture", sublevel)
     local t = newRegion("Texture", name, self)
     t._drawLayer = layer or "ARTWORK"
-    t._drawSublevel = sublevel or 0
+    t._drawSublevel = sub
     return t
 end
 function RegionProto:CreateMaskTexture(name) return newRegion("MaskTexture", name, self) end
-function RegionProto:CreateFontString(name, layer)
+function RegionProto:CreateFontString(name, layer, _, sublevel)
+    local sub = assertDrawSublevel("Frame:CreateFontString", sublevel)
     local fs = newRegion("FontString", name, self)
     fs._drawLayer = layer or "OVERLAY"
+    fs._drawSublevel = sub
     return fs
 end
 function RegionProto:CreateLine(name) return newRegion("Line", name, self) end
@@ -623,7 +633,10 @@ function RegionProto:SetHorizTile(v) self._horizTile = (v == true) end
 function RegionProto:SetVertTile(v) self._vertTile = (v == true) end
 function RegionProto:GetHorizTile() return self._horizTile == true end
 function RegionProto:GetVertTile() return self._vertTile == true end
-function RegionProto:SetDrawLayer(layer, sub) self._drawLayer = layer or "ARTWORK"; self._drawSublevel = sub or 0 end
+function RegionProto:SetDrawLayer(layer, sub)
+    self._drawLayer = layer or "ARTWORK"
+    self._drawSublevel = assertDrawSublevel("Region:SetDrawLayer", sub)
+end
 function RegionProto:GetDrawLayer() return self._drawLayer or "ARTWORK", self._drawSublevel or 0 end
 function RegionProto:SetGradient() end
 function RegionProto:SetSnapToPixelGrid() end

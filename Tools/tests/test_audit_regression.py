@@ -986,7 +986,7 @@ def run_all():
 
     check('审计回归-19：F2 施法星环与 #1/#2/#3/#8/#9 状态微指示器', test_19_cast_orb_and_micro_indicators)
 
-    # 20. Integrated Modern Dark-Glass Chat Card & Zero-Taint Dynamic Tab Resize
+    # 20. Integrated Left-Rail Dark-Glass Chat Panel, Clipped Right-Edge Zero Void & Dynamic Tab Resize
     def test_20_modern_chat_card_and_tab_resize():
         lua, _, _ = boot_full()
         res = lua.eval(r'''(function()
@@ -999,32 +999,71 @@ def run_all():
                     if ch._def and ch._def.id then utilCount = utilCount + 1 end
                 end
             end
+            -- Verify MeasureTabRightExtension clamps scrolling tabs to scrollFrame clip edge (zero right void!)
+            local bg1 = CreateFrame("Frame", nil, UIParent)
+            bg1.GetRight = function() return 442 end
+            local gdm = _G.GeneralDockManager or CreateFrame("Frame", "GeneralDockManager", UIParent)
+            _G.GeneralDockManager = gdm
+            gdm.GetRight = function() return 432 end
+            gdm:Show()
+            local sf = gdm.scrollFrame or CreateFrame("ScrollFrame", nil, gdm)
+            gdm.scrollFrame = sf
+            sf.GetRight = function() return 432 end
+            sf:Show()
+            local sc = (sf.GetScrollChild and sf:GetScrollChild()) or CreateFrame("Frame", nil, sf)
+            sf._scrollChild = sc
+            sf.GetScrollChild = function() return sc end
+            local cf6 = _G.ChatFrame6 or CreateFrame("Frame", "ChatFrame6", UIParent)
+            _G.ChatFrame6 = cf6
+            cf6.GetName = function() return "ChatFrame6" end
+            local tab6 = _G.ChatFrame6Tab or CreateFrame("Button", "ChatFrame6Tab", sc)
+            _G.ChatFrame6Tab = tab6
+            tab6:SetParent(sc)
+            -- Unclipped tab sticks 50px past bg1 right (442 -> 492), but scrollFrame clips it at 432
+            tab6.GetRight = function() return 492 end
+            tab6:Show()
+            local prevDock = _G.GENERAL_CHAT_DOCK
+            _G.GENERAL_CHAT_DOCK = { DOCKED_CHAT_FRAMES = { cf6 } }
+            local clippedExt = cb:MeasureTabRightExtension(bg1)
+            -- Overflow button actually sticking 18px outside bg1 (460 vs 442) should extend cleanly by 18
+            local ob = CreateFrame("Button", nil, gdm)
+            ob.GetRight = function() return 460 end
+            ob:Show()
+            gdm.overflowButton = ob
+            local overflowExt = cb:MeasureTabRightExtension(bg1)
+            ob:Hide()
+            _G.GENERAL_CHAT_DOCK = prevDock
             return {
                 dockMode = db.dockMode,
                 barShown = bar ~= nil and bar:IsShown(),
                 barW = bar and bar:GetWidth() or 0,
                 barH = bar and bar:GetHeight() or 0,
                 utilCount = utilCount,
+                clippedExt = clippedExt,
+                overflowExt = overflowExt,
             }
         end)()''')
-        assert res.dockMode == 'card', f'ChatBar 默认应为一体暗玻璃卡片 card 模式: {res.dockMode}'
-        assert res.barShown is True and float(res.barW) >= 200 and float(res.barH) <= 28, \
-            f'ChatBar card 模式底部横条尺寸异常: {res}'
-        assert int(res.utilCount) >= 3, f'ChatBar card 模式缺少融合实用微按钮(复制/设置/回底): {res}'
+        assert res.dockMode == 'left', f'ChatBar 默认应为左侧融合竖栏 left 模式: {res.dockMode}'
+        assert res.barShown is True and abs(float(res.barW) - 26.0) < 0.5 and float(res.barH) >= 100, \
+            f'ChatBar left 模式左侧竖栏尺寸异常: {res}'
+        assert int(res.utilCount) >= 3, f'ChatBar 缺少融合实用微按钮(复制/设置/回底): {res}'
+        assert int(res.clippedExt) == 0, f'被滚窗裁切的标签不应拉出右侧空白: clippedExt={res.clippedExt}'
+        assert int(res.overflowExt) == 18, f'真实探出的溢出按钮应精确按需延展: overflowExt={res.overflowExt}'
         cb_src = (ADDON_BASE / 'kkowoUI_QoL' / 'ChatBar.lua').read_text(encoding='utf-8')
         assert 'QueueDynamicTabResync' in cb_src and 'TabsRefreshNow' in cb_src and 'UPDATE_CHAT_WINDOWS' in cb_src, \
             'ChatBar 缺少标签增删动态缩放钩子'
         m_idx = cb_src.find('MeasureTabRightExtension = function')
         assert m_idx != -1, 'ChatBar 缺少 MeasureTabRightExtension'
-        m_body = cb_src[m_idx:m_idx + 1800]
+        m_end = cb_src.find('\nend\n', m_idx)
+        m_body = cb_src[m_idx:(m_end + 5 if m_end != -1 else m_idx + 3500)]
         assert '_chatTabStrip' not in m_body, 'MeasureTabRightExtension 函数体仍残留过时的 _chatTabStrip 宽度误测'
         assert '260' in m_body, 'MeasureTabRightExtension 未放开 64px 旧上限至 260px'
         cb_code = '\n'.join(ln for ln in cb_src.splitlines() if not ln.lstrip().startswith('--'))
         assert 'hooksecurefunc("FCFDock_SelectWindow"' not in cb_code and "hooksecurefunc('FCFDock_SelectWindow'" not in cb_code, \
             'ChatBar 严禁挂钩暴雪 FCFDock_SelectWindow（会导致 taint）'
-        return f'默认 card 暗玻璃一体卡({res.barW:.0f}x{res.barH:.0f}) + 右上微工具栏 + 动态标签缩放(0 taint) 全部通过'
+        return f'默认 left 左侧融合竖栏({res.barW:.0f}x{res.barH:.0f}) + 滚窗裁切零右空白(ext={res.clippedExt}/ovf={res.overflowExt}) + 动态标签缩放(0 taint) 全部通过'
 
-    check('审计回归-20：现代暗玻璃一体聊天卡与动态标签缩放', test_20_modern_chat_card_and_tab_resize)
+    check('审计回归-20：左侧融合聊天面板、零右空白与动态标签缩放', test_20_modern_chat_card_and_tab_resize)
 
     # 21. Lean Zero-Duplication QoL + Direct ForeverFishing & OpenMap Integration
     def test_21_lean_qol_and_companion_integration():

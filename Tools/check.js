@@ -227,6 +227,26 @@ function checkFile(filePath) {
           && node.arguments && node.arguments.length < 4) {
           warnings.push(`${rel}:${node.loc.start.line}: DualRow 仅传了 ${node.arguments.length} 个参数，建议显式补全第 4 参 blank`);
         }
+        // 检查 CreateTexture / CreateFontString / SetDrawLayer 的 sublevel 严格在 [-8, 7] 内
+        if (node.base && node.base.type === 'MemberExpression' && node.base.indexer === ':'
+          && node.base.identifier && node.base.identifier.type === 'Identifier') {
+          const mName = node.base.identifier.name;
+          const subIdx = (mName === 'CreateTexture' || mName === 'CreateFontString') ? 3
+            : (mName === 'SetDrawLayer' ? 1 : -1);
+          if (subIdx >= 0 && node.arguments && node.arguments.length > subIdx) {
+            const subArg = node.arguments[subIdx];
+            let subVal = null;
+            if (subArg.type === 'NumericLiteral') {
+              subVal = subArg.value;
+            } else if (subArg.type === 'UnaryExpression' && subArg.operator === '-'
+              && subArg.argument && subArg.argument.type === 'NumericLiteral') {
+              subVal = -subArg.argument.value;
+            }
+            if (subVal !== null && (subVal < -8 || subVal > 7)) {
+              errors.push(`${rel}:${node.loc.start.line}: ${mName}() 的 sublevel=${subVal} 越界（WoW 引擎要求严格在 -8..7 之间）`);
+            }
+          }
+        }
         visit(node.base);
         visit(node.arguments);
         return;

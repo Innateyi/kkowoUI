@@ -26,12 +26,12 @@ local RAIL_WIDTH = 26
 
 local mod = F.RegisterModule("chatBar", {
     title = "聊天条",
-    desc = "集成频道切换、复制与回底工具，默认合为一体卡片。",
+    desc = "集成频道切换、复制与回底工具，默认贴合聊天框左侧。",
     group = "social",
     order = 10,
     defaults = {
         enabled = true,
-        dockMode = "card",        -- "card" = 现代一体暗玻璃卡片（推荐）| "left" = 左侧融合竖栏 | "top" = 标签栏上方横栏 | "bottom" = 底栏横栏 | "free" = 自由拖动
+        dockMode = "left",        -- "left" = 左侧融合竖栏（推荐）| "card" = 底栏一体卡片 | "top" = 标签栏上方横栏 | "bottom" = 底栏横栏 | "free" = 自由拖动
         hoverReveal = false,
         idleAlpha = 1.0,
         combatFade = false,       -- 默认关闭战斗淡出，避免进脱战频繁淡入淡出开销
@@ -44,6 +44,7 @@ local mod = F.RegisterModule("chatBar", {
         v6LightChatGlassMigrated = false,
         v7OneGlassMigrated = false,
         v9IntegratedCardMigrated = false,
+        v10LeftRailDefaultMigrated = false,
         channelOrder = nil,       -- 自定义频道按钮顺序（key 数组，nil 使用默认顺序）
         v2Migrated = false,
         v3ChatFitMigrated = false,
@@ -113,11 +114,11 @@ local function GetEUIChatContext()
 end
 
 local function IsVerticalMode()
-    return (mod:GetDB().dockMode or "card") == "left"
+    return (mod:GetDB().dockMode or "left") == "left"
 end
 
 local function IsCardMode()
-    return (mod:GetDB().dockMode or "card") == "card"
+    return (mod:GetDB().dockMode or "left") == "card"
 end
 
 local function ResolveEUITabTexture(EUI, chatNS, echat, ecfg)
@@ -1092,7 +1093,7 @@ local function IsAnyEditBoxFocused()
     return false
 end
 
-local activeDockMode = "card"
+local activeDockMode = "left"
 
 local function TargetAlpha()
     local db = mod:GetDB()
@@ -1797,7 +1798,7 @@ local function ApplyVisuals()
     local vert = IsVerticalMode()
 
     if barFrame._unifiedBg then
-        if unifiedOn and (db.dockMode or "card") ~= "free" then
+        if unifiedOn and (db.dockMode or "left") ~= "free" then
             barFrame._unifiedBg:Hide()
         elseif vert then
             local railA = math_max(0.46, math_min(0.78, bgA))
@@ -1949,48 +1950,82 @@ MeasureTabTopExtension = function(bg1, chatNS, ecfg)
 end
 
 -- 动态测量当前实际可见停靠标签栏右侧超出 bg1 的像素宽度（支持增删标签即时扩缩）：
--- 不再计入不会及时回缩的 _chatTabStrip，且放开 64px 旧上限；一体卡片模式下自动为右上 3 微工具钮留出防撞空位
+-- 按暴雪 GeneralDockManager / scrollFrame 实际裁切边界封顶（与 EUI strip / dynClip 保持 1:1 一致），
+-- 杜绝被滚窗裁切的标签或无故预留把底板向右拉出空白；卡片模式仅在最右可见标签 + 工具区真实超出时延展。
 MeasureTabRightExtension = function(bg1)
     local bgR = bg1 and bg1.GetRight and F.PlainNumber(bg1:GetRight(), nil)
     if not bgR then return 0 end
     local bgS = bg1.GetEffectiveScale and F.PlainNumber(bg1:GetEffectiveScale(), 1) or 1
     if bgS <= 0 then bgS = 1 end
-    local maxR = bgR
-    local function consider(f)
-        if F.IsForbiddenFrame(f) then return end
-        if f.IsShown and not f:IsShown() then return end
-        if not f.GetRight then return end
-        local r = F.PlainNumber(f:GetRight(), nil)
-        if not r then return end
+
+    local function toBgX(f, getter)
+        if F.IsForbiddenFrame(f) then return nil end
+        if f.IsShown and not f:IsShown() then return nil end
+        local fn = f[getter]
+        if not fn then return nil end
+        local v = F.PlainNumber(fn(f), nil)
+        if not v then return nil end
         local es = f.GetEffectiveScale and F.PlainNumber(f:GetEffectiveScale(), bgS) or bgS
         if es <= 0 then es = bgS end
-        r = r * es / bgS
-        if r > maxR then maxR = r end
+        return v * es / bgS
     end
+
+    local gdm = _G.GeneralDockManager
+    local gdmR = gdm and toBgX(gdm, "GetRight") or nil
+    local sf = gdm and gdm.scrollFrame
+    local sfR = sf and toBgX(sf, "GetRight") or nil
+    local scrollChild = (sf and not F.IsForbiddenFrame(sf) and sf.GetScrollChild) and sf:GetScrollChild() or nil
+    local scrollClipR = sfR or gdmR
+
+    local maxTabR = nil
+    local function consider(f, clipR)
+        local r = toBgX(f, "GetRight")
+        if not r then return end
+        if clipR and r > clipR then r = clipR end
+        if (not maxTabR) or r > maxTabR then maxTabR = r end
+    end
+
     local dock = _G.GENERAL_CHAT_DOCK
     if dock and type(dock.DOCKED_CHAT_FRAMES) == "table" then
         for _, cf in ipairs(dock.DOCKED_CHAT_FRAMES) do
             if cf and cf.GetName then
                 local nm = F.PlainString(cf:GetName(), nil)
-                if nm then consider(_G[nm .. "Tab"]) end
+                local tab = nm and _G[nm .. "Tab"] or nil
+                if tab and not F.IsForbiddenFrame(tab) then
+                    local isScrollTab = scrollChild and tab.GetParent and (tab:GetParent() == scrollChild)
+                    consider(tab, isScrollTab and scrollClipR or gdmR)
+                end
             end
         end
     else
         for i = 1, 10 do
             local cf = _G["ChatFrame" .. i]
             if cf and cf.isDocked then
-                consider(_G["ChatFrame" .. i .. "Tab"])
+                local tab = _G["ChatFrame" .. i .. "Tab"]
+                if tab and not F.IsForbiddenFrame(tab) then
+                    local isScrollTab = scrollChild and tab.GetParent and (tab:GetParent() == scrollChild)
+                    consider(tab, isScrollTab and scrollClipR or gdmR)
+                end
             end
         end
     end
-    local gdm = _G.GeneralDockManager
-    if gdm and gdm.overflowButton and gdm.overflowButton:IsShown() then
-        consider(gdm.overflowButton)
+    if gdm and gdm.overflowButton and not F.IsForbiddenFrame(gdm.overflowButton) and gdm.overflowButton:IsShown() then
+        consider(gdm.overflowButton, nil)
     end
-    local toolsReserve = IsCardMode() and 68 or 4
-    local over = (maxR + toolsReserve) - bgR
+
+    if IsCardMode() then
+        local needR = maxTabR and (maxTabR + 68) or bgR
+        local over = needR - bgR
+        if over <= 0.5 then return 0 end
+        return math_min(260, math_floor(over + 0.5))
+    end
+    local over = (maxTabR or bgR) - bgR
     if over <= 0.5 then return 0 end
     return math_min(260, math_floor(over + 0.5))
+end
+
+function mod:MeasureTabRightExtension(bg1)
+    return MeasureTabRightExtension(bg1)
 end
 
 -- EUI 聊天底板尺寸变化：单一钩子、按当前停靠模式动态分派，并合并到下一帧只跑一次
@@ -2050,7 +2085,7 @@ ApplyAnchor = function(force)
     if not barFrame then return end
     HookEUIChatFadeSync()
     local db = mod:GetDB()
-    local mode = db.dockMode or "card"
+    local mode = db.dockMode or "left"
     local _, cf1, bg1, chatNS, _, ecfg, onePx = GetEUIChatContext()
     local barH = ComputeBarHeight(ecfg)
     local gapPx = (ecfg and ecfg.extendBgBehindTabs == true or mode == "card") and 0 or ((ecfg and ecfg.tabSpacing or 1) * onePx)
@@ -2780,14 +2815,15 @@ function mod:OnEnable()
     -- 停靠模式下旧存档可能残留 idleAlpha=0.25，导致聊天框亮起时左侧快捷条仍暗一层且淡隐不同步
     if not db.v8SyncChatFadeMigrated then
         db.v8SyncChatFadeMigrated = true
-        if (db.dockMode or "card") ~= "free" and db.hoverReveal ~= true then
+        if (db.dockMode or "left") ~= "free" and db.hoverReveal ~= true then
             db.idleAlpha = 1.0
         end
     end
-    if not db.v9IntegratedCardMigrated then
-        db.v9IntegratedCardMigrated = true
-        if db.dockMode == nil or db.dockMode == "left" then
-            db.dockMode = "card"
+    -- 默认回归「左侧融合竖栏」：若此前曾被 v9 自动迁至 card 模式则一次性迁回 left
+    if not db.v10LeftRailDefaultMigrated then
+        db.v10LeftRailDefaultMigrated = true
+        if db.dockMode == nil or (db.v9IntegratedCardMigrated == true and db.dockMode == "card") then
+            db.dockMode = "left"
         end
     end
     -- 禁止 hooksecurefunc("FCFDock_SelectWindow")（实测会污染 dock.selected 与 chatFrame.isLocked）；
@@ -2932,16 +2968,16 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
         text = "融合方式",
-        tooltip = "将标签、正文与频道栏合为一体卡片，或改竖栏、横栏、自由拖动。",
+        tooltip = "默认左侧融合竖栏，也可切底栏卡片、上下横栏或自由拖动。",
         values = {
-            card   = "现代一体卡片（推荐）",
-            left   = "左侧融合竖栏",
+            left   = "左侧融合竖栏（推荐）",
+            card   = "底栏一体卡片",
             top    = "标签栏上方横栏",
             bottom = "底栏横栏",
             free   = "自由拖动",
         },
-        order = { "card", "left", "top", "bottom", "free" },
-        getValue = function() return db.dockMode or "card" end,
+        order = { "left", "card", "top", "bottom", "free" },
+        getValue = function() return db.dockMode or "left" end,
         setValue = function(v)
             db.dockMode = v
             leftRoomAdjusted = false

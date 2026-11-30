@@ -2726,8 +2726,6 @@ def run_all():
                     assert cinfo is not None, f'布局快照({mode_label})缺失框体: {fname}'
                     if fname == 'kkowoUI_HUDClick_targettarget':
                         exp_w, exp_h = 98.0, 14.0
-                    elif fname == 'kkowoUI_ChatBar':
-                        exp_w, exp_h = 403.0, 22.0
                     elif fname == 'kkowoUI_CastbarOverlay':
                         exp_w, exp_h = 184.0, 20.0
                     elif fname == 'kkowoUI_SystemBar':
@@ -3279,8 +3277,6 @@ def run_all():
                     assert cinfo is not None, f'Batch2 布局快照({mode_label})缺失框体: {fname}'
                     if fname == 'kkowoUI_HUDClick_targettarget':
                         exp_w, exp_h = 98.0, 14.0
-                    elif fname == 'kkowoUI_ChatBar':
-                        exp_w, exp_h = 403.0, 22.0
                     elif fname == 'kkowoUI_CastbarOverlay':
                         exp_w, exp_h = 184.0, 20.0
                     elif fname == 'kkowoUI_SystemBar':
