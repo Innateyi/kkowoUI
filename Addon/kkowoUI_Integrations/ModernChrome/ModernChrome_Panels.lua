@@ -676,6 +676,29 @@ do
         end
     end
 
+    -- EUI 地图坐标同样是一套独立坐标：去重期间临时关闭并记标记，停用/关选项时原样恢复，避免「三套坐标」或「一套都没有」。
+    local function SuppressEUIMapCoords()
+        local edb = _G.EllesmereUIDB
+        if type(edb) ~= "table" or edb.mapCoords ~= true then return end
+        local db = mod:GetDB()
+        db.wmSavedEUIMapCoords = true
+        edb.mapCoords = false
+        local EUI = _G.EllesmereUI
+        if EUI and type(EUI._applyMapCoords) == "function" then pcall(EUI._applyMapCoords) end
+    end
+
+    local function RestoreEUIMapCoords()
+        local db = mod:GetDB()
+        if not db.wmSavedEUIMapCoords then return end
+        db.wmSavedEUIMapCoords = nil
+        local edb = _G.EllesmereUIDB
+        if type(edb) == "table" then
+            edb.mapCoords = true
+            local EUI = _G.EllesmereUI
+            if EUI and type(EUI._applyMapCoords) == "function" then pcall(EUI._applyMapCoords) end
+        end
+    end
+
     windowPolish.ApplyWorldMapCoordsDedup = function()
         local db = mod:GetDB()
         local want = mod._active and db.dedupWorldMapCoords ~= false
@@ -705,6 +728,7 @@ do
                 end)
             end
             HideBlizzAndLeatrixMapCoords()
+            SuppressEUIMapCoords()
             local wm = _G.WorldMapFrame
             if type(wm) == "table" and not wmCoordsHooked and wm.HookScript then
                 wmCoordsHooked = true
@@ -733,6 +757,7 @@ do
                     end)
                 end
             end
+            RestoreEUIMapCoords()
         end
     end
 

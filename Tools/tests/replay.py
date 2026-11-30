@@ -499,12 +499,16 @@ def replay_session(session, create_env_fn, load_order, file_overrides=None, chec
         for b in (cc_final.get('byOwner', {}).get('kkowoUI') or [])
         if b.get('name') not in allowed_click_layers
     ]
-    # 也检查 RollBars 活跃条体是否误开左/右键点击（针对 7813558 等历史回归）
-    blizz_roll_blockers = [
-        f"{b.get('name')}({b.get('reason')})"
-        for b in (cc_final.get('byOwner', {}).get('Blizzard') or [])
-        if 'GroupLoot' in str(b.get('name') or '')
-    ]
+    # RollBars 已退役：原生 GroupLootContainer 显示是正确行为，不再是隐形挡点击；
+    # 仅当旧版 RollBars 模块仍存在（历史反例回放）时才检查原生框是否被压隐。
+    has_rollbars = lua.eval('_G.kkowoUI and _G.kkowoUI.Modules.Get("rollBars") ~= nil') == True
+    blizz_roll_blockers = []
+    if has_rollbars:
+        blizz_roll_blockers = [
+            f"{b.get('name')}({b.get('reason')})"
+            for b in (cc_final.get('byOwner', {}).get('Blizzard') or [])
+            if 'GroupLoot' in str(b.get('name') or '')
+        ]
 
     # 检查停用还原不变量
     restore_failures = []

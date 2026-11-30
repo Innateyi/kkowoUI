@@ -54,6 +54,7 @@ function mod:OnDisable()
     StopWorldRefreshTicker()
     if StopWorldRefreshDrag then StopWorldRefreshDrag() end
     RestoreWorldTextScale()
+    pcall(windowPolish.ApplyWorldMapCoordsDedup)
     ExpandFriendsIfEnabled()
     if F.ApplyDamageFont then
         F.ApplyDamageFont("default", true)
@@ -423,7 +424,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             _, rh = w:DualRow(p, curY, {
                 type = "toggle",
                 text = "美化原生按钮",
-                tooltip = "美化退出载具、返回墓地、额外技能钮与呼吸条。",
+                tooltip = "美化退出载具、返回墓地、额外技能钮与氧气条。",
                 getValue = function() return db.modernBlizzHUD ~= false end,
                 setValue = function(v) db.modernBlizzHUD = v == true; RefreshAllModernHUD() end,
             }, {

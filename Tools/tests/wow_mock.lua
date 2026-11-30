@@ -2190,4 +2190,18 @@ function M.RunSlash(cmd, arg)
     error("Unknown slash command: " .. tostring(cmd))
 end
 
+-- 战斗日志（CLEU）注入：测试用 M.SetCombatLogInfo(...) 后 FireEvent("COMBAT_LOG_EVENT_UNFILTERED")
+local _cleuArgs, _cleuN = nil, 0
+function CombatLogGetCurrentEventInfo()
+    if not _cleuArgs then return nil end
+    return unpack(_cleuArgs, 1, _cleuN)
+end
+function M.SetCombatLogInfo(...)
+    _cleuArgs = { ... }
+    _cleuN = select("#", ...)
+end
+function M.ClearCombatLogInfo()
+    _cleuArgs, _cleuN = nil, 0
+end
+
 return M

@@ -581,21 +581,17 @@ def run_all():
             end)
             assert(okTipPaint, "TooltipStyle OnRefresh/EnsureFallbackRoundMask 报错: " .. tostring(errTipPaint))
 
-            -- EUI LootRolls bridge (real EUI v9.9.6 stores lootRolls under EllesmereUI._ModuleNS.EllesmereUIQoL.db.profile)
-            local lrDB = { enabled = false }
-            EllesmereUI._ModuleNS = EllesmereUI._ModuleNS or {}
-            EllesmereUI._ModuleNS.EllesmereUIQoL = { db = { profile = { lootRolls = lrDB } } }
+            -- RollBars 已移除：EUI lootRolls 原生条仅由 ModernChrome 提供皮肤，不再桥接自建条
+            assert(kkowoUI.Modules.Get("rollBars") == nil, "rollBars 模块应已移除")
             local euiLR = CreateFrame("Frame", "EllesmereUILootRolls", UIParent)
             euiLR:SetSize(280, 40)
-            EllesmereUI._LootRolls = { frame = euiLR, InUse = function() return lrDB.enabled == true end, Refresh = function() end }
-            local rb = kkowoUI.Modules.Get("rollBars")
-            rb:Disable()
-            rb:Enable()
-            local euiEnabledByBridge = lrDB.enabled == true
-            rb:Disable()
-            local euiRestored = lrDB.enabled == false
-            EllesmereUI._LootRolls = nil
-            rb:Enable()
+            euiLR:EnableMouse(true)
+            euiLR:Show()
+            _G.EllesmereUILootRolls = euiLR
+            local mc = kkowoUI._MC
+            local okSkin, errSkin = pcall(mc.SkinEUILootRolls)
+            assert(okSkin, "EUI lootRolls 皮肤接管报错: " .. tostring(errSkin))
+            local euiNativePreserved = euiLR:IsMouseEnabled() == true
 
             return {
                 bgHidden = bgHidden,
@@ -603,16 +599,16 @@ def run_all():
                 glassShown1 = glassShown1,
                 glassHidden0 = glassHidden0,
                 tipAlpha = tipAlpha,
-                euiEnabledByBridge = euiEnabledByBridge,
-                euiRestored = euiRestored,
+                rollBarsRemoved = (kkowoUI.Modules.Get("rollBars") == nil and _G.kkowoUI_RollBars == nil),
+                euiNativePreserved = euiNativePreserved,
             }
         end)()''')
         assert res.bgHidden and res.selfHidden and res.glassShown1 and res.glassHidden0, f'威胁条动态玻璃/去白条失败: {res}'
         assert abs(float(res.tipAlpha) - 0.80) < 0.01, f'提示框默认透明度不是 0.80: {res.tipAlpha}'
-        assert res.euiEnabledByBridge and res.euiRestored, f'RollBars EUI 原生桥接/还原异常: {res}'
+        assert res.rollBarsRemoved and res.euiNativePreserved, f'RollBars 退役/EUI lootRolls 原生条保留异常: {res}'
         tip_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipStyle.lua').read_text(encoding='utf-8')
         assert '磨砂浓度' not in tip_src, 'TooltipStyle.lua 仍残留重复的「磨砂浓度」滑块'
-        return '威胁条动态玻璃(0行隐藏)+去白条 + EUI Roll桥接无损还原 + 提示框统一0.80且去重滑块全部通过'
+        return '威胁条动态玻璃(0行隐藏)+去白条 + RollBars退役/EUI原生掷点保留 + 提示框统一0.80且去重滑块全部通过'
 
     check('审计回归-08：威胁条动态玻璃、Roll 桥接与提示框 0.80 统一', test_08_threat_rolls_and_tooltip)
 
@@ -2084,7 +2080,7 @@ def run_all():
                 and F.Mover.HasUnlockCallback("kkowoUI_CDMPosGuard")
                 and F.Mover.HasUnlockCallback("kkowoUI_LowHealthAlert")
                 and F.Mover.HasUnlockCallback("kkowoUI_SoulstoneAlert")
-                and F.Mover.HasUnlockCallback("kkowoUI_RollBars")
+                and (F.Modules.Get("rollBars") == nil)
             -- Step OnUpdate during unlock: MotionEngine task MUST NOT tick while unlock quiet!
             mock.StepTime(0.3, 6)
             local tickedDuringUnlock = tickCount
@@ -2285,6 +2281,162 @@ def run_all():
         return '10项本轮Review高危Bug全量复现拦截(EUI数字回调/ToT清OT/NaN边界/战斗解锁拦截/解锁静默/WeaponProcs颜色与机密/Nameplate机密/Options动态提示/导航CVar延迟/伤害壳卸载) 全部通过'
 
     check('审计回归-27：全量 Code Review 发现 Bug 专项防回归测试', test_27_full_code_review_bug_regressions)
+
+    # 28. WeaponProcs CLEU 实战化 + LiveRecorder 字段 + 第五步重复接管/面板冲突防回归
+    def test_32_weaponprocs_cleu_and_conflict_fixes():
+        lua, mock, _ = boot_full()
+        player = lua.eval('UnitGUID("player")')
+        assert player, '测试环境缺少 player GUID'
+        assert lua.eval('kkowoUI.Modules.Get("weaponProcs")._active') is True, 'WeaponProcs 未激活，CLEU 未注册'
+        target_a = 'Creature-0-1-2-3-4-5-A'
+        target_b = 'Creature-0-1-2-3-4-5-B'
+        other = 'Player-95-00000002'
+
+        def cleu(sub, src, dst, sid, sname, amount=0, crit=False):
+            mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
+                                  sid, sname, 0, amount, 0, 0, 0, 0, 0, crit)
+            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+
+        def stats():
+            s = lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().stats')
+            return {
+                'total': int(s.total), 'matched': int(s.matched), 'damage': int(s.damage),
+                'unknown': int(s.unknown), 'err': s.err,
+            }
+
+        # 1) 自身增益：destGUID == player（source 是别人）也必须匹配
+        before = stats()
+        cleu('SPELL_AURA_APPLIED', other, player, 20007, '神圣力量')
+        after = stats()
+        assert after["matched"] > before["matched"], \
+            f'自身增益 destGUID==player 未被 CLEU 匹配: total={after["total"]} matched={after["matched"]} unknown={after["unknown"]} err={after["err"]}'
+
+        # 2) 目标瞬发伤害：sourceGUID == player，destGUID 为目标，不得被 destGUID ~= player 误过滤
+        before = stats()
+        cleu('SPELL_DAMAGE', player, target_a, 13897, '灼热武器', 321, True)
+        after = stats()
+        assert after["damage"] > before["damage"], '目标瞬发伤害未被 CLEU 记录（sourceGUID 过滤错误）'
+
+        # 2b) 瞬发伤害即使收到 AURA 事件也不得强行生成 15 秒减益条
+        cleu('SPELL_AURA_APPLIED', player, target_a, 13897, '灼热武器')
+        st_inst = lua.eval(f'kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().debuffs["{target_a}"]')
+        assert not (st_inst and st_inst['fiery_weapon']), '灼热武器被强行挂上了 15 秒减益条'
+
+        # 2c) 未在预设中声明 duration 的目标减益（如法术易伤）只飘字，不猜 15 秒
+        cleu('SPELL_AURA_APPLIED', player, target_b, 23605, '法术易伤')
+        st_nf = lua.eval(f'kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().debuffs["{target_b}"]')
+        assert not (st_nf and st_nf['nightfall']), '未声明时长的目标减益被强行按 15 秒挂条'
+
+        # 3) 目标减益 applied/refresh/removed：15 秒条 + 移除后 5 秒引爆
+        cleu('SPELL_AURA_APPLIED', player, target_a, 11658, '苏萨斯')
+        d1 = lua.eval(f'kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().debuffs["{target_a}"]')
+        assert d1 and d1['sulthraze'], f'目标减益未绑定 destGUID: {d1}'
+        cleu('SPELL_AURA_REFRESH', player, target_a, 11658, '苏萨斯')
+        d2 = lua.eval(f'kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().debuffs["{target_a}"]')
+        assert d2 and d2['sulthraze'], '目标减益刷新后计时条记录丢失'
+        cleu('SPELL_AURA_REMOVED', player, target_a, 11658, '苏萨斯')
+        rem = lua.eval(f'''kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()''')
+        assert not (rem.debuffs[target_a] and rem.debuffs[target_a]['sulthraze']), '减益移除后 debuff 记录未清理'
+        det_count = len(list(rem.detonations.values())) if rem.detonations else 0
+        assert det_count >= 1, '苏萨斯减益移除后未生成 5 秒暗影引爆倒计时'
+
+        # 4) 多目标：只清 UNIT_DIED 对应的 destGUID
+        cleu('SPELL_AURA_APPLIED', player, target_a, 11658, '苏萨斯')
+        cleu('SPELL_AURA_APPLIED', player, target_b, 11658, '苏萨斯')
+        cleu('UNIT_DIED', player, target_a, 11658, '苏萨斯')
+        st = lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()')
+        assert not (st.debuffs[target_a] and st.debuffs[target_a]['sulthraze']), 'UNIT_DIED 未清理对应 destGUID 减益条'
+        assert st.debuffs[target_b] and st.debuffs[target_b]['sulthraze'], 'UNIT_DIED 误删了其他目标的减益条'
+
+        # 5) sourceGUID 过滤：其他玩家来源不得计入
+        before = stats()
+        cleu('SPELL_DAMAGE', other, target_a, 13897, '灼热武器', 999, True)
+        after = stats()
+        assert after["damage"] == before["damage"], '其他玩家来源的伤害被误计入 playerGUID'
+
+        # 6) playerGUID 延迟初始化：启用时取不到，事件触发时兜底重取
+        lua.execute('''
+            _G.__origUnitGUID = _G.UnitGUID
+            _G.UnitGUID = function(u)
+                if u == "player" then return nil end
+                return _G.__origUnitGUID(u)
+            end
+            local wp = kkowoUI.Modules.Get("weaponProcs")
+            wp:Disable(); wp:Enable()
+        ''')
+        before = stats()
+        cleu('SPELL_DAMAGE', player, target_a, 13897, '灼热武器', 10, False)
+        after = stats()
+        assert after["damage"] == before["damage"], 'playerGUID 为 nil 时不应误匹配'
+        lua.execute('_G.UnitGUID = _G.__origUnitGUID')
+        before = stats()
+        cleu('SPELL_DAMAGE', player, target_a, 13897, '灼热武器', 11, False)
+        after = stats()
+        assert after["damage"] > before["damage"], 'playerGUID 恢复后事件未兜底重取 GUID'
+
+        # 7) 《无限》服魔改 ID 兜底：未知 ID + 已知名称按名称匹配并学习，后续同 ID 生效
+        cleu('SPELL_AURA_APPLIED', player, target_b, 999001, '苏萨斯之怒')
+        st = lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()')
+        assert st.debuffs[target_b] and st.debuffs[target_b]['sulthraze'], '未知 ID 未按 spellName「苏萨斯之怒」兜底匹配'
+        cleu('SPELL_AURA_APPLIED', player, target_b, 999001, '某未知法术')
+        st = lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()')
+        assert st.debuffs[target_b] and st.debuffs[target_b]['sulthraze'], '已学习魔改 ID 未在后续同 ID 事件中生效'
+
+        # 8) LiveRecorder：subEvent/sourceGUID/destGUID/spellId/spellName/amount/critical 完整落盘
+        rec_ok = lua.eval(f''' (function()
+            local F = kkowoUI
+            assert(F.FieldLog and type(F.FieldLog.CombatLog) == "function", "FieldLog.CombatLog 缺失")
+            F.FieldLog.CombatLog("SPELL_DAMAGE", "{player}", "{target_a}", 13897, "灼热武器", 321, true)
+            local db = _G.kkowoUIRecordDB
+            local list = db and db.fieldLog or {{}}
+            local e = list[#list]
+            if not e or e.k ~= "cleu" then return {{ ok = false, why = "no cleu entry" }} end
+            local d = e.d or {{}}
+            return {{
+                ok = d.sub == "SPELL_DAMAGE" and d.src == "{player}" and d.dst == "{target_a}"
+                    and tostring(d.id) == "13897" and d.name == "灼热武器"
+                    and tostring(d.amt) == "321" and d.crit == "true",
+                why = tostring(d.sub) .. "|" .. tostring(d.id) .. "|" .. tostring(d.name) .. "|" .. tostring(d.amt) .. "|" .. tostring(d.crit),
+            }}
+        end)()''')
+        assert rec_ok.ok is True, f'LiveRecorder CLEU 字段记录不完整: {rec_ok.why}'
+
+        # 9) 第五步冲突修复：源码级守卫 + ModernChrome 可逆压制行为
+        bag_src = (ADDON_BASE / 'kkowoUI_QoL' / 'BagUtility.lua').read_text(encoding='utf-8')
+        assert 'EUITakesVendor' in bag_src and 'disabled = function() return EUITakesVendor' in bag_src, 'BagUtility 未在 EUI 接管时镜像设置项'
+        hub_src = (ADDON_BASE / 'kkowoUI_Options' / 'ControlHubUI.lua').read_text(encoding='utf-8')
+        assert 'HasLittleWigsClassic' in hub_src and 'LittleWigs_Forever' in hub_src, 'ControlHub 未同时识别 LittleWigs_Classic/Forever'
+        assert 'EUILootRollsEnabled' in hub_src and 'wantEUIReveal = not hasOpenMap' in hub_src, 'ControlHub 健康检查/对齐未覆盖 EUI 掷点与 OpenMap 互斥'
+        alert_src = (ADDON_BASE / 'kkowoUI_QoL' / 'CombatAlert.lua').read_text(encoding='utf-8')
+        assert 'EUIHandlesCombatAlert' in alert_src and 'if EUIHandlesCombatAlert() then return end' in alert_src, 'CombatAlert 未在 EUI 接管时让位'
+        zone_src = (ADDON_BASE / 'kkowoUI_QoL' / 'ZoneLabels.lua').read_text(encoding='utf-8')
+        assert 'PolestarMapInfo' in zone_src and '_kkLift' in zone_src, 'ZoneLabels 底部悬停条未避让 PolestarMapInfo'
+        life_src = (ADDON_BASE / 'kkowoUI_Integrations' / 'ModernChrome' / 'ModernChrome_Lifecycle.lua').read_text(encoding='utf-8')
+        assert 'pcall(windowPolish.ApplyWorldMapCoordsDedup)' in life_src, 'ModernChrome 停用未恢复 EUI 地图坐标'
+
+        mock.SetAddonLoaded('Polestar', True)
+        mc_wm = lua.eval(r'''(function()
+            local EUI = _G.EllesmereUI
+            _G.EllesmereUIDB = _G.EllesmereUIDB or {}
+            _G.EllesmereUIDB.mapCoords = true
+            _G.PolestarDB = _G.PolestarDB or {}
+            _G.PolestarDB.settings = _G.PolestarDB.settings or {}
+            _G.PolestarDB.settings.maps = _G.PolestarDB.settings.maps or {}
+            _G.PolestarDB.settings.maps.worldMapCoords = true
+            local mc = kkowoUI.Modules.Get("modernChrome")
+            mc:GetDB().dedupWorldMapCoords = true
+            kkowoUI._MC.windowPolish.ApplyWorldMapCoordsDedup()
+            local suppressed = _G.EllesmereUIDB.mapCoords == false and mc:GetDB().wmSavedEUIMapCoords == true
+            mc:Disable()
+            local restored = _G.EllesmereUIDB.mapCoords == true and mc:GetDB().wmSavedEUIMapCoords == nil
+            mc:Enable()
+            return { suppressed = suppressed, restored = restored }
+        end)()''')
+        assert mc_wm.suppressed and mc_wm.restored, f'ModernChrome EUI 地图坐标压制不可逆: {dict(mc_wm)}'
+
+        return 'CLEU 自身Buff/目标瞬伤/Debuff刷新移除/UNIT_DIED/sourceGUID/GUID延迟/spellName兜底 + LiveRecorder字段 + 五项冲突修复全部通过'
+
+    check('审计回归-32：WeaponProcs CLEU 实战化与第五步冲突修复', test_32_weaponprocs_cleu_and_conflict_fixes)
 
     # 28. Gate 1 (Tools/check.js) negative self-test: proves static analyzer genuinely blocks Lua 5.2+ & print() & bad secret order
     def test_28_static_checker_negative_selftest():

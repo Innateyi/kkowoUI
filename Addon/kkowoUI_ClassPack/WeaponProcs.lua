@@ -2,9 +2,11 @@
 --  kkowoUI — Modules/WeaponProcs.lua
 --  武器附魔与攻击特效计时条：
 --    • 攻击特效（十字军「神圣力量」、菲斯克等武器触发的自身 Buff）：触发后显示圆角持续时间条。
---      无限服在战斗中把光环字段变成保密值，插件也读不到战斗日志，所以优先交给
---      EllesmereUI AuraKit 的引擎光环容器（AuraContainer）按法术 ID 匹配：条的进度与倒计时
---      由引擎绘制，战斗中照常显示。EUI 不提供该接口时退回「可读时扫描」（脱战 / 未受限时）。
+--      无限服在战斗中把光环字段变成保密值，因此优先交给 EllesmereUI AuraKit 的引擎光环容器
+--      （AuraContainer）按法术 ID 匹配：条的进度与倒计时由引擎绘制，战斗中照常显示。
+--      同时监听 COMBAT_LOG_EVENT_UNFILTERED（CLEU）：按 sourceGUID / destGUID 区分自身增益与
+--      目标触发，按 spellId + spellName 双路匹配（无限服改 ID 时自动学习真实 ID），并把
+--      伤害值 / 暴击标记送入飘字；光环接口不可读时用 CLEU 记录兜底绘制目标减益与延迟引爆条。
 --    • 武器附魔（毒药 / 磨刀石 / 武器油 / 萨满灌注）：装备数据可读，自绘剩余时间条。
 --    • 两组各自接入 EUI 解锁模式移动；每个附魔 / 特效可单独设颜色；圆角跟随全局圆角半径。
 --  引擎按钮的子框体只在「创建窗口」（initializeFrame 回调）里允许插件读写，
@@ -66,7 +68,7 @@ local PRESET_CATEGORY_TITLES = {
 local PRESETS = {
     -- 一、武器特效（自身增益 / 目标减益 / 12.1 直伤附魔）
     { key = "crusader",      cat = "weapon", ids = { 20007 }, fallback = "神圣力量",         aliases = { "神圣力量", "Holy Strength" }, source = "附魔：十字军",              learnByName = true, color = { 0.98, 0.80, 0.34 }, school = "Holy" },
-    { key = "sulthraze",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 11658 }, fallback = "苏萨斯", aliases = { "苏萨斯", "鞭笞者苏萨斯", "苏萨斯之怒", "Sul'thraze" }, source = "武器：鞭笞者苏萨斯（目标减益）", learnByName = true, color = { 0.76, 0.44, 0.98 }, school = "Shadow" },
+    { key = "sulthraze",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 11658 }, fallback = "苏萨斯", aliases = { "苏萨斯", "鞭笞者苏萨斯", "苏萨斯之怒", "Sul'thraze" }, source = "武器：鞭笞者苏萨斯（目标减益）", learnByName = true, color = { 0.76, 0.44, 0.98 }, school = "Shadow", duration = 15, detonateDelay = 5, detonateLabel = "暗影引爆" },
     { key = "felstriker",    cat = "weapon", ids = { 16551 }, fallback = "恶魔之击",         aliases = { "恶魔之击", "Felstriker" }, item = 12590,                        learnByName = true, color = { 0.62, 0.92, 0.36 }, school = "Shadow" },
     { key = "nightfall",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 23605 }, fallback = "法术易伤", aliases = { "法术易伤", "夜幕", "Spell Vulnerability" }, source = "武器：夜幕（目标减益）", learnByName = true, color = { 0.68, 0.46, 0.98 }, school = "Shadow" },
     { key = "thunderfury",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 21992 }, fallback = "逐风者之怒", aliases = { "逐风者之怒", "雷霆之怒", "Thunderfury" }, source = "武器：雷霆之怒（目标减益）", learnByName = true, color = { 0.36, 0.84, 0.98 }, school = "Nature" },
@@ -75,8 +77,8 @@ local PRESETS = {
     { key = "untamed",       cat = "weapon", ids = { 23719 }, fallback = "狂野之怒",         item = 19334,                        learnByName = true, color = { 0.94, 0.38, 0.42 }, school = "Physical" },
     { key = "bonereaver",    cat = "weapon", ids = { 21153 }, fallback = "削骨之刃",         item = 17076,                        learnByName = true, color = { 0.78, 0.84, 0.94 }, school = "Physical" },
     { key = "eskhandar",     cat = "weapon", ids = { 22640 }, fallback = "艾斯卡达尔之怒",   item = 18203,                        learnByName = true, color = { 0.86, 0.52, 0.98 }, school = "Physical" },
-    { key = "fiery_weapon",  cat = "weapon", instantProc = true, ids = { 13897 }, fallback = "灼热武器", source = "附魔：灼热武器（脱战战报 + 可选野外飘字）", color = { 1.00, 0.42, 0.16 }, school = "Fire" },
-    { key = "lifestealing",  cat = "weapon", instantProc = true, ids = { 20004 }, fallback = "生命偷取", source = "附魔：生命偷取（脱战战报）", color = { 0.78, 0.44, 1.00 }, school = "Shadow" },
+    { key = "fiery_weapon",  cat = "weapon", instantProc = true, ids = { 13897 }, fallback = "灼热武器", aliases = { "灼热武器", "烈焰武器", "Fiery Weapon" }, source = "附魔：灼热武器（战斗日志伤害飘字 + 脱战战报）", learnByName = true, color = { 1.00, 0.42, 0.16 }, school = "Fire" },
+    { key = "lifestealing",  cat = "weapon", instantProc = true, ids = { 20004 }, fallback = "生命偷取", aliases = { "生命偷取", "Lifestealing" }, source = "附魔：生命偷取（战斗日志伤害飘字 + 脱战战报）", learnByName = true, color = { 0.78, 0.44, 1.00 }, school = "Shadow" },
 
     -- 二、职业触发与爆发特效
     { key = "quickshots",    cat = "class", ids = { 6150 },   fallback = "快速射击", source = "猎人天赋：强化雄鹰守护", classes = { HUNTER = true }, learnByName = true, color = { 0.40, 0.86, 0.98 }, school = "Nature" },
@@ -131,7 +133,7 @@ local entries, entryByKey, idIndex, nameIndex, aliasEntries = {}, {}, {}, {}, {}
 local layout = nil
 local layoutGen = 0
 local procRows, enchRows = {}, {}
-local engineRows = setmetatable({}, { __mode = "k" }) -- 追踪 AuraKit 引擎按钮构建出的 row（弱引用，不污染引擎按钮）
+local engineRows = {} -- 追踪 AuraKit 引擎按钮构建出的 row；ReleaseEngine 统一停流光并清空，避免弱引用提前丢失导致停用后动画残留
 local scanItems = {}        -- 兼容扫描模式下当前显示的特效 { entry, exp, dur, icon, stacks }
 local previewItems = nil    -- 预览中的示例条
 local previewOn, previewByUnlock = false, false
@@ -152,9 +154,19 @@ local engine = {
     gen = 0,
     initErr = nil,
 }
-local auraScanPending = false
-local tickAccum = 0
-local colorGen = 0          -- 颜色改动计数：自绘条比对它决定要不要重新上色
+local rt = { scanPending = false, tick = 0, color = 0 }   -- 轻量运行态：扫描防抖 / tick 累加 / 颜色代数
+
+-- CLEU（战斗日志）运行态集中在一个表里，避免继续增加文件顶层 local（Lua 5.1 上限 200）。
+local cleu = {
+    guid = nil,             -- 当前角色 GUID：PLAYER_LOGIN / OnEnable 时取，取不到则每次事件兜底重试
+    debuffs = {},           -- [destGUID] = { [entryKey] = { exp, applied, label, colorKey, icon } }
+    detonations = {},       -- [destGUID .. "|" .. entryKey] = { exp, dur, label, ... } 延迟引爆倒计时
+    items = {},             -- Render 复用的兜底条列表
+    anchor = nil,           -- 独立锚点：挂在特效条左侧，避免与 AuraKit 容器重叠
+    rows = {},
+    stats = { total = 0, aura = 0, damage = 0, died = 0, matched = 0, unknown = 0, err = nil, last = nil },
+    warned = false,
+}
 
 local function GetAK()
     local EUI = _G.EllesmereUI
@@ -791,7 +803,7 @@ local function AcquireRow(pool, parent, i)
     return row
 end
 
--- 每帧都会调用：只在换了条目 / 颜色改过（colorGen 变化）时才重设文字与上色，不在每帧拼字符串
+-- 每帧都会调用：只在换了条目 / 颜色改过（rt.color 变化）时才重设文字与上色，不在每帧拼字符串
 local function SetupRow(row, it)
     if row._item ~= it then
         row._item = it
@@ -802,8 +814,8 @@ local function SetupRow(row, it)
         local st = F.PlainNumber(it.stacks, 0) or 0
         row.count:SetText(st > 1 and tostring(st) or "")
     end
-    if row._colorGen ~= colorGen then
-        row._colorGen = colorGen
+    if row._colorGen ~= rt.color then
+        row._colorGen = rt.color
         PaintRow(row, GetColor(it.colorKey))
     end
 end
@@ -1191,8 +1203,7 @@ end
 --   2) 灼热武器等直伤附魔脱战战报：脱战瞬间利用 C_DamageMeter 解秘精准汇总触发总伤（副本可用）
 --   3) 可选实验开关（默认关）：仅单人野外 + 非火系 + 武器附魔灼热时，借 UNIT_COMBAT 火伤近似飘出橙红伤害
 ----------------------------------------------------------------------
-local floatPool = {}
-local floatNext = 0
+local floatPool = { next = 0 }
 local lastProcFloatAt = {}
 local activeAuraSnapshot = {}
 
@@ -1214,9 +1225,14 @@ local function ResolveProcSchoolRGB(entry)
 end
 
 local function StopFloatPool()
-    for _, slot in pairs(floatPool) do
-        if slot.ag then pcall(slot.ag.Stop, slot.ag) end
-        if slot.frame then pcall(slot.frame.Hide, slot.frame) end
+    -- floatPool 同时含 next（数字游标）与数字槽位；pairs 会遍历到 next=0，直接索引会报错，
+    -- 导致 OnDisable 在 StopFloatPool 中断、后续引擎流光/容器清理全部跳过。
+    for i = 1, (floatPool.next or 0) do
+        local slot = floatPool[i]
+        if type(slot) == "table" then
+            if slot.ag then pcall(slot.ag.Stop, slot.ag) end
+            if slot.frame then pcall(slot.frame.Hide, slot.frame) end
+        end
     end
 end
 
@@ -1239,8 +1255,8 @@ local function PopProcFloatText(label, r, g, b, fmt, secretArg)
         end
         r, g, b = c[1], c[2], c[3]
     end
-    floatNext = (floatNext % 6) + 1
-    local slot = floatPool[floatNext]
+    floatPool.next = (floatPool.next % 6) + 1
+    local slot = floatPool[floatPool.next]
     if not slot then
         local f = CreateFrame("Frame", nil, _G.UIParent)
         f:SetSize(280, 26)
@@ -1263,10 +1279,10 @@ local function PopProcFloatText(label, r, g, b, fmt, secretArg)
         fadeOut:SetOrder(1); fadeOut:SetStartDelay(0.75); fadeOut:SetDuration(0.60); fadeOut:SetFromAlpha(1); fadeOut:SetToAlpha(0)
         ag:SetScript("OnFinished", function() f:Hide() end)
         slot = { frame = f, text = fs, ag = ag }
-        floatPool[floatNext] = slot
+        floatPool[floatPool.next] = slot
     end
-    local anchorY = 128 + ((floatNext % 3) * 24)
-    local anchorX = ((floatNext % 2 == 0) and 14 or -14)
+    local anchorY = 128 + ((floatPool.next % 3) * 24)
+    local anchorX = ((floatPool.next % 2 == 0) and 14 or -14)
     slot.frame:ClearAllPoints()
     slot.frame:SetPoint("CENTER", _G.UIParent, "CENTER", anchorX, anchorY)
     slot.text:SetTextColor(r or 1, g or 0.72, b or 0.28, 1)
@@ -1482,6 +1498,13 @@ local function EngineActive()
     return engine.container ~= nil or engine.targetContainer ~= nil
 end
 
+engine.StopRowFlow = function(row)
+    local fl = row and row.flow
+    if not fl or not fl.SetEnabled then return end
+    -- 只走 Motion 的公开启停接口；不直接改动画组/内部 mover，避免与 EUI 动画状态机抢控制权报错
+    pcall(fl.SetEnabled, fl, false)
+end
+
 local function ReleaseEngine()
     local c = engine.container
     local tc = engine.targetContainer
@@ -1491,7 +1514,7 @@ local function ReleaseEngine()
     for i = #engine.targetGroupKeys, 1, -1 do engine.targetGroupKeys[i] = nil end
     engine.hiddenForPreview = false
     for row in pairs(engineRows) do
-        if row.flow and row.flow.SetEnabled then pcall(row.flow.SetEnabled, row.flow, false) end
+        engine.StopRowFlow(row)
         engineRows[row] = nil
     end
     local AK = GetAK()
@@ -1838,6 +1861,21 @@ local function Render()
     end
     PlaceRows(procRows, procAnchor, np, layout.up)
 
+    -- CLEU 兜底条：5 秒延迟引爆 + 光环接口受限时的目标减益（按 destGUID 各占一条，互不覆盖）
+    local cn = 0
+    local citems = cleu.CollectItems(now)
+    if cleu.anchor then
+        for _, it in ipairs(citems) do
+            cn = cn + 1
+            local row = AcquireRow(cleu.rows, cleu.anchor, cn)
+            SetupRow(row, it)
+            local r = FillRow(row, it, now, useNative)
+            if r < minRem then minRem = r end
+        end
+        PlaceRows(cleu.rows, cleu.anchor, cn, false)
+    end
+    if cn > 0 then live = true end
+
     -- 武器附魔
     local src = previewItems and previewItems.ench or enchItems
     local enchOff = (mod:GetDB().enchantMode == "off")
@@ -1863,12 +1901,12 @@ local function Render()
 end
 
 local function OnTick(self, elapsed)
-    tickAccum = tickAccum + (elapsed or 0)
+    rt.tick = rt.tick + (elapsed or 0)
     -- 任意特效条或武器附魔条显示期间均全帧率平滑推进（文字已在 FillRow 内按 0.1s/1s 缓存节流，无重排开销）；
     -- 仅在「剩余不足」待机监控（当前无可见条）时降频至 10Hz 轻量检测
-    local anyVisible = (previewItems ~= nil) or (not EngineActive() and #scanItems > 0) or (#visibleEnch > 0) or fastEnchantLive
-    if not anyVisible and tickAccum < 0.10 then return end
-    tickAccum = 0
+    local anyVisible = (previewItems ~= nil) or (not EngineActive() and #scanItems > 0) or (#visibleEnch > 0) or fastEnchantLive or (#cleu.items > 0)
+    if not anyVisible and rt.tick < 0.10 then return end
+    rt.tick = 0
     if not Render() then self:SetScript("OnUpdate", nil) end
 end
 
@@ -1906,6 +1944,331 @@ local function Wake()
     end
 end
 
+----------------------------------------------------------------------
+-- 战斗日志（CLEU）：GUID 过滤 / 真实 ID 学习 / 伤害飘字 / 延迟引爆
+----------------------------------------------------------------------
+-- 12.1（含无限服）CombatLogGetCurrentEventInfo 的 1 基位序与经典 1.12 / BigWigs 一致：
+--   1 time, 2 subEvent, 3 hideCaster, 4 sourceGUID, 5 sourceName, 6 sourceFlags,
+--   7 sourceRaidFlags, 8 destGUID, 9 destName, 10 destFlags, 11 destRaidFlags,
+--   12 spellId, 13 spellName, 14 spellSchool, 15 amount, 16 overkill, 17 school,
+--   18 resisted, 19 blocked, 20 absorbed, 21 critical.
+-- 下面用 pcall 包裹后整体后移 1 位：subEvent=3、sourceGUID=5、destGUID=9、
+-- spellId=13、spellName=14、amount=16、critical=22。不要凭记忆改位序。
+cleu.PlainUnitGUID = function(unit)
+    if type(_G.UnitGUID) ~= "function" then return nil end
+    local ok, guid = pcall(_G.UnitGUID, unit)
+    if not ok then return nil end
+    return F.PlainString(guid, nil)
+end
+
+-- 禁止在文件顶层缓存 UnitGUID("player")：登录前/副本内可能为 nil 或机密值，
+-- 一旦缓存 nil 会让所有 GUID 比对永久失效。这里按需取，取到才缓存。
+cleu.GetPlayerGUID = function()
+    if cleu.guid then return cleu.guid end
+    local guid = cleu.PlainUnitGUID("player")
+    if guid then cleu.guid = guid end
+    return guid
+end
+
+do
+local function PlainUnitGUID(unit) return cleu.PlainUnitGUID(unit) end
+local function GetPlayerGUID() return cleu.GetPlayerGUID() end
+
+local function MatchEntryBySpellName(name)
+    if type(name) ~= "string" or name == "" then return nil end
+    local e = nameIndex[name]
+    if e and e.enabled then return e end
+    local low = name:lower()
+    for _, rec in ipairs(aliasEntries) do
+        local en = rec.entry
+        if en and en.enabled then
+            for _, needle in ipairs(rec.needles) do
+                if low:find(needle, 1, true) then return en end
+            end
+        end
+    end
+    for _, en in ipairs(entries) do
+        if en.enabled and en.label == name then return en end
+    end
+    return nil
+end
+
+-- 优先 spellId；无限服若拆分子法术/重分配 ID，则用 spellName 全名或别名兜底
+local function MatchCLEUEntry(spellId, spellName)
+    local byID = false
+    local e = spellId and idIndex[spellId] or nil
+    if e and e.enabled then
+        byID = true
+    else
+        e = MatchEntryBySpellName(spellName)
+    end
+    return e, byID
+end
+
+local function LearnFromCLEU(e, spellId, byID)
+    if e and spellId and not byID and not e.ids[spellId] then
+        Learn(e, spellId)
+    end
+end
+
+local function RecordCLEU(subEvent, sourceGUID, destGUID, spellId, spellName, amount, critical)
+    local FL = F.FieldLog
+    if FL and type(FL.CombatLog) == "function" then
+        pcall(FL.CombatLog, subEvent, sourceGUID, destGUID, spellId, spellName, amount, critical)
+    end
+end
+
+local function CLEUIsCrit(critical)
+    if F.IsSecret(critical) then return false end
+    return critical == true or critical == 1
+end
+
+local function CLEUFloatDamage(e, amount, critical, missed)
+    if not (e and e.enabled) then return end
+    if not (mod._active and mod:GetDB().procTextEnabled ~= false) then return end
+    local now = GetTime()
+    local k = "cleu-dmg:" .. e.key
+    if (now - (lastProcFloatAt[k] or 0)) < 0.20 then return end
+    lastProcFloatAt[k] = now
+    local r, g, b = ResolveProcSchoolRGB(e)
+    if missed then
+        PopProcFloatText(e.label .. " · 未命中", r, g, b)
+        return
+    end
+    local n = F.PlainNumber(amount, nil)
+    if n and n > 0 then
+        local txt = F.FormatShortNumber(n) or tostring(math_floor(n))
+        if CLEUIsCrit(critical) then txt = txt .. " 暴击" end
+        PopProcFloatText(e.label, r, g, b, "✦ " .. e.label .. " %s", txt)
+    else
+        PopProcFloatText(e.label, r, g, b)
+    end
+end
+
+local function CLEUFloatDetonation(d, amount, critical)
+    if not d then return end
+    local now = GetTime()
+    local k = "cleu-detonate"
+    if (now - (lastProcFloatAt[k] or 0)) < 0.20 then return end
+    lastProcFloatAt[k] = now
+    local e = entryByKey[d.entryKey]
+    local r, g, b = 0.76, 0.44, 0.98
+    if e then r, g, b = ResolveProcSchoolRGB(e) end
+    local n = F.PlainNumber(amount, nil)
+    if n and n > 0 then
+        local txt = F.FormatShortNumber(n) or tostring(math_floor(n))
+        if CLEUIsCrit(critical) then txt = txt .. " 暴击" end
+        local label = d.label or "暗影引爆"
+        PopProcFloatText(label, r, g, b, "✦ " .. label .. " %s", txt)
+    else
+        PopProcFloatText(d.label or "暗影引爆", r, g, b)
+    end
+end
+
+local function TrackCLEUDebuff(guid, e, now)
+    -- 瞬发伤害类（灼热武器/生命偷取）没有可计时减益，绝不强行挂倒计时条
+    if not e or e.instantProc then return end
+    -- 只对预设里明确写了 duration 的减益计时；未知时长不猜 15 秒，避免强行覆盖真实光环
+    local dur = F.PlainNumber(e.preset and e.preset.duration, nil)
+    if not dur or dur <= 0 then return end
+    local t = cleu.debuffs[guid]
+    if not t then t = {}; cleu.debuffs[guid] = t end
+    t[e.key] = {
+        exp = now + dur, applied = now, dur = dur,
+        label = e.label, colorKey = e.key, icon = e.icon,
+    }
+end
+
+local function StartDetonation(guid, e, now)
+    local p = e and e.preset
+    local delay = p and F.PlainNumber(p.detonateDelay, 0) or 0
+    if delay <= 0 then return end
+    local k = guid .. "|" .. e.key
+    cleu.detonations[k] = {
+        destGUID = guid, entryKey = e.key,
+        label = F.PlainString(p.detonateLabel, nil) or "暗影引爆",
+        colorKey = e.key, icon = e.icon,
+        dur = delay, exp = now + delay,
+    }
+end
+
+local function ClearDetonations(destGUID, entryKey)
+    for k, d in pairs(cleu.detonations) do
+        if d.destGUID == destGUID and (not entryKey or d.entryKey == entryKey) then
+            cleu.detonations[k] = nil
+        end
+    end
+end
+
+local function TakeDetonation(destGUID, entryKey)
+    for k, d in pairs(cleu.detonations) do
+        if d.destGUID == destGUID and (not entryKey or d.entryKey == entryKey) then
+            cleu.detonations[k] = nil
+            return d
+        end
+    end
+    return nil
+end
+
+local function HandleCLEU()
+    local fn = _G.CombatLogGetCurrentEventInfo
+    if type(fn) ~= "function" then return end
+    local ok, _ts, subEvent, _hide, sourceGUID, _sn, _sf, _srf, destGUID, _dn, _df, _drf,
+        spellId, spellName, _school, amount, _over, _sch, _res, _blk, _abs, critical = pcall(fn)
+    if not ok then return end
+    subEvent = F.PlainString(subEvent, nil)
+    if not subEvent then return end
+    cleu.stats.total = cleu.stats.total + 1
+    cleu.stats.last = subEvent
+
+    -- 死亡清理：只清对应 destGUID 的减益与引爆条，切目标/多目标互不误删
+    if subEvent == "UNIT_DIED" or subEvent == "UNIT_DESTROYED" then
+        local dg = F.PlainString(destGUID, nil)
+        if not dg then return end
+        cleu.stats.died = cleu.stats.died + 1
+        cleu.debuffs[dg] = nil
+        ClearDetonations(dg, nil)
+        local tg = PlainUnitGUID("target")
+        if tg and tg == dg then RefreshTargetEngineContainer(true) end
+        Wake()
+        return
+    end
+
+    local isAura = (subEvent == "SPELL_AURA_APPLIED" or subEvent == "SPELL_AURA_REFRESH"
+        or subEvent == "SPELL_AURA_APPLIED_DOSE" or subEvent == "SPELL_AURA_REMOVED"
+        or subEvent == "SPELL_AURA_REMOVED_DOSE" or subEvent == "SPELL_AURA_BROKEN"
+        or subEvent == "SPELL_AURA_BROKEN_SPELL")
+    local isDamage = (subEvent == "SPELL_DAMAGE" or subEvent == "SPELL_PERIODIC_DAMAGE")
+    local isMiss = (subEvent == "SPELL_MISSED")
+    if not (isAura or isDamage or isMiss) then return end
+
+    local pGUID = GetPlayerGUID()
+    if not pGUID then return end
+    local sg = F.PlainString(sourceGUID, nil)
+    local dg = F.PlainString(destGUID, nil)
+    local sid = F.PlainNumber(spellId, nil)
+    local sname = F.PlainString(spellName, nil)
+    local e, byID = MatchCLEUEntry(sid, sname)
+
+    -- 直伤附魔 / 延迟引爆：sourceGUID 必须是自己，destGUID 是目标（绝不能拿 destGUID ~= player 误过滤）
+    if isDamage or isMiss then
+        if not sg or sg ~= pGUID or not dg then return end
+        if e then cleu.stats.damage = cleu.stats.damage + 1 end
+        if e and e.instantProc then
+            CLEUFloatDamage(e, amount, critical, isMiss)
+        end
+        local det = TakeDetonation(dg, e and e.key or nil)
+        if det then
+            CLEUFloatDetonation(det, amount, critical)
+        end
+        if e then
+            LearnFromCLEU(e, sid, byID)
+            RecordCLEU(subEvent, sg, dg, sid, sname, amount, critical)
+        end
+        Wake()
+        return
+    end
+
+    if not e then
+        cleu.stats.unknown = cleu.stats.unknown + 1
+        return
+    end
+    -- 自身增益看 destGUID；目标触发看 sourceGUID。两边都不沾的（队友/别的术士）一律忽略
+    local selfSide = (dg ~= nil and dg == pGUID)
+    local targetSide = (sg ~= nil and sg == pGUID and dg ~= nil and dg ~= pGUID)
+    if not selfSide and not targetSide then return end
+    if selfSide and e.unit == "target" then return end
+    if targetSide and e.unit == "player" and not e.instantProc then return end
+
+    cleu.stats.matched = cleu.stats.matched + 1
+    cleu.stats.aura = cleu.stats.aura + 1
+    LearnFromCLEU(e, sid, byID)
+    RecordCLEU(subEvent, sg, dg, sid, sname, amount, critical)
+
+    local now = GetTime()
+    local applied = (subEvent == "SPELL_AURA_APPLIED" or subEvent == "SPELL_AURA_REFRESH" or subEvent == "SPELL_AURA_APPLIED_DOSE")
+    local removed = (subEvent == "SPELL_AURA_REMOVED" or subEvent == "SPELL_AURA_REMOVED_DOSE"
+        or subEvent == "SPELL_AURA_BROKEN" or subEvent == "SPELL_AURA_BROKEN_SPELL")
+
+    if selfSide then
+        -- 十字军等自身增益：刷新引擎容器（引擎会重新读光环），并弹一次学派色飘字
+        TriggerProcFloatIfNew(e, "cleu:" .. e.key)
+        local c = engine.container
+        if c and c.UpdateAllAuras and not engine.hiddenForPreview then pcall(c.UpdateAllAuras, c) end
+    elseif e.instantProc then
+        if applied then TriggerProcFloatIfNew(e, "cleu:" .. e.key) end
+    else
+        if applied then
+            TrackCLEUDebuff(dg, e, now)
+            TriggerProcFloatIfNew(e, "cleu:" .. e.key)
+            local tg = PlainUnitGUID("target")
+            if tg and tg == dg then RefreshTargetEngineContainer(true) end
+        elseif removed then
+            local t = cleu.debuffs[dg]
+            if t then t[e.key] = nil end
+            local tg = PlainUnitGUID("target")
+            if tg and tg == dg then RefreshTargetEngineContainer(true) end
+            -- 减益结束后进入延迟引爆窗口（苏萨斯：5 秒暗影引爆）；目标死亡由 UNIT_DIED 立即清掉
+            StartDetonation(dg, e, now)
+        end
+    end
+    Wake()
+end
+
+local function OnCLEUEvent()
+    local ok, err = pcall(HandleCLEU)
+    if not ok then
+        cleu.stats.err = tostring(err)
+        if not cleu.warned then
+            cleu.warned = true
+            if F.PrintOnce then
+                F.PrintOnce("kkowoUI_wp_cleu", "|cffe05263武器特效战斗日志解析异常（已跳过该条）：|r " .. tostring(err))
+            end
+        end
+    end
+end
+
+cleu.CollectItems = function(now)
+    local out = cleu.items
+    for i = #out, 1, -1 do out[i] = nil end
+    if previewItems or not mod._active then return out end
+
+    for k, d in pairs(cleu.detonations) do
+        if (d.exp or 0) <= now then
+            cleu.detonations[k] = nil
+        else
+            out[#out + 1] = d
+        end
+    end
+
+    local restrictedTarget = AurasRestricted() and PlainUnitGUID("target") or nil
+    for guid, t in pairs(cleu.debuffs) do
+        local alive = false
+        for key, rec in pairs(t) do
+            if (rec.exp or 0) + 30 < now then
+                t[key] = nil
+            else
+                alive = true
+                -- 光环接口被加密时，CLEU 记录就是唯一可信的 15 秒减益条来源
+                if restrictedTarget and guid == restrictedTarget and (rec.exp or 0) > now and #out < 4 then
+                    out[#out + 1] = {
+                        label = rec.label, colorKey = rec.colorKey, icon = rec.icon,
+                        stacks = 0, exp = rec.exp, dur = rec.dur or 15,
+                    }
+                end
+            end
+        end
+        if not alive then cleu.debuffs[guid] = nil end
+    end
+    if #out > 1 then
+        table_sort(out, function(a, b) return (a.exp or 0) < (b.exp or 0) end)
+    end
+    return out
+end
+
+cleu.OnEvent = OnCLEUEvent
+end
+
 local function FullRefresh(immediate)
     if not mod._active then return end
     local L = ComputeLayout()
@@ -1916,6 +2279,11 @@ local function FullRefresh(immediate)
     layout = L
     procAnchor:SetSize(layout.rowW, layout.h)
     enchAnchor:SetSize(layout.rowW, layout.h)
+    if cleu.anchor then
+        cleu.anchor:ClearAllPoints()
+        cleu.anchor:SetPoint("TOPRIGHT", procAnchor, "TOPLEFT", -6, 0)
+        cleu.anchor:SetSize(layout.rowW, layout.h)
+    end
     BuildEntries()
     RefreshEnchants()
     ScanAuras()
@@ -2046,6 +2414,40 @@ function mod:DumpDiagnostics()
     for _, it in ipairs(enchItems) do
         F.Print(string_format("    - %s (rem=%.1fs / total=%.1fs)", tostring(it.label), math_max(0, (it.exp or 0) - now), it.dur or 0))
     end
+    -- CLEU 诊断：实机核对真实 ID / GUID / 伤害的关键入口（/kk wp debug 或 /kk rec log dump）
+    local pG = cleu.GetPlayerGUID()
+    local nDeb, nDet = 0, 0
+    for _ in pairs(cleu.debuffs) do nDeb = nDeb + 1 end
+    for _ in pairs(cleu.detonations) do nDet = nDet + 1 end
+    F.Print(string_format(
+        "  CLEU: guid=%s total=%d aura=%d dmg=%d died=%d matched=%d unknown=%d debuffs=%d detonations=%d last=%s err=%s",
+        tostring(pG or "nil"), cleu.stats.total, cleu.stats.aura, cleu.stats.damage, cleu.stats.died,
+        cleu.stats.matched, cleu.stats.unknown, nDeb, nDet, tostring(cleu.stats.last or "-"),
+        tostring(cleu.stats.err or "none")
+    ))
+    local tg = cleu.PlainUnitGUID("target")
+    local tt = tg and cleu.debuffs[tg] or nil
+    if tt then
+        for key, rec in pairs(tt) do
+            F.Print(string_format("    CLEU目标减益: %s(%s) rem=%.1fs applied=%.1fs",
+                tostring(rec.label or key), tostring(key), math_max(0, (rec.exp or 0) - now), math_max(0, now - (rec.applied or now))))
+        end
+    end
+    for _, d in pairs(cleu.detonations) do
+        F.Print(string_format("    CLEU引爆倒计时: %s dest=%s rem=%.1fs",
+            tostring(d.label or "?"), tostring(d.destGUID or "?"), math_max(0, (d.exp or 0) - now)))
+    end
+end
+
+-- 测试/诊断只读快照（不暴露写入口，避免外部改坏运行态）
+function mod:GetCLEUState()
+    return {
+        guid = cleu.guid,
+        stats = cleu.stats,
+        debuffs = cleu.debuffs,
+        detonations = cleu.detonations,
+        items = cleu.items,
+    }
 end
 
 ----------------------------------------------------------------------
@@ -2167,6 +2569,12 @@ local function EnsureFrames()
     enchAnchor:SetFrameLevel(20)
     enchAnchor:EnableMouse(false)
 
+    cleu.anchor = CreateFrame("Frame", "kkowoUI_WeaponProcCLEUBars", _G.UIParent)
+    cleu.anchor:SetSize(190, 16)
+    cleu.anchor:SetFrameStrata("MEDIUM")
+    cleu.anchor:SetFrameLevel(21)
+    cleu.anchor:EnableMouse(false)
+
     driver = CreateFrame("Frame")
 end
 
@@ -2198,10 +2606,10 @@ local function RegisterMovers()
 end
 
 local function QueueAuraScan()
-    if auraScanPending then return end
-    auraScanPending = true
+    if rt.scanPending then return end
+    rt.scanPending = true
     _G.C_Timer.After(0.05, function()
-        auraScanPending = false
+        rt.scanPending = false
         if not mod._active then return end
         if ScanAuras() and (not engine.container or not engine.targetContainer) then Wake() end
     end)
@@ -2211,8 +2619,16 @@ function mod:OnEnable()
     EnsureFrames()
     procAnchor:Show()
     enchAnchor:Show()
+    if cleu.anchor then cleu.anchor:Show() end
     RegisterMovers()
     RequestItemData()
+    -- GUID 只在启用/登录时取一次；取不到则保留 nil，由每次 CLEU 触发时兜底重试
+    cleu.guid = cleu.PlainUnitGUID("player")
+    for k in pairs(cleu.debuffs) do cleu.debuffs[k] = nil end
+    for k in pairs(cleu.detonations) do cleu.detonations[k] = nil end
+    for i = #cleu.items, 1, -1 do cleu.items[i] = nil end
+    cleu.stats.err = nil
+    cleu.warned = false
     inCombat = (_G.InCombatLockdown and _G.InCombatLockdown()) == true
     engine.failed = false
     enchSessionStart = GetTime()
@@ -2261,6 +2677,10 @@ function mod:OnEnable()
         OnEnchantChanged(false)
     end
 
+    self:RegisterEvent("PLAYER_LOGIN", function()
+        cleu.guid = cleu.PlainUnitGUID("player")
+    end)
+    self:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED", cleu.OnEvent)
     self:RegisterUnitEvent("UNIT_AURA", "player", "target", QueueAuraScan)
     self:RegisterEvent("PLAYER_TARGET_CHANGED", function()
         RefreshTargetEngineContainer(true)
@@ -2384,7 +2804,7 @@ function mod:OnDisable()
     StopFloatPool()
     engineBuildToken = engineBuildToken + 1
     structuralToken = structuralToken + 1
-    auraScanPending = false
+    rt.scanPending = false
     previewOn, previewByUnlock, previewItems = false, false, nil
     mod._previewOn = false
     ReleaseEngine()
@@ -2395,19 +2815,27 @@ function mod:OnDisable()
         F.Motion.UnregisterTextTick(WP_TICK_KEY)
     end
     for _, row in ipairs(procRows) do
-        if row.flow and row.flow.SetEnabled then pcall(row.flow.SetEnabled, row.flow, false) end
+        engine.StopRowFlow(row)
     end
     for _, row in ipairs(enchRows) do
-        if row.flow and row.flow.SetEnabled then pcall(row.flow.SetEnabled, row.flow, false) end
+        engine.StopRowFlow(row)
+    end
+    for _, row in ipairs(cleu.rows) do
+        engine.StopRowFlow(row)
     end
     HideRows(procRows)
     HideRows(enchRows)
+    HideRows(cleu.rows)
+    for k in pairs(cleu.debuffs) do cleu.debuffs[k] = nil end
+    for k in pairs(cleu.detonations) do cleu.detonations[k] = nil end
+    for i = #cleu.items, 1, -1 do cleu.items[i] = nil end
     for k in pairs(scanItems) do scanItems[k] = nil end
     for k in pairs(enchItems) do enchItems[k] = nil end
     for k in pairs(enchTrack) do enchTrack[k] = nil end
     for k in pairs(enchNameCache) do enchNameCache[k] = nil end
     if procAnchor then procAnchor:Hide() end
     if enchAnchor then enchAnchor:Hide() end
+    if cleu.anchor then cleu.anchor:Hide() end
 end
 
 function mod:OnRefresh()
@@ -2429,7 +2857,7 @@ local function QueueStructural()
 end
 
 local function ColorsChanged()
-    colorGen = colorGen + 1
+    rt.color = rt.color + 1
     RestyleEngine()
     if mod._active then Wake() end
 end

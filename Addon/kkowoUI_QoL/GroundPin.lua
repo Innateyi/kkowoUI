@@ -1252,7 +1252,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     }, {
         type = "labeledButton",
         text = "定位诊断",
-        buttonText = "运行 /kk navprobe",
+        buttonText = "运行导航探测",
         width = 132,
         tooltip = "脱战在野外测一次点地定位并保存结果。",
         onClick = function() mod:RunNavProbe() end,

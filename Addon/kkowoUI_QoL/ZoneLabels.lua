@@ -349,6 +349,15 @@ local function UpdateBottomHoverBar()
     local hex = db.colorByDifficulty and DifficultyHex(lo, hi) or F.RGBToHex(F.Theme.GetAccent())
     local lvlText = (lo == hi) and tostring(lo) or string_format("%d - %d", lo, hi)
     local txt = string_format("%s  |cff%s(%s)|r", info.name, hex, lvlText)
+    -- 北极星世界地图底部有 22px 信息条：同时显示时抬高本悬停条，避免文字重叠
+    local lift = 14
+    local pmi = _G.PolestarMapInfo
+    if pmi and F.SafeIsShown(pmi) then lift = 28 end
+    if bottomBar._kkLift ~= lift then
+        bottomBar._kkLift = lift
+        bottomBar:ClearAllPoints()
+        bottomBar:SetPoint("BOTTOM", sc, "BOTTOM", 0, lift)
+    end
     if txt ~= lastHoverText or not bottomBar:IsShown() then
         lastHoverText = txt
         bottomBar.text:SetText(txt)

@@ -2666,7 +2666,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         }, {
             type = "dropdown",
             text = rule.label .. "大小",
-            tooltip = "设置该类目标条大小：紧凑 90%、标准 100%、醒目 110%。",
+            tooltip = "设置该类目标条大小：紧凑、标准、醒目三档。",
             values = { small = "紧凑 (90%)", std = "标准 (100%)", large = "醒目 (110%)" },
             order = { "small", "std", "large" },
             disabled = function() return (db[modeKey] or "both") == "plate" end,
@@ -2697,7 +2697,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "中球光效",
-        tooltip = "中球常显职业色呼吸光晕与旋转弧，解锁时自动静止。",
+        tooltip = "中球常显职业色缓动光晕与旋转弧，解锁时自动静止。",
         disabled = function() return db.showOrb == false end,
         getValue = function() return db.orbGlow ~= false end,
         setValue = function(v) db.orbGlow = v == true; UpdateOrbAmbientGlow() end,

@@ -824,16 +824,31 @@ local function ShowVendorGlassToast(soldCount, totalGain, repairCost, repairFail
 end
 mod.ShowVendorGlassToast = ShowVendorGlassToast
 
+-- EUI QoL 商人接管判定：EUI 在用时设置页只读镜像，避免本地开关改完不生效的「影子开关」
+local function EUIVendorMirror()
+    local loaded = F.IsAddOnLoaded("EllesmereUIQoL")
+    local edb = _G.EllesmereUIDB
+    if type(edb) ~= "table" then edb = nil end
+    return loaded, edb
+end
+
+local function EUITakesVendor(kind)
+    local loaded, edb = EUIVendorMirror()
+    if not loaded then return false end
+    if not edb then return true end
+    if kind == "sell" then return edb.autoSellJunk ~= false end
+    if kind == "repair" then return edb.autoRepair ~= false end
+    return false
+end
+
 local function HandleMerchantShow()
     if not mod._active then return end
     if _G.IsShiftKeyDown and _G.IsShiftKeyDown() then return end
     local db = mod:GetDB()
-    local euiQoL = F.IsAddOnLoaded("EllesmereUIQoL")
-    local euiDB = _G.EllesmereUIDB
     local useToast = db.vendorGlassToast ~= false
 
     local soldCount, totalGain = 0, 0
-    local euiHandlesJunk = euiQoL and (not euiDB or euiDB.autoSellJunk ~= false)
+    local euiHandlesJunk = EUITakesVendor("sell")
     if db.autoSellJunk ~= false and not euiHandlesJunk then
         local C = _G.C_Container
         if C and C.GetContainerNumSlots and C.GetContainerItemInfo and C.UseContainerItem then
@@ -869,7 +884,7 @@ local function HandleMerchantShow()
     end
 
     local repairCost, repairFailed = 0, false
-    local euiHandlesRepair = euiQoL and (not euiDB or euiDB.autoRepair ~= false)
+    local euiHandlesRepair = EUITakesVendor("repair")
     if db.autoRepair ~= false and not euiHandlesRepair and _G.CanMerchantRepair and _G.CanMerchantRepair() then
         local cost, canRepair = 0, false
         if _G.GetRepairAllCost then
@@ -2042,14 +2057,22 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "自动卖灰",
-        tooltip = "打开商人自动卖灰，按住 Shift 跳过（EUI 同类开启时让位）。",
-        getValue = function() return db.autoSellJunk ~= false end,
+        tooltip = "自动卖灰；按 Shift 跳过。EUI 接管时只读。",
+        disabled = function() return EUITakesVendor("sell") end,
+        getValue = function()
+            if EUITakesVendor("sell") then return true end
+            return db.autoSellJunk ~= false
+        end,
         setValue = function(v) db.autoSellJunk = v == true end,
     }, {
         type = "toggle",
         text = "自动修理装备",
-        tooltip = "打开商人自动修装，按住 Shift 跳过（EUI 同类开启让位）。",
-        getValue = function() return db.autoRepair ~= false end,
+        tooltip = "自动修装；按 Shift 跳过。EUI 接管时只读。",
+        disabled = function() return EUITakesVendor("repair") end,
+        getValue = function()
+            if EUITakesVendor("repair") then return true end
+            return db.autoRepair ~= false
+        end,
         setValue = function(v) db.autoRepair = v == true end,
     })
     y = y - h
@@ -2057,8 +2080,11 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "卖灰修装提示",
-        tooltip = "卖灰或修装后在屏幕上方弹出收支提示，不再刷聊天框。",
-        disabled = function() return db.autoSellJunk == false and db.autoRepair == false end,
+        tooltip = "卖灰/修装后弹收支提示；EUI 接管两项时不弹。",
+        disabled = function()
+            if EUITakesVendor("sell") and EUITakesVendor("repair") then return true end
+            return db.autoSellJunk == false and db.autoRepair == false
+        end,
         getValue = function() return db.vendorGlassToast ~= false end,
         setValue = function(v) db.vendorGlassToast = v == true end,
     }, {

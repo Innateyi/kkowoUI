@@ -506,6 +506,15 @@ PlayAlert = function(alertType, preview)
     end
 end
 
+-- EUI QoL 进/脱战提示接管判定：开启时本模块只做 UI 与设置保留，事件回调让位，避免双响。
+local function EUIHandlesCombatAlert()
+    if not F.IsAddOnLoaded("EllesmereUIQoL") then return false end
+    local EUI = _G.EllesmereUI
+    if not EUI or type(EUI.QoLExtrasGet) ~= "function" then return false end
+    local ok, val = pcall(EUI.QoLExtrasGet, "combatAlertEnabled")
+    return ok and val == true
+end
+
 function mod:OnEnable()
     BuildFrames()
     ApplySizes()
@@ -522,8 +531,14 @@ function mod:OnEnable()
         curUseAnim = false
         if alertFrame then alertFrame:Hide() end
     end)
-    self:RegisterEvent("PLAYER_REGEN_DISABLED", function() PlayAlert("ENTER", false) end)
-    self:RegisterEvent("PLAYER_REGEN_ENABLED", function() PlayAlert("LEAVE", false) end)
+    self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+        if EUIHandlesCombatAlert() then return end
+        PlayAlert("ENTER", false)
+    end)
+    self:RegisterEvent("PLAYER_REGEN_ENABLED", function()
+        if EUIHandlesCombatAlert() then return end
+        PlayAlert("LEAVE", false)
+    end)
 end
 
 function mod:OnDisable()
@@ -542,6 +557,13 @@ end
 function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
+    if EUIHandlesCombatAlert() then
+        _, h = W:DualRow(parent, y, {
+            type = "label",
+            text = "EUI 接管提示",
+        }, blank)
+        y = y - h
+    end
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "dropdown",
         text = "提醒风格",

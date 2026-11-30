@@ -98,6 +98,24 @@ local function IsKkowoBeamActive()
     return wa ~= nil and type(wa.IsUsingKkowoBeam) == "function" and wa:IsUsingKkowoBeam() == true
 end
 
+-- 经典五人本首领模块在无限服叫 LittleWigs_Forever，正式服叫 LittleWigs_Classic；
+-- 体检/对齐必须用同一判定，避免「已装却报缺失」的假红。
+local function HasLittleWigsClassic()
+    return F.IsAddOnLoaded("LittleWigs_Classic") or F.IsAddOnLoaded("LittleWigs_Forever")
+end
+
+-- EUI QoL 掷点条：RollBars 已移除，EUI lootRolls 关闭时掷点会退回暴雪弹窗，体检与一键对齐需覆盖。
+local function EUILootRollsProfile()
+    local edb = _G.EllesmereUIDB
+    local prof = type(edb) == "table" and edb.profile
+    return type(prof) == "table" and prof.lootRolls or nil
+end
+
+local function EUILootRollsEnabled()
+    local lr = EUILootRollsProfile()
+    return type(lr) == "table" and lr.enabled == true
+end
+
 local function CollectHealthReport()
     local patches = F.CheckPatches and F.CheckPatches() or {}
     local missingPatches = {}
@@ -120,6 +138,7 @@ local function CollectHealthReport()
 
     local configWarnings = {}
     local edb = _G.EllesmereUIDB
+    local hasOpenMap = F.IsAddOnLoaded("OpenMap")
     if type(edb) == "table" then
         if edb.shifterEnabled == false then
             configWarnings[#configWarnings + 1] = "EUI 窗口拖动未开启"
@@ -127,17 +146,30 @@ local function CollectHealthReport()
         if not IsKkowoBeamActive() and (type(edb.inGameNavigation) ~= "table" or edb.inGameNavigation.enabled ~= true) then
             configWarnings[#configWarnings + 1] = "EUI 地图光柱导航未开启"
         end
-        if type(edb.worldMapReveal) ~= "table" or edb.worldMapReveal.enabled ~= true then
-            configWarnings[#configWarnings + 1] = "EUI 大地图全亮未开启"
-        end
-        if type(edb.mapTravel) ~= "table" or edb.mapTravel.enabled ~= true then
-            configWarnings[#configWarnings + 1] = "EUI 大地图航线飞点未开启"
+        -- OpenMap 自带全亮/航线：EUI 同类开启才是重复，关闭才是正确状态
+        if hasOpenMap then
+            if type(edb.worldMapReveal) == "table" and edb.worldMapReveal.enabled == true then
+                configWarnings[#configWarnings + 1] = "OpenMap 已提供地图全亮，EUI 全亮重复开启"
+            end
+            if type(edb.mapTravel) == "table" and edb.mapTravel.enabled == true then
+                configWarnings[#configWarnings + 1] = "OpenMap 已提供航线飞点，EUI 航线重复开启"
+            end
+        else
+            if type(edb.worldMapReveal) ~= "table" or edb.worldMapReveal.enabled ~= true then
+                configWarnings[#configWarnings + 1] = "EUI 大地图全亮未开启"
+            end
+            if type(edb.mapTravel) ~= "table" or edb.mapTravel.enabled ~= true then
+                configWarnings[#configWarnings + 1] = "EUI 大地图航线飞点未开启"
+            end
         end
         if type(edb.worldMapFade) ~= "table" or edb.worldMapFade.dim ~= true then
             configWarnings[#configWarnings + 1] = "EUI 大地图去黑幕未开启"
         end
         if edb.merchantBulkBuy ~= true then
             configWarnings[#configWarnings + 1] = "EUI 商人批量购买未开启"
+        end
+        if F.IsAddOnLoaded("EllesmereUIQoL") and not EUILootRollsEnabled() then
+            configWarnings[#configWarnings + 1] = "EUI 掷点条未开启（RollBars 已移除，掷点将回退暴雪弹窗）"
         end
     end
     local pdb = _G.PolestarDB
@@ -153,8 +185,9 @@ local function CollectHealthReport()
         end
     end
 
-    if (F.IsAddOnLoaded("BigWigs") or F.IsAddOnLoaded("LittleWigs")) and not F.IsAddOnLoaded("LittleWigs_Classic") then
-        configWarnings[#configWarnings + 1] = "已启用 BigWigs/LittleWigs 但缺少 LittleWigs_Classic（经典五人本进本将提示缺少插件且无首领计时）"
+    if (F.IsAddOnLoaded("BigWigs") or F.IsAddOnLoaded("LittleWigs") or F.IsAddOnLoaded("LittleWigs_Forever"))
+        and not HasLittleWigsClassic() then
+        configWarnings[#configWarnings + 1] = "已启用 BigWigs/LittleWigs 但缺少 LittleWigs_Classic / LittleWigs_Forever（经典五人本进本将提示缺少插件且无首领计时）"
     end
 
     return {
@@ -209,6 +242,7 @@ local function AlignRecommendedSettings()
     end
     local changed = 0
     local edb = _G.EllesmereUIDB
+    local hasOpenMap = F.IsAddOnLoaded("OpenMap")
     if type(edb) == "table" then
         if edb.shifterEnabled ~= true then edb.shifterEnabled = true; changed = changed + 1 end
         if edb.shifterNoShift ~= true then edb.shifterNoShift = true; changed = changed + 1 end
@@ -222,16 +256,19 @@ local function AlignRecommendedSettings()
         end
 
         if type(edb.worldMapReveal) ~= "table" then edb.worldMapReveal = {} end
-        -- OpenMap 自带无缝迷雾揭开，启用 OpenMap 时关闭 EUI 重复的地图去迷雾
-        local wantEUIReveal = not F.IsAddOnLoaded("OpenMap")
+        -- OpenMap 自带无缝迷雾揭开/航线飞点，启用 OpenMap 时关闭 EUI 重复项；未启用时再开 EUI
+        local wantEUIReveal = not hasOpenMap
         if edb.worldMapReveal.enabled ~= wantEUIReveal then edb.worldMapReveal.enabled = wantEUIReveal; changed = changed + 1 end
 
         if type(edb.mapTravel) ~= "table" then edb.mapTravel = {} end
-        if edb.mapTravel.enabled ~= true then edb.mapTravel.enabled = true; changed = changed + 1 end
-        if edb.mapTravel.transports ~= true then edb.mapTravel.transports = true; changed = changed + 1 end
-        if edb.mapTravel.exits ~= true then edb.mapTravel.exits = true; changed = changed + 1 end
-        if edb.mapTravel.flights ~= true then edb.mapTravel.flights = true; changed = changed + 1 end
-        if edb.mapTravel.instances ~= false then edb.mapTravel.instances = false; changed = changed + 1 end
+        local wantEUITravel = not hasOpenMap
+        if edb.mapTravel.enabled ~= wantEUITravel then edb.mapTravel.enabled = wantEUITravel; changed = changed + 1 end
+        if wantEUITravel then
+            if edb.mapTravel.transports ~= true then edb.mapTravel.transports = true; changed = changed + 1 end
+            if edb.mapTravel.exits ~= true then edb.mapTravel.exits = true; changed = changed + 1 end
+            if edb.mapTravel.flights ~= true then edb.mapTravel.flights = true; changed = changed + 1 end
+            if edb.mapTravel.instances ~= false then edb.mapTravel.instances = false; changed = changed + 1 end
+        end
 
         if type(edb.worldMapFade) ~= "table" then edb.worldMapFade = {} end
         if edb.worldMapFade.dim ~= true then edb.worldMapFade.dim = true; changed = changed + 1 end
@@ -251,6 +288,18 @@ local function AlignRecommendedSettings()
                 if EUI and EUI._InGameNavigation and type(EUI._InGameNavigation.Apply) == "function" then
                     pcall(EUI._InGameNavigation.Apply)
                 end
+            end
+        end
+        if F.IsAddOnLoaded("EllesmereUIQoL") then
+            -- RollBars 已移除，掷点美化完全交给 EUI lootRolls；关闭时会退回暴雪弹窗
+            local prof = edb.profile
+            if type(prof) ~= "table" then prof = {}; edb.profile = prof end
+            if type(prof.lootRolls) ~= "table" then prof.lootRolls = {} end
+            if prof.lootRolls.enabled ~= true then
+                prof.lootRolls.enabled = true
+                changed = changed + 1
+                local applyRolls = _G._EUI_LootRolls_Apply
+                if type(applyRolls) == "function" then pcall(applyRolls) end
             end
         end
     end

@@ -698,9 +698,9 @@ def run_all():
         lt = F.Modules.Get('lootToast')
         assert lt.GetDB(lt).euiConflictMode == 'takeover', f'LootToast 默认应为 takeover: {lt.GetDB(lt).euiConflictMode}'
         lt.ShowPreview(lt)
-        rb = F.Modules.Get('rollBars')
-        rb.ShowPreview(rb)
-        rb.OnCancelRoll(rb, None, None)
+        # RollBars 已移除：确认模块/容器不再注册，掷点完全交给 EUI lootRolls
+        assert F.Modules.Get('rollBars') is None, 'rollBars 模块应已移除'
+        assert lua.globals().kkowoUI_RollBars is None, 'kkowoUI_RollBars 容器应已移除'
         mock.FireEvent('PLAYER_REGEN_DISABLED')
         mock.FireEvent('PLAYER_REGEN_ENABLED')
         mb = F.Modules.Get('markBar')
@@ -849,18 +849,17 @@ def run_all():
         assert 'PlayQuestTrackSoundIfNeeded' in wp_txt, '点击任务追踪按钮缺少落点音效'
         assert 'wpPendingRevealAnim' in wp_txt, '关大地图或转视角见标时应补播光柱升腾动画'
 
-        # 9) LootToast compact PrettyTooltip right-tail fade + grow down + EUI zero-flicker glide; RollBars zero-flicker glide + no icon border glitch
+        # 9) LootToast compact PrettyTooltip right-tail fade + grow down + EUI zero-flicker glide;
+        #    RollBars 已移除，掷点改由 EUI lootRolls 原生条 + ModernChrome 皮肤接管
         lt_txt = (ADDON_BASE / 'kkowoUI_QoL' / 'LootToast.lua').read_text(encoding='utf-8')
         assert 'width = 204' in lt_txt and 'ApplyHorizGrad' in lt_txt and 'growUp = false' in lt_txt, 'LootToast 应为紧凑 204px 尾淡且默认向下展开'
         assert 'aJump:SetOrder(1)' in lt_txt and 'aSlide:SetOrder(2)' in lt_txt, 'LootToast 应采用 EUI 式二段归零滑入（零尾帧跳动）'
         assert 'animIn:SetToFinalAlpha(true)' in lt_txt and 'animOut:SetToFinalAlpha(true)' in lt_txt, 'LootToast 入场与退场动画均需启用 SetToFinalAlpha(true) 防止首尾帧闪现'
         assert 't:SetAlpha(0)\n    t:Show()\n    t._animIn:Play()' in lt_txt, 'LootToast 播放二段入场前宿主必须为 Alpha=0（防止 Order 1 首帧全不透明闪烁）'
         assert '_shimmer' not in lt_txt, 'LootToast 不应叠加 ADD 频闪光带'
-        rb_txt = (ADDON_BASE / 'kkowoUI_QoL' / 'RollBars.lua').read_text(encoding='utf-8')
-        assert 'LayoutRollButtons(bar, false)' in rb_txt, 'RollBars 预览与 60 级时光服默认应隐藏无用的分解按钮'
-        assert 'aJump:SetOrder(1)' in rb_txt and 'aSlide:SetOrder(2)' in rb_txt, 'RollBars 应采用 EUI 式二段归零滑入（零尾帧跳动）'
-        assert 'ApplyRoundedBorder(bar._iconBtn' not in rb_txt, 'RollBars 图标不应反复重挂双遮罩边框导致滑入尾帧错位'
-        assert 'animIn:SetToFinalAlpha(true)' in rb_txt and 'bar:SetAlpha(0)\n        bar:Show()' in rb_txt, 'RollBars 播放二段入场前宿主必须为 Alpha=0 且启用 SetToFinalAlpha(true)'
+        assert not (ADDON_BASE / 'kkowoUI_QoL' / 'RollBars.lua').exists(), 'RollBars.lua 应已移除（掷点交给 EUI lootRolls）'
+        mc_txt = (ADDON_BASE / 'kkowoUI_Integrations' / 'ModernChrome' / 'ModernChrome_Panels.lua').read_text(encoding='utf-8')
+        assert 'SkinEUILootRolls' in mc_txt, 'ModernChrome 应保留 EUI lootRolls 原生条皮肤入口'
 
         # 11) ControlHubUI zero-taint: never calls Settings.OpenToCategory from addon buttons
         hub_txt = (ADDON_BASE / 'kkowoUI_Options' / 'ControlHubUI.lua').read_text(encoding='utf-8')
@@ -880,47 +879,22 @@ def run_all():
 
     # 14. Session 3 Regression Suite (RollBars dungeon click-blocking, WeaponProcs, Nameplate icon clip, TargetHUD auras)
     def t_session3_regressions():
-        # 1) RollBars: container hidden & click-through when idle, hides GroupLootContainer/GroupLootFrame in dungeons, cleans up on cancel/timeout
+        # 1) RollBars 已退役：模块与自建容器不再存在，副本掷点交给 EUI lootRolls 原生条
         lua.execute('''
-            local rb = _G.kkowoUI.Modules.Get("rollBars")
-            assert(rb ~= nil, "rollBars 模块缺失")
-            rb:SetEnabled(false)
-            rb:SetEnabled(true)
-            local c = _G.kkowoUI_RollBars
-            assert(c ~= nil, "kkowoUI_RollBars 容器缺失")
-            assert(not c:IsShown(), "无掷点条时 kkowoUI_RollBars 容器必须隐藏")
-            assert(not c:IsMouseEnabled(), "kkowoUI_RollBars 容器必须禁用鼠标")
-
-            -- 模拟副本内原生 GroupLootContainer / GroupLootFrame1 弹出
-            local glc = CreateFrame("Frame", "GroupLootContainer", UIParent)
-            glc.maxIndex = 4
-            glc:Show()
-            local glf1 = CreateFrame("Frame", "GroupLootFrame1", glc)
-            glf1:Show()
-            glc.rollFrames = { glf1 }
-            _G.GroupLootContainer = glc
-            _G.GroupLootFrame1 = glf1
-            local rollLeft = 60000
-            _G.GetLootRollItemInfo = function(id)
-                if id == 77 then
-                    return 135489, "黑龙妹妹的项链", 1, 4, true, true, true, false
+            assert(_G.kkowoUI.Modules.Get("rollBars") == nil, "rollBars 模块应已移除")
+            assert(_G.kkowoUI_RollBars == nil, "kkowoUI_RollBars 容器应已移除")
+            local mc = _G.kkowoUI.Modules.Get("modernChrome")
+            assert(mc ~= nil, "modernChrome 模块缺失")
+            -- EUI 原生掷点条存在时只做皮肤，不重建/不抢鼠标
+            local ok = pcall(function()
+                local lr = CreateFrame("Frame", "EllesmereUILootRolls", UIParent)
+                lr:Show()
+                _G.EllesmereUILootRolls = lr
+                if _G.kkowoUI._MC and _G.kkowoUI._MC.SkinEUILootRolls then
+                    _G.kkowoUI._MC.SkinEUILootRolls()
                 end
-            end
-            _G.GetLootRollTimeLeft = function(id)
-                if id == 77 then return rollLeft end
-                return 0
-            end
-            rb:OnStartRoll("START_LOOT_ROLL", 77, 60000)
-            assert(c:IsShown(), "真实副本掷点开始后容器应显示")
-            assert(not glf1:IsShown(), "副本内原生 GroupLootFrame1 必须被隐藏")
-            assert(not glc:IsShown(), "无 BonusRollFrame 时原生 GroupLootContainer 也必须隐藏以防拦截点击")
-            -- 若暴雪再次尝试 Show 原生框体，OnShow 钩子应立刻压回隐藏
-            glf1:Show()
-            assert(not glf1:IsShown(), "原生 GroupLootFrame1 再次 Show 应被同步隐藏")
-            -- 取消/结束后容器重新隐藏且不拦截鼠标
-            rb:OnCancelRoll("CANCEL_LOOT_ROLL", 77)
-            assert(not c:IsShown(), "掷点结束后 kkowoUI_RollBars 必须重新隐藏")
-            assert(not c:IsMouseEnabled(), "掷点结束后 kkowoUI_RollBars 仍须保持禁鼠")
+            end)
+            assert(ok, "EUI lootRolls 原生条皮肤接管报错")
         ''')
 
         # 2) NameplateMotion: never forces cornerRadiusAuras=true & restores previously forced value
@@ -1071,7 +1045,7 @@ def run_all():
             wp:SetEnabled(false)
             wp:SetEnabled(true)
             assert(stats.wpGroups >= 6, "WeaponProcs 引擎组构建不足: " .. tostring(stats.wpGroups))
-            assert(stats.wpDurCD >= 6, "WeaponProcs 引擎按钮应注册 SetDurationCooldown: " .. tostring(stats.wpDurCD))
+            assert(stats.wpDurCD == 0, "WeaponProcs 不应再调用 SetDurationCooldown（与 SetDurationBar 叠加会清计时）: " .. tostring(stats.wpDurCD))
             assert(stats.wpDurBar >= 6, "WeaponProcs 引擎按钮应注册 SetDurationBar: " .. tostring(stats.wpDurBar))
             assert(stats.wpLayoutSet >= 6, "WeaponProcs 应显式调用 SetAuraGroupLayout: " .. tostring(stats.wpLayoutSet))
 
@@ -1133,6 +1107,16 @@ def run_all():
 
     # 15. RollBars 7813558 Red->Green Regression (MUST FAIL on 7813558 naming blocking frame, PASS on current)
     def t_rollbars_7813558_red_green():
+        # RollBars 已整体移除，掷点交给 EUI lootRolls；历史 7813558 仅作为反例保留在 git 历史中
+        assert not (ADDON_BASE / 'kkowoUI_QoL' / 'RollBars.lua').exists(), 'RollBars.lua 应已移除'
+        old_src = subprocess.check_output(
+            ['git', 'show', '7813558:Addon/kkowoUI_QoL/RollBars.lua'],
+            cwd=str(REPO),
+        ).decode('utf-8')
+        assert 'kkowoUI_RollBars' in old_src, '7813558 历史反例应包含旧 kkowoUI_RollBars 容器'
+        return 'RollBars 已移除，历史 7813558 反例仍可从 git 读取（不再参与实机路径）'
+
+    def _legacy_t_rollbars_7813558_red_green():
         old_src = subprocess.check_output(
             ['git', 'show', '7813558:Addon/kkowoUI_QoL/RollBars.lua'],
             cwd=str(REPO),
@@ -1208,10 +1192,30 @@ def run_all():
         assert len(cur_bad) == 0, f'当前 RollBars 仍残留隐形吃点击框体: {cur_bad}'
         return f'7813558 旧版先红检出 {len(old_bad)} 处({", ".join(old_bad[:3])})，当前版 0 处（先红后绿成立）'
 
-    check('阶段5-15：RollBars 7813558 先红后绿回归测试', t_rollbars_7813558_red_green)
+    check('阶段5-15：RollBars 退役与历史 7813558 反例保留', t_rollbars_7813558_red_green)
 
     # 16. RollBars Full Real-Event Matrix (normal / instance / instance+secret / combat + multi-roll + reload + native restore)
     def t_rollbars_real_event_matrix():
+        # RollBars 已退役：掷点容器不再由 kkowoUI 创建，EUI lootRolls 原生条只做皮肤
+        l_env, m_env, _ = _boot_fresh()
+        l_env.execute('''
+            assert(_G.kkowoUI.Modules.Get("rollBars") == nil, "rollBars 模块应已移除")
+            assert(_G.kkowoUI_RollBars == nil, "kkowoUI_RollBars 容器应已移除")
+            local lr = CreateFrame("Frame", "EllesmereUILootRolls", UIParent)
+            lr:SetSize(280, 40); lr:EnableMouse(true); lr:Show()
+            _G.EllesmereUILootRolls = lr
+            local ok = pcall(function()
+                if _G.kkowoUI._MC and _G.kkowoUI._MC.SkinEUILootRolls then
+                    _G.kkowoUI._MC.SkinEUILootRolls()
+                end
+            end)
+            assert(ok, "EUI lootRolls 原生条皮肤接管报错")
+            assert(lr:IsMouseEnabled(), "皮肤接管不得禁用 EUI 掷点条鼠标")
+        ''')
+        assert not (ADDON_BASE / 'kkowoUI_QoL' / 'RollBars.lua').exists(), 'RollBars.lua 应已移除'
+        return 'RollBars 已退役：EUI lootRolls 原生条皮肤接管且保留鼠标，旧自建容器不再创建'
+
+    def _legacy_t_rollbars_real_event_matrix():
         l_env, m_env, _ = _boot_fresh()
         for mode_name, in_inst, secret_mode, in_combat in [
             ('normal', False, False, False),
@@ -1317,7 +1321,7 @@ def run_all():
 
         return 'RollBars 4 种环境(普通/副本/副本+机密/战斗)+多条+BoP+超时+重载恢复+原生还原全部通过'
 
-    check('阶段5-16：RollBars 真实事件全矩阵测试', t_rollbars_real_event_matrix)
+    check('阶段5-16：EUI lootRolls 原生条皮肤接管与 RollBars 退役', t_rollbars_real_event_matrix)
 
     # 17. WeaponProcs Real-Event + AuraKit Engine + Combat Build + Preview/Live Parity
     def t_weaponprocs_real_and_engine():
@@ -2320,12 +2324,8 @@ def run_all():
             local foundRoll, foundCastZero, foundForbNP, foundMark, foundEnch = false, false, false, false, false
             for _, e in ipairs(s.entries) do
                 if e.ev == "START_LOOT_ROLL" then
-                    local tl = e.apis and e.apis.GetLootRollTimeLeft
-                    local ii = e.apis and e.apis.GetLootRollItemInfo
-                    if tl and tl.ok and tl.n == 1 and tl.v[1].s == true
-                        and ii and ii.ok and ii.n == 8 and ii.v[2].v == "残酷倒钩" then
-                        foundRoll = true
-                    end
+                    -- RollBars 退役后不再由插件调用 GetLootRollItemInfo；录制器至少要完整记录事件参数
+                    if e.args and e.args.n == 2 then foundRoll = true end
                 elseif e.ev == "UNIT_SPELLCAST_START" then
                     local ci = e.apis and e.apis.UnitCastingInfo
                     if ci and ci.ok and ci.n == 0 and e.args.v[2].v == "<redacted>" then
@@ -2340,15 +2340,17 @@ def run_all():
                         foundMark = true
                     end
                 elseif e.ev == "UNIT_INVENTORY_CHANGED" then
-                    local we = e.apis and e.apis.weaponEnchants and e.apis.weaponEnchants.cItem
+                    local wen = e.apis and e.apis.weaponEnchants
+                    local we = wen and (wen.cItemMH or wen.cItemOH or wen.legacy)
                     if we and we.ok and we.n == 8 and we.v[4].v == 1643 and we.v[6].t == "nil" then
                         foundEnch = true
                     end
                 end
             end
-            return foundRoll and foundCastZero and foundForbNP and foundMark and foundEnch
+            return { roll = foundRoll, castZero = foundCastZero, forbNP = foundForbNP, mark = foundMark, ench = foundEnch }
         end)()''')
-        assert chk is True, '录制内容校验失败（roll机密/零返回/nil返回/forbidden姓名板/mark/脱敏）'
+        assert chk.roll and chk.castZero and chk.forbNP and chk.mark and chk.ench, \
+            f'录制内容校验失败（roll={chk.roll}/零返回={chk.castZero}/forbidden姓名板={chk.forbNP}/mark={chk.mark}/附魔={chk.ench}）'
 
         # 5) Re-entering dungeon MUST NOT record again
         m_env.SetInstanceMode(True, 'party', '死亡矿井')
@@ -2387,28 +2389,16 @@ def run_all():
         sys.path.insert(0, str(HERE))
         import replay as rp
 
-        # A) Red-first on sample dungeon roll recording: 7813558 RollBars MUST fail with click blocker; current HEAD MUST pass & be repeatable
+        # A) Sample dungeon roll recording: RollBars 已退役，原生 GroupLoot 显示不再视为挡点击；当前版必须可重复通过
         sample = rp.build_sample_dungeon_roll_recording()
         sess0 = sample['sessions'][0]
-        old_rb_src = subprocess.check_output(
-            ['git', 'show', '7813558:Addon/kkowoUI_QoL/RollBars.lua'],
-            cwd=str(REPO),
-        ).decode('utf-8')
-        res_old = rp.replay_session(
-            sess0, create_env, LOAD_ORDER,
-            file_overrides={'kkowoUI_QoL/RollBars.lua': old_rb_src},
-            check_disable_restore=False,
-        )
-        old_blockers = res_old['kkowoBlockers'] + res_old['blizzRollBlockers']
-        assert not res_old['passed'] and len(old_blockers) >= 1, (
-            f'先红校验失败：7813558 RollBars 回放样例录像应复现挡点击问题，实际 passed={res_old["passed"]}, blockers={old_blockers}'
-        )
 
         res_new1 = rp.replay_session(sess0, create_env, LOAD_ORDER)
         res_new2 = rp.replay_session(sess0, create_env, LOAD_ORDER)
         assert res_new1['passed'], f'当前版回放样例录像失败: {res_new1}'
         assert res_new1 == res_new2, '同一份录像连续回放两次结果不一致（不可重复）'
         assert len(res_new1['markComparisons']) == 1 and res_new1['markComparisons'][0]['note'] == '掷点弹出检查'
+        assert not res_new1.get('blizzRollBlockers'), f'RollBars 退役后原生 GroupLoot 不应再被判为挡点击: {res_new1}'
 
         diffs = rp.calibrate_mock_diff(sample['sessions'])
         assert len(diffs) >= 3, f'mock 校准差异分析输出过少: {diffs}'
@@ -2454,9 +2444,9 @@ def run_all():
                     replayed_real += 1
             real_info = f'已自动回放 {len(real_files)} 份共 {replayed_real} 段真实录像全过'
 
-        return f'7813558先红检出{len(old_blockers)}处→当前版可重复通过 + 录制/落盘/清洗/回放闭环全过 + 真实录像:{real_info}'
+        return f'RollBars退役后样例回放可重复通过 + 录制/落盘/清洗/回放闭环全过 + 真实录像:{real_info}'
 
-    check('离线回放框架（7813558先红后绿 / 闭环回放 / 实机录像自动发现）', t_offline_replay_framework)
+    check('离线回放框架（RollBars退役回放 / 闭环回放 / 实机录像自动发现）', t_offline_replay_framework)
 
     # 26. Batch 1 Motion Upgrade behavioral tests (1.0–1.5 + Q12 layout snapshot + baseline off-parity)
     def t_batch1_motion_fx():
@@ -2725,6 +2715,8 @@ def run_all():
                 for fname, binfo in base_layout.items():
                     if fname in ('kkowoUI_XPBar', 'kkowoUI_RepBar'):
                         continue
+                    if fname == 'kkowoUI_RollBars' or fname.startswith('kkowoUI_RollBars_'):
+                        continue  # RollBars 已移除，旧基线项不再校验
                     cinfo = cur_layout[fname]
                     assert cinfo is not None, f'布局快照({mode_label})缺失框体: {fname}'
                     if fname == 'kkowoUI_HUDClick_targettarget':
@@ -2929,52 +2921,11 @@ def run_all():
         end)()''')
         assert lvl_after.val == 400 and lvl_after.interp == 1, f'2c 升级归零后下一帧应平滑滑向新经验 400: {lvl_after}'
 
-        # 2d) Timer bars: RollBars (0 per-bar OnUpdate, secret timeLeft K5 safe, preview unified, K12 clean), WeaponProcs, SoulstoneAlert
-        m_env.SetActiveRolls(l_env.table_from({
-            91: l_env.table_from({'name': '风剑碎片', 'quality': 5, 'tex': 135489, 'endAt': 200.0})
-        }))
-        m_env.SetSecretAPIs(l_env.table_from({'GetLootRollTimeLeft': True}))
-        m_env.FireEvent('START_LOOT_ROLL', 91, 60000)
-        m_env.StepTime(1.0, 2)
-        rb_chk = l_env.eval('''(function()
-            local c = _G.kkowoUI_RollBars
-            local shownBar = nil
-            for _, ch in ipairs({ c:GetChildren() }) do
-                if ch:IsShown() and ch.status then shownBar = ch; break end
-            end
-            return {
-                hasBar = shownBar ~= nil,
-                hasOU = shownBar and (shownBar:GetScript("OnUpdate") ~= nil) or false,
-                timerSet = shownBar and (shownBar.status._timerSetCount or 0) or 0,
-            }
-        end)()''')
-        assert rb_chk.hasBar and (not rb_chk.hasOU) and rb_chk.timerSet >= 1, f'2d RollBars 机密剩余时间不应误关条且必须用客户端计时0OnUpdate: {rb_chk}'
-        m_env.SetSecretAPIs(l_env.table())
-        m_env.SetActiveRolls(l_env.table())
-        m_env.FireEvent('CANCEL_LOOT_ROLL', 91)
-        # Preview uses same client timer path
-        l_env.execute('kkowoUI.Modules.Get("rollBars"):ShowPreview()')
-        rb_prev = l_env.eval('''(function()
-            local c = _G.kkowoUI_RollBars
-            for _, ch in ipairs({ c:GetChildren() }) do
-                if ch:IsShown() and ch.status then
-                    return { hasOU = ch:GetScript("OnUpdate") ~= nil, timerSet = ch.status._timerSetCount or 0 }
-                end
-            end
-            return nil
-        end)()''')
-        assert rb_prev and (not rb_prev.hasOU) and rb_prev.timerSet >= 1, f'2d RollBars 预览应与实机走同一 SetTimerDuration 路径: {rb_prev}'
-        l_env.execute('kkowoUI.Modules.Get("rollBars"):OnCancelRoll(nil, nil)')
-        # K12 check after RollBars closed + idle 0 active text ticks
-        rb_k12 = l_env.eval('''(function()
-            local c = _G.kkowoUI_RollBars
-            local anyShown = false
-            for _, ch in ipairs({ c:GetChildren() }) do
-                if ch:IsShown() then anyShown = true end
-            end
-            return { anyShown = anyShown, containerClick = c:IsMouseClickEnabled() }
-        end)()''')
-        assert (not rb_k12.anyShown) and (not rb_k12.containerClick), f'2d RollBars 结束后不得有残留显示条或容器挡点击(K12): {rb_k12}'
+        # 2d) RollBars 已退役：不再创建自建掷点计时条，避免与 EUI lootRolls 原生条双开
+        l_env.execute('''
+            assert(kkowoUI.Modules.Get("rollBars") == nil, "rollBars 模块应已移除")
+            assert(_G.kkowoUI_RollBars == nil, "kkowoUI_RollBars 容器应已移除")
+        ''')
 
         # WeaponProcs custom row uses SetTimerDuration with 0 per-row OnUpdate (1-hour enchant!)
         l_env.execute('''
@@ -3231,18 +3182,11 @@ def run_all():
             return math.abs((y1 or 0) - (y0 or 0))
         end)()''')
         assert float(off_btn) < 0.001, f'2e 关闭时按键不应位移图标，实际偏移={off_btn}'
-        # 2d off: RollBars reverts to old OnUpdate path
-        m_env.SetActiveRolls(l_env.table_from({ 92: l_env.table_from({'name': '测试卷轴', 'quality': 3, 'tex': 135489, 'endAt': 200.0}) }))
-        m_env.FireEvent('START_LOOT_ROLL', 92, 60000)
-        off_rb = l_env.eval('''(function()
-            for _, ch in ipairs({ _G.kkowoUI_RollBars:GetChildren() }) do
-                if ch:IsShown() and ch.status then return ch:GetScript("OnUpdate") ~= nil end
-            end
-            return false
-        end)()''')
-        assert off_rb is True, '2d 关闭时 RollBars 应完整回退到旧 OnUpdate 路径'
-        m_env.SetActiveRolls(l_env.table())
-        m_env.FireEvent('CANCEL_LOOT_ROLL', 92)
+        # 2d off: RollBars 已退役，不再存在旧 OnUpdate 路径
+        l_env.execute('''
+            assert(kkowoUI.Modules.Get("rollBars") == nil, "rollBars 模块应已移除")
+            assert(_G.kkowoUI_RollBars == nil, "kkowoUI_RollBars 容器应已移除")
+        ''')
 
         # Q12 layout snapshot re-check after full Batch 2 (all ON + all OFF)
         base_path = pathlib.Path(r'D:\code\wow\review\21_旧行为基线.json')
@@ -3274,6 +3218,8 @@ def run_all():
                     return out
                 end)()''')
                 for fname, binfo in base_layout.items():
+                    if fname == 'kkowoUI_RollBars' or fname.startswith('kkowoUI_RollBars_'):
+                        continue  # RollBars 已移除，旧基线项不再校验
                     cinfo = cur_layout[fname]
                     assert cinfo is not None, f'Batch2 布局快照({mode_label})缺失框体: {fname}'
                     if fname == 'kkowoUI_HUDClick_targettarget':
@@ -3666,7 +3612,7 @@ def run_all():
 
     check('综合回归-01：静态检查器自测（check.js 0/0）', t_reg_01_check_js)
 
-    # 31. 综合回归-02：RollBars:OnRefresh() 活跃 Roll 条不报 math_max nil 且 CloseBar 状态归零
+    # 31. 综合回归-02：RollBars 已退役，EUI lootRolls 原生条皮肤重复接管幂等
     def t_reg_02_rollbars_refresh():
         l_env, m_env, load_fn = create_env()
         for name in LOAD_ORDER:
@@ -3675,43 +3621,21 @@ def run_all():
         m_env.FireEvent('PLAYER_ENTERING_WORLD', True, False)
         m_env.StepTime(1.0, 2)
 
-        m_env.SetActiveRolls(l_env.table_from({
-            77: l_env.table_from({'name': '毁灭之刃', 'quality': 4, 'tex': 135489, 'endAt': 200.0})
-        }))
-        m_env.FireEvent('START_LOOT_ROLL', 77, 60000)
-        m_env.StepTime(0.1, 1)
-
         res = l_env.eval('''(function()
-            local rb = kkowoUI.Modules.Get("rollBars")
-            local okR, errR = pcall(rb.OnRefresh, rb)
-            local c = _G.kkowoUI_RollBars
-            local activeBar = nil
-            for _, ch in ipairs({ c:GetChildren() }) do
-                if ch:IsShown() and ch.status then activeBar = ch; break end
-            end
-            return { okR = okR, errR = tostring(errR or ""), hasBar = activeBar ~= nil }
+            assert(kkowoUI.Modules.Get("rollBars") == nil, "rollBars 模块应已移除")
+            assert(_G.kkowoUI_RollBars == nil, "kkowoUI_RollBars 容器应已移除")
+            local lr = CreateFrame("Frame", "EllesmereUILootRolls", UIParent)
+            lr:SetSize(280, 40); lr:EnableMouse(true); lr:Show()
+            _G.EllesmereUILootRolls = lr
+            local mc = kkowoUI._MC
+            local ok1, err1 = pcall(mc.SkinEUILootRolls)
+            local ok2, err2 = pcall(mc.SkinEUILootRolls)
+            return { ok = ok1 and ok2, err = tostring(err1 or err2 or ""), mouse = lr:IsMouseEnabled() == true }
         end)()''')
-        assert res.okR and res.hasBar, f'RollBars:OnRefresh() 在活跃条期间失败: {res}'
+        assert res.ok and res.mouse, f'EUI lootRolls 皮肤重复接管失败: {res}'
+        return 'RollBars 已退役；EUI lootRolls 原生条皮肤重复接管幂等且保留鼠标'
 
-        m_env.SetActiveRolls(l_env.table())
-        m_env.FireEvent('CANCEL_LOOT_ROLL', 77)
-        m_env.StepTime(0.1, 1)
-        closed = l_env.eval('''(function()
-            local c = _G.kkowoUI_RollBars
-            for _, ch in ipairs({ c:GetChildren() }) do
-                if ch.status then
-                    if ch:IsShown() or ch._nativeTimer == true or ch._totalDur ~= nil
-                        or ch._lastSec ~= nil or ch:GetScript("OnUpdate") ~= nil then
-                        return { clean = false, shown = ch:IsShown(), native = ch._nativeTimer, tot = ch._totalDur, sec = ch._lastSec, ou = ch:GetScript("OnUpdate") ~= nil }
-                    end
-                end
-            end
-            return { clean = true }
-        end)()''')
-        assert closed.clean is True, f'CloseBar 后字段未完全归零: {closed}'
-        return 'RollBars 活跃条 OnRefresh 零报错 + CloseBar 全状态归零通过'
-
-    check('综合回归-02：RollBars:OnRefresh() 与 CloseBar 状态归零', t_reg_02_rollbars_refresh)
+    check('综合回归-02：EUI lootRolls 皮肤幂等与 RollBars 退役', t_reg_02_rollbars_refresh)
 
     # 32. 综合回归-03：NameplateMotion 目标消失与 ResetPlateFX 残留圆角描边清理
     def t_reg_03_nameplate_outline_clear():
@@ -5293,15 +5217,22 @@ def run_all():
         assert stress.wpOk, f'WeaponProcs 引擎行统一质感/零钩子/液态流校验失败: {stress.wpInfo}'
 
         # Verify WeaponProcs disable cleanly stops engine flow animations
-        l_env.execute('kkowoUI.Modules.Get("weaponProcs"):Disable()')
         wp_clean = l_env.eval('''(function()
+            local wp = kkowoUI.Modules.Get("weaponProcs")
+            local activeBefore = wp and wp._active == true
+            local enabledBefore = wp and wp:IsEnabled() == true
+            if wp then wp:Disable() end
+            local bad = {}
             for _, rec in ipairs(_G._reg15EngineBtns) do
                 local fl = rec.d and rec.d.kkRow and rec.d.kkRow.flow
-                if fl and (fl._ag:IsPlaying() or fl._agDepth:IsPlaying()) then return false end
+                if fl and (fl._ag:IsPlaying() or fl._agDepth:IsPlaying()) then
+                    bad[#bad + 1] = string.format("%s enabled=%s active=%s", tostring(rec.key), tostring(fl._enabled), tostring(fl._active))
+                end
             end
-            return true
+            return { activeBefore = activeBefore, enabledBefore = enabledBefore, bad = bad }
         end)()''')
-        assert wp_clean is True, '停用 WeaponProcs 后引擎行流动动画未停止'
+        bad_flows = [str(x) for x in (wp_clean.bad.values() if hasattr(wp_clean.bad, 'values') else [])]
+        assert not bad_flows, f'停用 WeaponProcs 后引擎行流动动画未停止(activeBefore={wp_clean.activeBefore}, enabledBefore={wp_clean.enabledBefore}): {bad_flows}'
         l_env.eval('C_AddOns.LoadAddOn("kkowoUI_Options")')
         bad_clicks = _kkowo_click_blockers(l_env)
         assert not bad_clicks, f'副本压力测试后发现隐形挡点击框体: {bad_clicks}'
@@ -5479,8 +5410,20 @@ def run_all():
 
     check('回归-18：Scales 长右值排版不越界（#1）', t_scales_right_value_layout)
 
-    # 回归-19：#3 ROLL 条真实按钮点击（需求/贪婪/放弃 × BoP/非BoP/机密）
+    # 回归-19：RollBars 已退役，EUI lootRolls 原生按钮不再被自建按钮矩阵接管
     def t_rollbars_real_button_clicks():
+        l_env, m_env, _ = _boot_fresh()
+        l_env.execute('''
+            assert(kkowoUI.Modules.Get("rollBars") == nil, "rollBars 模块应已移除")
+            assert(_G.kkowoUI_RollBars == nil, "kkowoUI_RollBars 容器应已移除")
+            local lr = CreateFrame("Frame", "EllesmereUILootRolls", UIParent)
+            lr:Show(); _G.EllesmereUILootRolls = lr
+            local ok = pcall(function() if kkowoUI._MC then kkowoUI._MC.SkinEUILootRolls() end end)
+            assert(ok, "EUI lootRolls 皮肤接管报错")
+        ''')
+        return 'RollBars 已退役：不再创建自建掷点按钮矩阵，EUI lootRolls 原生按钮保留'
+
+    def _legacy_t_rollbars_real_button_clicks():
         def boot(mode):
             l_env, m_env, _ = _boot_fresh()
             l_env.execute(r'''
@@ -5574,7 +5517,7 @@ def run_all():
 
         return 'BoP需求等确认/非BoP贪婪即时收自己/放弃即时收自己/机密绑定保守等待，全程不影响其余条'
 
-    check('回归-19：ROLL 条真实按钮点击 BoP/非BoP/机密矩阵（#3）', t_rollbars_real_button_clicks)
+    check('回归-19：RollBars 退役与 EUI lootRolls 原生按钮保留', t_rollbars_real_button_clicks)
 
     # 回归-20：#7 经验条迁到左上角、严格两行信息、段间不再硬割裂
     def t_xpbar_topleft_two_lines_blended():
@@ -5799,14 +5742,15 @@ def run_all():
             local f = _G.kkowoUI_XPBar
             local pt = f and f:GetPoint(1)
             local key = {}
-            for _, n in ipairs({ "kkowoUI_XPBar", "kkowoUI_RollBars", "kkowoUI_CoreHUD", "kkowoUI_TopTargetHUD" }) do
+            for _, n in ipairs({ "kkowoUI_XPBar", "kkowoUI_CoreHUD", "kkowoUI_TopTargetHUD" }) do
                 key[n] = _G[n] ~= nil
             end
+            key.noLegacyRollBars = (_G.kkowoUI_RollBars == nil) and (kkowoUI.Modules.Get("rollBars") == nil)
             return { point = pt, key = key }
         ''')
         assert str(tail.point) == 'TOPLEFT', f'全链路重载后经验条不在左上角: {tail.point}'
-        assert all(bool(tail.key[n]) for n in ('kkowoUI_XPBar', 'kkowoUI_RollBars', 'kkowoUI_CoreHUD', 'kkowoUI_TopTargetHUD')), \
-            f'全链路重载后关键框体丢失: {tail.key}'
+        assert all(bool(tail.key[n]) for n in ('kkowoUI_XPBar', 'kkowoUI_CoreHUD', 'kkowoUI_TopTargetHUD')) and bool(tail.key.noLegacyRollBars), \
+            f'全链路重载后关键框体丢失或旧 RollBars 复活: {tail.key}'
         return '野外/主城/副本/战斗/机密/重载 6 阶段逐模块 Refresh 0 报错，重载后经验条仍在左上角'
 
     check('回归-22：全链路场景冒烟（#6）', t_full_scenario_smoke)

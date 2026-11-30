@@ -292,6 +292,50 @@ function FieldLog.Mark(text)
     FieldLog.Note("mark", text or "")
 end
 
+-- 战斗日志（CLEU）专用记录接口。
+-- 参数顺序固定为：subEvent, sourceGUID, destGUID, spellId, spellName, amount, critical。
+-- 供 WeaponProcs 等模块在实机 /combatlog 抓包时核对无限服的真实法术 ID / GUID / 伤害。
+-- 所有字段都先经 CleanLogText（机密值 -> "<secret>"），不会把 secret 写进 SavedVariables。
+function FieldLog.CombatLog(subEvent, sourceGUID, destGUID, spellId, spellName, amount, critical)
+    local data = {
+        sub  = CleanLogText(subEvent, 32),
+        src  = CleanLogText(sourceGUID, 64),
+        dst  = CleanLogText(destGUID, 64),
+        id   = CleanLogText(spellId, 24),
+        name = CleanLogText(spellName, 80),
+        amt  = CleanLogText(amount, 24),
+        crit = CleanLogText(critical, 8),
+    }
+    local msg = (data.sub or "?") .. " " .. (data.name or "-")
+    if data.amt then msg = msg .. " amt=" .. data.amt end
+    if data.crit then msg = msg .. " crit=" .. data.crit end
+    FieldLog.Note("cleu", msg, data)
+end
+
+function FieldLog.DumpCLEU(count)
+    local db = EnsureDB()
+    local list = type(db.fieldLog) == "table" and db.fieldLog or nil
+    if not list or #list == 0 then
+        F.Print("战斗日志记录为空。")
+        return
+    end
+    local n = math_min(count or 20, #list)
+    F.Print("—— 最近 " .. n .. " 条战斗日志记录 ——")
+    local shown = 0
+    for i = #list, 1, -1 do
+        local e = list[i]
+        if e and e.k == "cleu" then
+            local d = e.d or {}
+            F.Print(string.format("%s %s src=%s dst=%s id=%s name=%s amt=%s crit=%s",
+                tostring(e.t or "?"), tostring(d.sub or "?"), tostring(d.src or "-"), tostring(d.dst or "-"),
+                tostring(d.id or "-"), tostring(d.name or "-"), tostring(d.amt or "-"), tostring(d.crit or "-")))
+            shown = shown + 1
+            if shown >= n then break end
+        end
+    end
+    if shown == 0 then F.Print("（没有 CLEU 记录；先打一只怪触发武器特效）") end
+end
+
 -- 仅取物品名；副本内可能返回机密值，读不到就留空，绝不影响掷点。
 local function SafeRollItemName(rollID)
     if type(rollID) == "nil" or F.IsSecret(rollID) then return nil end
@@ -1463,6 +1507,8 @@ function REC.HandleSlash(rest)
     elseif sub == "log" or sub == "fieldlog" then
         if arg == "dump" or arg == "tail" then
             FieldLog.Dump(30)
+        elseif arg == "cleu" or arg == "combat" then
+            FieldLog.DumpCLEU(30)
         elseif arg and arg ~= "" then
             FieldLog.Mark(arg)
             F.Print("已记录现场日志标记。")
@@ -1472,7 +1518,7 @@ function REC.HandleSlash(rest)
     elseif sub == "status" or sub == "" then
         REC.PrintStatus()
     else
-        F.Print("用法：/kk rec [on|off|status|clear|mark <备注>|log [dump|<备注>]]")
+        F.Print("用法：/kk rec [on|off|status|clear|mark <备注>|log [dump|cleu|<备注>]]")
     end
 end
 
