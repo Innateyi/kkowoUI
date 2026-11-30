@@ -1522,20 +1522,22 @@ local function SkinPopupButton(btn, active)
         local nt = btn:GetNormalTexture()
         if nt and not F.IsForbiddenFrame(nt) and nt.SetAlpha then pcall(nt.SetAlpha, nt, 0) end
     end
+    local btnLvl = F.PlainNumber(btn.GetFrameLevel and btn:GetFrameLevel(), 1) or 1
     if not sk then
         sk = CreateFrame("Frame", nil, btn)
         sk:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
         sk:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
-        local btnLvl = F.PlainNumber(btn.GetFrameLevel and btn:GetFrameLevel(), 1) or 1
         sk:SetFrameLevel(math_max(0, btnLvl - 1))
         sk:EnableMouse(false)
         local bg = sk:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
         bg:SetColorTexture(0.11, 0.13, 0.18, 0.88)
         ST.MaskTexture(sk, bg, 5)
-        ST.ApplyRoundedBorder(sk, 5, 0.28, 0.34, 0.44, 0.78, 3)
+        ST.ApplyRoundedBorder(sk, 5, 0.28, 0.34, 0.44, 0.78, 1)
         sk._bg = bg
         popupSkins[btn] = sk
+    else
+        sk:SetFrameLevel(math_max(0, btnLvl - 1))
     end
     sk:Show()
     if not popupBtnHooked[btn] and btn.HookScript then
@@ -1591,20 +1593,22 @@ local function ApplyPopupGlass(frame, active, btns)
             end
         end
     end
+    local frLvl = F.PlainNumber(frame.GetFrameLevel and frame:GetFrameLevel(), 1) or 1
     if not ov then
         ov = CreateFrame("Frame", nil, frame)
         ov:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -2)
         ov:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
-        local frLvl = F.PlainNumber(frame.GetFrameLevel and frame:GetFrameLevel(), 1) or 1
         ov:SetFrameLevel(math_max(0, frLvl - 1))
         ov:EnableMouse(false)
         local bg = ov:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
         bg:SetColorTexture(0.05, 0.06, 0.09, 0.84)
         ST.MaskTexture(ov, bg, 8)
-        ST.ApplyRoundedBorder(ov, 8, 0.28, 0.34, 0.44, 0.80, 4)
+        ST.ApplyRoundedBorder(ov, 8, 0.28, 0.34, 0.44, 0.80, 1)
         ov._bg = bg
         popupSkins[frame] = ov
+    else
+        ov:SetFrameLevel(math_max(0, frLvl - 1))
     end
     ov:Show()
     if btns then

@@ -2361,6 +2361,239 @@ process.stdout.write(JSON.stringify(res));
 
     check('审计回归-29：/kktest orb 打断清弧与 3.6s 自动还原防持续闪烁', test_29_kktest_orb_no_lingering_blink)
 
+    # 30. Beast Training (Enum.TrainerType.Pet): ZERO taint calls to ClassTrainerFrame_Update / FilterDropdown / ScrollToBegin + guaranteed available/used/unavailable refresh on 1st open & UNIT_PET
+    def test_30_beast_training_zero_taint_and_one_open_refresh():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function(mock)
+            local filters = { available = true, used = false, unavailable = false }
+            local filterLog = {}
+            local taintCalls = { frameUpdate = 0, ctfUpdate = 0, ddUpdate = 0, scrollToBegin = 0 }
+            local rows = {
+                { "爪击（等级 3）", "available" },
+                { "低吼（等级 2）", "used" },
+                { "潜伏（等级 1）", "unavailable" },
+            }
+            local function visibleRows()
+                local out = {}
+                for _, r in ipairs(rows) do
+                    if filters[r[2]] then out[#out + 1] = r end
+                end
+                return out
+            end
+
+            local origEnum = _G.Enum
+            _G.Enum = _G.Enum or {}
+            _G.Enum.TrainerType = { Class = 0, Tradeskills = 1, Pet = 2 }
+            _G.C_Trainer = { GetTrainerType = function() return _G.Enum.TrainerType.Pet end }
+            _G.GetTrainerServiceTypeFilter = function(k) return filters[k] end
+            _G.SetTrainerServiceTypeFilter = function(k, v)
+                filters[k] = v == true
+                filterLog[#filterLog + 1] = k .. "=" .. tostring(v == true)
+            end
+            _G.GetNumTrainerServices = function() return #visibleRows() end
+            _G.GetTrainerServiceInfo = function(i)
+                local r = visibleRows()[i]
+                if not r then return nil end
+                return r[1], r[2]
+            end
+            _G.ClassTrainerFrame_Update = function()
+                taintCalls.frameUpdate = taintCalls.frameUpdate + 1
+            end
+
+            local ctf = CreateFrame("Frame", "ClassTrainerFrame", UIParent)
+            ctf.Update = function() taintCalls.ctfUpdate = taintCalls.ctfUpdate + 1 end
+            ctf.FilterDropdown = CreateFrame("Frame", nil, ctf)
+            ctf.FilterDropdown.Update = function() taintCalls.ddUpdate = taintCalls.ddUpdate + 1 end
+            ctf.ScrollBox = CreateFrame("Frame", nil, ctf)
+            ctf.ScrollBox.ForEachFrame = function(self, cb) end
+            ctf.ScrollBox.Update = function() end
+            ctf.ScrollBox.ScrollToBegin = function() taintCalls.scrollToBegin = taintCalls.scrollToBegin + 1 end
+            ctf:Show()
+
+            -- 1st open of Beast Training (even while UnitExists("npc") is true, C_Trainer.GetTrainerType() == Pet must detect it!)
+            mock.SetUnit("npc", { exists = true, name = "兽栏管理员" })
+            mock.FireEvent("ADDON_LOADED", "Blizzard_TrainerUI")
+            mock.FireEvent("TRAINER_SHOW")
+            mock.AdvanceTime(0.02)
+            local sawAvailFalse = false
+            local sawUsedTrue = false
+            for _, entry in ipairs(filterLog) do
+                if entry == "available=false" then sawAvailFalse = true end
+                if entry == "used=true" then sawUsedTrue = true end
+            end
+            -- Advance past 0.10s phase 2 + 0.12s verify
+            mock.AdvanceTime(0.15)
+            mock.AdvanceTime(0.15)
+            local afterOpenFilters = { a = filters.available, u = filters.used, x = filters.unavailable }
+
+            -- Switch/summon pet while Beast Training stays open -> must trigger a fresh refresh cycle
+            local logCountBeforePet = #filterLog
+            mock.AdvanceTime(0.30)
+            mock.FireEvent("UNIT_PET", "player")
+            mock.AdvanceTime(0.02)
+            mock.AdvanceTime(0.15)
+            local petTriggeredCycle = #filterLog > logCountBeforePet and filters.available == true and filters.used == false and filters.unavailable == false
+
+            -- User clicks FilterDropdown -> addon must immediately hands-off
+            local ddDown = ctf.FilterDropdown:GetScript("OnMouseDown")
+            if ddDown then ddDown(ctf.FilterDropdown) end
+            filters.used = true
+            local logCountAfterTouch = #filterLog
+            mock.FireEvent("TRAINER_UPDATE")
+            mock.AdvanceTime(0.20)
+            local respectedUser = (#filterLog == logCountAfterTouch) and (filters.used == true)
+
+            ctf:Hide()
+            mock.FireEvent("TRAINER_CLOSED")
+            _G.Enum = origEnum
+            return {
+                taintSum = taintCalls.frameUpdate + taintCalls.ctfUpdate + taintCalls.ddUpdate + taintCalls.scrollToBegin,
+                sawAvailFalse = sawAvailFalse,
+                sawUsedTrue = sawUsedTrue,
+                afterA = afterOpenFilters.a,
+                afterU = afterOpenFilters.u,
+                afterX = afterOpenFilters.x,
+                petTriggeredCycle = petTriggeredCycle,
+                respectedUser = respectedUser,
+            }
+        end''')(mock)
+        assert int(res.taintSum) == 0, f'训练师过滤直接调用暴雪 UI 更新函数会导致 BuyTrainerService 污染: {dict(res)}'
+        assert res.sawAvailFalse is True and res.sawUsedTrue is True, \
+            f'训练野兽首开未执行 available=false/used=true 强制重算翻转: {dict(res)}'
+        assert res.afterA is True and res.afterU is False and res.afterX is False, \
+            f'训练野兽翻转后未恢复目标过滤位: {dict(res)}'
+        assert res.petTriggeredCycle is True, f'开窗期间 UNIT_PET 切换/召唤宠物未触发刷新: {dict(res)}'
+        assert res.respectedUser is True, f'玩家手动点开过滤器后未立即放手: {dict(res)}'
+        return '训练野兽零直接调暴雪UI(0 BuyTrainerService污染) + Pet枚举精准识别 + 首开available/used双翻转 + UNIT_PET实时刷新 + 手动过滤器让权全部通过'
+
+    check('审计回归-30：训练野兽 BuyTrainerService 零污染与首开/切宠刷新链路', test_30_beast_training_zero_taint_and_one_open_refresh)
+
+    # 31. GameMenuFrame Zero-Taint Quit Confirmation + ForeverFishing GUID-with-spec share scrubbing
+    def test_31_game_menu_quit_confirm_and_share_scrub():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function(mock)
+            local efm = kkowoUI.Modules.Get("extraFrameMover")
+            local gm = CreateFrame("Frame", "GameMenuFrame", UIParent)
+            local optBtn = CreateFrame("Button", nil, gm)
+            optBtn:SetText("选项")
+            optBtn:Show()
+            local quitBtn = CreateFrame("Button", nil, gm)
+            quitBtn:SetText("退出游戏")
+            quitBtn:Show()
+            local poolList = { optBtn, quitBtn }
+            gm.buttonPool = {
+                EnumerateActive = function()
+                    local i = 0
+                    return function()
+                        i = i + 1
+                        return poolList[i]
+                    end
+                end,
+            }
+            gm.InitButtons = function() end
+            gm.Layout = function() end
+
+            local popupCalls = {}
+            local closedHandles = 0
+            local origShow = _G.EllesmereUI.ShowConfirmPopup
+            local origClose = _G.EllesmereUI.CloseConfirmPopup
+            _G.EllesmereUI.ShowConfirmPopup = function(self, opts)
+                local h = { id = #popupCalls + 1 }
+                popupCalls[#popupCalls + 1] = { opts = opts, handle = h }
+                return h
+            end
+            _G.EllesmereUI.CloseConfirmPopup = function(self, h)
+                if h then closedHandles = closedHandles + 1 end
+            end
+
+            _G.EXIT_GAME = "退出游戏"
+            gm:Show()
+            efm:OnDisable()
+            efm:OnEnable()
+            gm:Layout()
+
+            local ov = _G.kkowoUI_GameMenuQuitOverlay
+            local ovShownOOC = ov ~= nil and ov:IsShown()
+
+            -- Click quit overlay -> must open EUI confirm popup targeting quitBtn via secure confirmClick
+            local onClick = ov and ov:GetScript("OnClick")
+            if onClick then onClick(ov) end
+            local openedPopup = #popupCalls == 1
+            local opts1 = openedPopup and popupCalls[1].opts or nil
+            local targetsQuitBtn = opts1 ~= nil and opts1.confirmClick == quitBtn
+            local gateTrueOOC = opts1 ~= nil and type(opts1.confirmGate) == "function" and opts1.confirmGate() == true
+
+            -- Entering combat MUST hide overlay, close popup, and flip confirmGate false
+            mock.SetInCombat(true)
+            mock.FireEvent("PLAYER_REGEN_DISABLED")
+            local ovHiddenCombat = ov ~= nil and (not ov:IsShown())
+            local closedOnCombat = closedHandles >= 1
+            local gateFalseCombat = opts1 ~= nil and opts1.confirmGate() == false
+
+            -- Leaving combat with GameMenuFrame still shown restores overlay
+            mock.SetInCombat(false)
+            mock.FireEvent("PLAYER_REGEN_ENABLED")
+            local ovRestoredAfterCombat = ov ~= nil and ov:IsShown()
+
+            -- Disabling confirmQuit toggle hides overlay immediately
+            efm:GetDB().confirmQuit = false
+            efm.SyncQuitConfirmOverlay()
+            local ovHiddenWhenDisabled = ov ~= nil and (not ov:IsShown())
+            efm:GetDB().confirmQuit = true
+            efm.SyncQuitConfirmOverlay()
+
+            -- Hiding GameMenuFrame hides overlay
+            gm:Hide()
+            local ovHiddenOnMenuHide = ov ~= nil and (not ov:IsShown())
+
+            _G.EllesmereUI.ShowConfirmPopup = origShow
+            _G.EllesmereUI.CloseConfirmPopup = origClose
+            return {
+                ovShownOOC = ovShownOOC,
+                openedPopup = openedPopup,
+                targetsQuitBtn = targetsQuitBtn,
+                gateTrueOOC = gateTrueOOC,
+                ovHiddenCombat = ovHiddenCombat,
+                closedOnCombat = closedOnCombat,
+                gateFalseCombat = gateFalseCombat,
+                ovRestoredAfterCombat = ovRestoredAfterCombat,
+                ovHiddenWhenDisabled = ovHiddenWhenDisabled,
+                ovHiddenOnMenuHide = ovHiddenOnMenuHide,
+            }
+        end''')(mock)
+        for k, v in dict(res).items():
+            assert v is True, f'退出游戏确认框断言 {k} 失败: {dict(res)}'
+
+        # Verify prepare_share_wtf scrubs ForeverFishingDB Player GUID:spec keys & personal history (when local tool exists)
+        import importlib.util
+        psw_path = REPO / 'Tools' / 'prepare_share_wtf.py'
+        if psw_path.is_file():
+            spec = importlib.util.spec_from_file_location('psw_audit31', str(psw_path))
+            psw = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(psw)
+            sample_ff = '''
+ForeverFishingDB = {
+    ["toolsScale"] = 0.65,
+    ["normalWeaponsBySpec"] = {
+        ["Player-6953-1D28DF2E:1"] = { [16] = { ["id"] = 0 } },
+    },
+    ["lifetime"] = { ["casts"] = 41 },
+    ["journal"] = { [6289] = { ["count"] = 9 } },
+}
+'''
+            tops = psw.parse_sv(sample_ff)
+            scrub = psw.Scrubber({'测试角色'})
+            for name, val in tops:
+                scrub.scrub(val, name)
+            out_ff = psw.write_sv(tops)
+            assert 'Player-6953-1D28DF2E' not in out_ff, 'ForeverFishingDB 带 :1 后缀的角色 GUID 未脱敏'
+            assert '["lifetime"]' not in out_ff, 'ForeverFishingDB.lifetime 未剔除'
+            assert '["toolsScale"] = 0.65' in out_ff, 'ForeverFishingDB 界面缩放配置被误删'
+            assert psw.GUID_RE.match('Player-6953-1D28DF2E:1') is not None, 'GUID_RE 未匹配带天赋后缀的 Player GUID'
+        return '退出游戏零污染确认框(脱战拦截/secure confirmClick/战斗立即隐退/开关即时生效) + ForeverFishing GUID:spec 脱敏全部通过'
+
+    check('审计回归-31：ESC 退出游戏二次确认与分享脱敏 ForeverFishing GUID 回归', test_31_game_menu_quit_confirm_and_share_scrub)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

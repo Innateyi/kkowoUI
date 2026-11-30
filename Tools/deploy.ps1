@@ -91,8 +91,15 @@ foreach ($pkg in $pkgDirs) {
 
 # ---------- 2b) 配套外置插件同步（ForeverFishing + OpenMap）与过期 163UI_Info 归档 ----------
 $otherRoot = Join-Path (Split-Path -Parent $root) 'other-plugins'
+$ffSrc = Join-Path $otherRoot 'ForeverFishing-0.9.264\ForeverFishing'
+if (Test-Path -LiteralPath $otherRoot) {
+    $ffCand = @(Get-ChildItem -LiteralPath $otherRoot -Directory -Filter 'ForeverFishing-*' | Sort-Object Name -Descending | Select-Object -First 1)
+    if ($ffCand.Count -gt 0 -and (Test-Path -LiteralPath (Join-Path $ffCand[0].FullName 'ForeverFishing'))) {
+        $ffSrc = Join-Path $ffCand[0].FullName 'ForeverFishing'
+    }
+}
 $companionMap = @(
-    @{ Name = 'ForeverFishing'; Src = (Join-Path $otherRoot 'ForeverFishing-0.9.264\ForeverFishing'); ExcludeFiles = @(); ExcludeDirs = @() },
+    @{ Name = 'ForeverFishing'; Src = $ffSrc; ExcludeFiles = @(); ExcludeDirs = @() },
     @{
         Name = 'OpenMap'
         Src = (Join-Path $otherRoot 'OpenMap\OpenMap')
@@ -138,6 +145,29 @@ if (Test-Path -LiteralPath $stale163) {
     Ensure-Dir (Join-Path $bk 'AddOns')
     Move-Item -LiteralPath $stale163 -Destination (Join-Path $bk 'AddOns\163UI_Info')
     Write-Host "已归档过期插件：163UI_Info -> $bk\AddOns\163UI_Info" -ForegroundColor Cyan
+}
+
+# ---------- 2c) 同步 3D 头顶团队标记图集（Interface\TargetingFrame\UI-RaidTargetingIcons.blp） ----------
+$raidAtlasSrc = Join-Path $addonBase 'kkowoUI_Media\Media\MarkBar\UI-RaidTargetingIcons.blp'
+if (Test-Path -LiteralPath $raidAtlasSrc) {
+    $ifaceRoot = Split-Path -Parent $AddOns
+    $tfDir = Join-Path $ifaceRoot 'TargetingFrame'
+    $raidAtlasDst = Join-Path $tfDir 'UI-RaidTargetingIcons.blp'
+    $needCopyAtlas = -not (Test-Path -LiteralPath $raidAtlasDst)
+    if (-not $needCopyAtlas) {
+        $hSrc = (Get-FileHash -LiteralPath $raidAtlasSrc -Algorithm SHA256).Hash
+        $hDst = (Get-FileHash -LiteralPath $raidAtlasDst -Algorithm SHA256).Hash
+        $needCopyAtlas = ($hSrc -ne $hDst)
+    }
+    if ($needCopyAtlas) {
+        if (Test-Path -LiteralPath $raidAtlasDst) {
+            Ensure-Dir (Join-Path $bk 'TargetingFrame')
+            Move-Item -LiteralPath $raidAtlasDst -Destination (Join-Path $bk 'TargetingFrame\UI-RaidTargetingIcons.blp')
+        }
+        Ensure-Dir $tfDir
+        Copy-Item -LiteralPath $raidAtlasSrc -Destination $raidAtlasDst
+        Write-Host "已同步 3D 团队标记图集：$raidAtlasDst" -ForegroundColor Green
+    }
 }
 
 # ---------- 3) 存档与 AddOns.txt 改名迁移 ----------

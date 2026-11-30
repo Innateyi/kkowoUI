@@ -1999,10 +1999,17 @@ local function EnsureFallbackRoundMask(tip)
     end
     local radius = GetPrettyRoundRadius()
     for _, reg in ipairs({ tip:GetRegions() }) do
-        if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" then
-            local layer = reg.GetDrawLayer and F.PlainString(reg:GetDrawLayer(), nil) or nil
-            if layer == "BACKGROUND" or layer == "BORDER" then
-                ST.MaskTexture(tip, reg, radius)
+        if reg and not F.IsForbiddenFrame(reg) and reg.GetObjectType then
+            local okOT, ot = pcall(reg.GetObjectType, reg)
+            if okOT and (not F.IsSecret(ot)) and ot == "Texture" then
+                local okL, rawL = false, nil
+                if reg.GetDrawLayer then
+                    okL, rawL = pcall(reg.GetDrawLayer, reg)
+                end
+                local layer = okL and F.PlainString(rawL, nil) or nil
+                if layer == "BACKGROUND" or layer == "BORDER" then
+                    ST.MaskTexture(tip, reg, radius)
+                end
             end
         end
     end

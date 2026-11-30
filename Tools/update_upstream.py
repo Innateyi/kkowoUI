@@ -563,6 +563,8 @@ def cmd_purge_dead(dry_run=False):
 def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if hasattr(sys.stderr, 'reconfigure'):
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     ap = argparse.ArgumentParser(description='kkowoUI 受控上游插件更新管家')
     ap.add_argument('--check', action='store_true', help='只读检查本地与 GitHub 最新版本')
     ap.add_argument('--fetch', action='store_true', help='下载新版 zip 并生成 Diff 对比报告')

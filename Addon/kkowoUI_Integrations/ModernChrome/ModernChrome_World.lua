@@ -34,65 +34,77 @@ local trainerUserTouchedGen = 0
 local trainerAttemptsForGen = 0
 local trainerCyclingGen = 0
 local trainerSessionActive = false
+local trainerSessionStartedAt = 0
 local applyingTrainerFilter = false
 local polishTrainerQueued = false
 
 local function FixTrainerRowLayout(row)
     if not (row and mod._active) then return end
-    if row.IsForbidden and row:IsForbidden() then return end
+    if F.IsForbiddenFrame(row) then return end
 
     local nameFS = row.name
     local subFS = row.subText
     local icon = row.icon
     local money = row.money
     local rightBadge = nil
-    if money and money.IsShown and money:IsShown() then
+    if F.SafeIsShown(money) then
         rightBadge = money
-    elseif row.cost and row.cost.IsShown and row.cost:IsShown() then
+    elseif F.SafeIsShown(row.cost) then
         rightBadge = row.cost
     end
 
     -- 统一技能名、等级后缀（「（等级 X）」）与训练点数的字体与字号（避免 EUI 仅换 row.name 字体导致大小不齐）
     local fontFace = F.Theme.GetFont()
     local topSize, topFlags = 13, ""
-    if nameFS and nameFS.GetFont then
+    if nameFS and not F.IsForbiddenFrame(nameFS) and nameFS.GetFont then
         local okF, fPath, fSize, fFlags = pcall(nameFS.GetFont, nameFS)
         if okF then
-            if type(fPath) == "string" and fPath ~= "" and (not fontFace or fontFace == "") then
-                fontFace = fPath
+            local plainFace = F.PlainString(fPath, nil)
+            if plainFace and plainFace ~= "" and (not fontFace or fontFace == "") then
+                fontFace = plainFace
             end
             local parsed = F.PlainNumber(fSize, nil)
             if parsed and parsed >= 10 and parsed <= 18 then
                 topSize = math_floor(parsed + 0.5)
             end
-            if type(fFlags) == "string" then
-                topFlags = fFlags
+            local plainFlags = F.PlainString(fFlags, nil)
+            if plainFlags then
+                topFlags = plainFlags
             end
         end
     end
     if fontFace and fontFace ~= "" then
-        if nameFS and nameFS.SetFont then
+        if nameFS and not F.IsForbiddenFrame(nameFS) and nameFS.SetFont then
             pcall(nameFS.SetFont, nameFS, fontFace, topSize, topFlags)
         end
         if row.GetRegions then
-            for _, reg in ipairs({ row:GetRegions() }) do
-                if reg and reg ~= subFS and reg ~= nameFS
-                    and reg.GetObjectType and reg:GetObjectType() == "FontString"
-                    and reg.SetFont then
-                    pcall(reg.SetFont, reg, fontFace, topSize, topFlags)
+            local okR, regs = pcall(function() return { row:GetRegions() } end)
+            if okR and type(regs) == "table" then
+                for _, reg in ipairs(regs) do
+                    if reg and reg ~= subFS and reg ~= nameFS and not F.IsForbiddenFrame(reg)
+                        and reg.GetObjectType and reg.SetFont then
+                        local okOT, ot = pcall(reg.GetObjectType, reg)
+                        if okOT and (not F.IsSecret(ot)) and ot == "FontString" then
+                            pcall(reg.SetFont, reg, fontFace, topSize, topFlags)
+                        end
+                    end
                 end
             end
         end
     end
 
     -- 价格框 / 训练点数对齐至行右上角，给下方需求文字腾出整行宽度
-    if rightBadge and rightBadge.ClearAllPoints then
+    if rightBadge and not F.IsForbiddenFrame(rightBadge) and rightBadge.ClearAllPoints then
         pcall(rightBadge.ClearAllPoints, rightBadge)
         pcall(rightBadge.SetPoint, rightBadge, "TOPRIGHT", row, "TOPRIGHT", -6, -5)
     end
 
-    if subFS and subFS.ClearAllPoints then
-        local face = (fontFace and fontFace ~= "") and fontFace or (subFS.GetFont and subFS:GetFont())
+    if subFS and not F.IsForbiddenFrame(subFS) and subFS.ClearAllPoints then
+        local face = (fontFace and fontFace ~= "") and fontFace or nil
+        if not face and subFS.GetFont then
+            local okSF, sfPath = pcall(subFS.GetFont, subFS)
+            face = okSF and F.PlainString(sfPath, nil) or nil
+        end
         if face and face ~= "" then
             pcall(subFS.SetFont, subFS, face, 11, "")
         end
@@ -101,9 +113,9 @@ local function FixTrainerRowLayout(row)
         if subFS.SetWordWrap then pcall(subFS.SetWordWrap, subFS, false) end
         if subFS.SetMaxLines then pcall(subFS.SetMaxLines, subFS, 1) end
         pcall(subFS.ClearAllPoints, subFS)
-        if icon then
+        if icon and not F.IsForbiddenFrame(icon) then
             pcall(subFS.SetPoint, subFS, "TOPLEFT", icon, "TOPRIGHT", 8, -22)
-        elseif nameFS then
+        elseif nameFS and not F.IsForbiddenFrame(nameFS) then
             pcall(subFS.SetPoint, subFS, "TOPLEFT", nameFS, "BOTTOMLEFT", 0, -4)
         else
             pcall(subFS.SetPoint, subFS, "TOPLEFT", row, "TOPLEFT", 46, -22)
@@ -115,7 +127,7 @@ end
 
 local function PolishTrainerRows()
     local ctf = _G.ClassTrainerFrame
-    if not (ctf and ctf:IsShown() and ctf.ScrollBox and ctf.ScrollBox.ForEachFrame) then return end
+    if not (F.SafeIsShown(ctf) and ctf.ScrollBox and ctf.ScrollBox.ForEachFrame) then return end
     pcall(ctf.ScrollBox.ForEachFrame, ctf.ScrollBox, FixTrainerRowLayout)
 end
 
@@ -131,6 +143,7 @@ local function QueuePolishTrainerRows()
 end
 
 local function IsFilterFlagOn(v)
+    if F.IsSecret(v) then return false end
     return v == true or v == 1
 end
 
@@ -138,14 +151,17 @@ local function ExtractServiceCategory(i)
     if not _G.GetTrainerServiceInfo then return nil end
     local ok, _, r2, r3, r4 = pcall(_G.GetTrainerServiceInfo, i)
     if not ok then return nil end
-    if r2 == "available" or r2 == "unavailable" or r2 == "used" then
-        return r2
+    local s2 = F.PlainString(r2, nil)
+    if s2 == "available" or s2 == "unavailable" or s2 == "used" then
+        return s2
     end
-    if r3 == "available" or r3 == "unavailable" or r3 == "used" then
-        return r3
+    local s3 = F.PlainString(r3, nil)
+    if s3 == "available" or s3 == "unavailable" or s3 == "used" then
+        return s3
     end
-    if r4 == "available" or r4 == "unavailable" or r4 == "used" then
-        return r4
+    local s4 = F.PlainString(r4, nil)
+    if s4 == "available" or s4 == "unavailable" or s4 == "used" then
+        return s4
     end
     return nil
 end
@@ -169,42 +185,46 @@ local function ScanTrainerServices(wantHideUsed, wantHideUnavail)
     return numSvc, hasUsed, hasUnavail
 end
 
-local function ApplyFilterFinal(ctf, wantHideUsed, wantHideUnavail)
+-- 严格仅调用 C 接口 SetTrainerServiceTypeFilter，严禁直接调用暴雪 Lua 函数
+-- ClassTrainerFrame_Update / FilterDropdown:Update / ScrollBox:ScrollToBegin：
+-- 在无限服野兽训练（Enum.TrainerType.Pet）下 BuyTrainerService() 受保护，
+-- 任何插件直接调用 ClassTrainerFrame_Update() 都会污染 ClassTrainerFrame.selectedService，
+-- 导致玩家点击原生「训练」按钮触发 ADDON_ACTION_FORBIDDEN；仅写 C 过滤位后由引擎干净派发 TRAINER_UPDATE 刷新。
+local function ApplyFilterFinal(wantHideUsed, wantHideUnavail)
     applyingTrainerFilter = true
     pcall(function()
         _G.SetTrainerServiceTypeFilter("available", true)
         if wantHideUsed then _G.SetTrainerServiceTypeFilter("used", false) end
         if wantHideUnavail then _G.SetTrainerServiceTypeFilter("unavailable", false) end
-        if _G.ClassTrainerFrame_Update then
-            _G.ClassTrainerFrame_Update()
-        elseif ctf and ctf.Update then
-            ctf:Update()
-        end
-        if ctf and ctf.FilterDropdown and ctf.FilterDropdown.Update then
-            ctf.FilterDropdown:Update()
-        end
-        if ctf and ctf.ScrollBox and ctf.ScrollBox.ScrollToBegin then
-            ctf.ScrollBox:ScrollToBegin()
-        end
     end)
     applyingTrainerFilter = false
     QueuePolishTrainerRows()
 end
 
+local trainerBeastCycledGen = 0
+
 local function ResetTrainerSession()
     -- 递增代次号，让关闭窗口前排下的 0.08~0.55 秒补刷定时器全部作废
     trainerOpenGen = trainerOpenGen + 1
     trainerSessionActive = false
+    trainerSessionStartedAt = 0
     trainerDoneGen = 0
     trainerAttemptsForGen = 0
     trainerUserTouchedGen = 0
     trainerCyclingGen = 0
 end
 
-local trainerBeastCycledGen = 0
-
 local function IsBeastTrainingContext()
-    -- 野兽训练（猎人技能「训练宠物」）不依托任何 NPC 对话，UnitExists("npc") 为 false
+    -- 优先使用无限服官方 C_Trainer.GetTrainerType() == Enum.TrainerType.Pet 精准识别「训练野兽」
+    local CT = _G.C_Trainer
+    local petEnum = _G.Enum and _G.Enum.TrainerType and _G.Enum.TrainerType.Pet
+    if CT and type(CT.GetTrainerType) == "function" and petEnum ~= nil then
+        local okT, tt = pcall(CT.GetTrainerType)
+        if okT and (not F.IsSecret(tt)) and tt ~= nil then
+            return tt == petEnum
+        end
+    end
+    -- 兜底：野兽训练不依托任何 NPC 对话，UnitExists("npc") 为 false
     if not _G.UnitExists then return false end
     local ok, ex = pcall(_G.UnitExists, "npc")
     return not (ok and not F.IsSecret(ex) and ex == true)
@@ -213,7 +233,7 @@ end
 local function ApplyCraftFrameFilter()
     if not mod._active then return end
     local cf = _G.CraftFrame
-    if not (cf and cf:IsShown()) then return end
+    if not F.SafeIsShown(cf) then return end
     local db = mod:GetDB()
     if db.trainerHideUsed == false and db.trainerHideUnavailable == false then return end
     if type(_G.CraftOnlyShowMakeable) == "function" then
@@ -233,25 +253,33 @@ local function ApplyTrainerFilterForOpen(gen, reason)
     local db = mod:GetDB()
     local wantHideUsed = db.trainerHideUsed ~= false
     local wantHideUnavail = db.trainerHideUnavailable ~= false
-    if not wantHideUsed and not wantHideUnavail then
+    local isBeast = IsBeastTrainingContext()
+    if (not wantHideUsed) and (not wantHideUnavail) and (not isBeast) then
         trainerDoneGen = gen
         return
     end
     if not _G.SetTrainerServiceTypeFilter then return end
 
     local ctf = _G.ClassTrainerFrame
-    if not (ctf and ctf:IsShown()) then return end
+    if not F.SafeIsShown(ctf) then return end
 
     local getFilter = _G.GetTrainerServiceTypeFilter
-    local curAvail = getFilter and IsFilterFlagOn(getFilter("available"))
-    local curUsed = getFilter and IsFilterFlagOn(getFilter("used"))
-    local curUnavail = getFilter and IsFilterFlagOn(getFilter("unavailable"))
+    local curAvail, curUsed, curUnavail = false, false, false
+    if getFilter then
+        local okA, rawA = pcall(getFilter, "available")
+        local okU, rawU = pcall(getFilter, "used")
+        local okX, rawX = pcall(getFilter, "unavailable")
+        curAvail = okA and IsFilterFlagOn(rawA) or false
+        curUsed = okU and IsFilterFlagOn(rawU) or false
+        curUnavail = okX and IsFilterFlagOn(rawX) or false
+    end
 
     local numSvc, hasUsed, hasUnavail = ScanTrainerServices(wantHideUsed, wantHideUnavail)
 
-    -- 猎人「训练宠物」首次打开时，暴雪客户端常保留上次过滤位=false 却不重新过滤宠物可学列表，
-    -- 导致必须关掉再点第二次才生效。此处只要数据行已到达（numSvc > 0），强制执行一次干净的 true -> 下一帧 false 翻转！
-    local isBeast = IsBeastTrainingContext()
+    -- 猎人「训练野兽」首次打开（或刚切换/召唤宠物）时，暴雪客户端常沿用旧过滤缓存，
+    -- 即使 used/unavailable 原本是 true 或 false 也不重算当前宠物可学列表。
+    -- 通过 C 接口先将 available 置 false（并临时放开 used/unavailable）确保触发引擎真实脏位重算，
+    -- 0.10s 后再恢复目标过滤位，由引擎干净派发 TRAINER_UPDATE 零污染刷新。
     local needBeastForceCycle = isBeast and numSvc > 0 and trainerBeastCycledGen ~= gen
 
     local flagNeedsFix = (getFilter == nil)
@@ -262,7 +290,8 @@ local function ApplyTrainerFilterForOpen(gen, reason)
 
     -- 尚未收到服务列表且过滤标志已就位：等待 TRAINER_UPDATE 或后续拍次，绝不提前锁死 trainerDoneGen
     if (not flagNeedsFix) and (not staleRows) then
-        if numSvc > 0 and (reason == "verify" or reason == "late" or reason == "update") then
+        if numSvc > 0 and (not isBeast or trainerBeastCycledGen == gen)
+            and (reason == "verify" or reason == "late" or reason == "update") then
             trainerDoneGen = gen
         end
         QueuePolishTrainerRows()
@@ -273,9 +302,9 @@ local function ApplyTrainerFilterForOpen(gen, reason)
     trainerAttemptsForGen = trainerAttemptsForGen + 1
 
     if flagNeedsFix and not needBeastForceCycle then
-        ApplyFilterFinal(ctf, wantHideUsed, wantHideUnavail)
-        -- 延迟 0.08s 真正复核列表（等待 C++ 引擎/服务器重建列表），而非当帧盲目锁死 done
-        C_Timer.After(0.08, function()
+        ApplyFilterFinal(wantHideUsed, wantHideUnavail)
+        -- 延迟 0.10s 真正复核列表（等待 C++ 引擎/服务器重建列表），而非当帧盲目锁死 done
+        C_Timer.After(0.10, function()
             if trainerOpenGen == gen and trainerDoneGen ~= gen and trainerUserTouchedGen ~= gen then
                 ApplyTrainerFilterForOpen(gen, "verify")
             end
@@ -283,30 +312,28 @@ local function ApplyTrainerFilterForOpen(gen, reason)
         return
     end
 
-    -- 跨帧先置 true 并刷新，0.05s 后再置 false 并刷新，彻底根治野兽训练首次点击不筛选
+    -- 跨帧通过 C 过滤位翻转强制引擎重算，全程不调用 ClassTrainerFrame_Update（零污染）
     if needBeastForceCycle then
         trainerBeastCycledGen = gen
     end
     trainerCyclingGen = gen
     applyingTrainerFilter = true
     pcall(function()
+        _G.SetTrainerServiceTypeFilter("available", false)
         if wantHideUsed then _G.SetTrainerServiceTypeFilter("used", true) end
         if wantHideUnavail then _G.SetTrainerServiceTypeFilter("unavailable", true) end
-        if _G.ClassTrainerFrame_Update then
-            _G.ClassTrainerFrame_Update()
-        end
     end)
     applyingTrainerFilter = false
 
-    C_Timer.After(0.05, function()
+    C_Timer.After(0.10, function()
         if trainerCyclingGen == gen then
             trainerCyclingGen = 0
         end
         if not mod._active or gen ~= trainerOpenGen or trainerUserTouchedGen == gen then return end
         local curCtf = _G.ClassTrainerFrame
-        if not (curCtf and curCtf:IsShown()) then return end
-        ApplyFilterFinal(curCtf, wantHideUsed, wantHideUnavail)
-        C_Timer.After(0.10, function()
+        if not F.SafeIsShown(curCtf) then return end
+        ApplyFilterFinal(wantHideUsed, wantHideUnavail)
+        C_Timer.After(0.12, function()
             if trainerOpenGen == gen and trainerDoneGen ~= gen and trainerUserTouchedGen ~= gen then
                 ApplyTrainerFilterForOpen(gen, "verify")
             end
@@ -327,16 +354,29 @@ F.DumpTrainerDebug = function()
         okTT, tt = pcall(_G.C_Trainer.GetTrainerType)
     end
     local n, hu, hun = ScanTrainerServices(true, true)
+    local cntAvail, cntUsed, cntUnavail = 0, 0, 0
+    for i = 1, n do
+        local cat = ExtractServiceCategory(i)
+        if cat == "available" then cntAvail = cntAvail + 1
+        elseif cat == "used" then cntUsed = cntUsed + 1
+        elseif cat == "unavailable" then cntUnavail = cntUnavail + 1
+        end
+    end
     local okA, fA = pcall(gf or function() return nil end, "available")
     local okU, fU = pcall(gf or function() return nil end, "used")
     local okN, fN = pcall(gf or function() return nil end, "unavailable")
-    F.Print(string_format("TrainerDebug: shown=%s active=%s gen=%d/%d att=%d type=%s n=%d usedRow=%s unavailRow=%s | fAvail=%s fUsed=%s fUnavail=%s",
-        tostring(ctf and ctf.IsShown and ctf:IsShown() or false), tostring(trainerSessionActive),
-        trainerOpenGen, trainerDoneGen, trainerAttemptsForGen,
-        okTT and SafeDebugStr(tt) or "nil", n, tostring(hu), tostring(hun),
+    local petName = "none"
+    if _G.UnitName then
+        local okPN, pn = pcall(_G.UnitName, "pet")
+        if okPN then petName = F.PlainString(pn, "none") or "none" end
+    end
+    F.Print(string_format("TrainerDebug: shown=%s beast=%s pet=%s gen=%d/%d cyc=%d att=%d type=%s n=%d(a=%d/u=%d/x=%d) | fA=%s fU=%s fX=%s",
+        tostring(F.SafeIsShown(ctf)), tostring(IsBeastTrainingContext()), petName,
+        trainerOpenGen, trainerDoneGen, trainerBeastCycledGen, trainerAttemptsForGen,
+        okTT and SafeDebugStr(tt) or "nil", n, cntAvail, cntUsed, cntUnavail,
         okA and SafeDebugStr(fA) or "err", okU and SafeDebugStr(fU) or "err", okN and SafeDebugStr(fN) or "err"))
     if _G.GetTrainerServiceInfo and n > 0 then
-        for i = 1, math_min(n, 6) do
+        for i = 1, math_min(n, 8) do
             local okI, r1, r2, r3, r4 = pcall(_G.GetTrainerServiceInfo, i)
             if okI then
                 F.Print(string_format("  [%d] r1=%s r2=%s r3=%s r4=%s", i,
@@ -346,41 +386,57 @@ F.DumpTrainerDebug = function()
     end
 end
 
-local function BeginTrainerOpenSession()
+local function BeginTrainerOpenSession(forceNew)
     if applyingTrainerFilter or not mod._active then return end
-    -- 同一次打开内合并 TRAINER_SHOW / ADDON_LOADED / OnShow 多事件，避免递增 gen 误杀正在执行的跨帧翻转定时器
+    local now = _G.GetTime and F.PlainNumber(_G.GetTime(), 0) or 0
+    -- 同一次打开（0.15s 内）合并 TRAINER_SHOW / ADDON_LOADED / OnShow 多事件；
+    -- 若玩家在窗口已开着时再次触发 TRAINER_SHOW（如重新点「训练野兽」或切换宠物），则强制开启新代次。
     if trainerSessionActive then
-        QueuePolishTrainerRows()
-        return
+        if forceNew and (now - trainerSessionStartedAt) > 0.15 then
+            trainerSessionActive = false
+        else
+            QueuePolishTrainerRows()
+            return
+        end
     end
     trainerSessionActive = true
+    trainerSessionStartedAt = now
     trainerOpenGen = trainerOpenGen + 1
     trainerDoneGen = 0
     trainerUserTouchedGen = 0
     trainerAttemptsForGen = 0
     trainerCyclingGen = 0
     local gen = trainerOpenGen
-    -- 多拍覆盖首开 LoD 加载与网络包延迟：0s / 0.12s / 0.30s / 0.55s（任一拍确认干净即锁 done 跳过后续）
+    -- 多拍覆盖首开 LoD 加载与网络包延迟：0s / 0.14s / 0.32s / 0.60s（任一拍确认干净即锁 done 跳过后续）
     C_Timer.After(0, function()
         if trainerOpenGen == gen and trainerDoneGen ~= gen then
             ApplyTrainerFilterForOpen(gen, "open")
         end
     end)
-    C_Timer.After(0.12, function()
+    C_Timer.After(0.14, function()
         if trainerOpenGen == gen and trainerDoneGen ~= gen then
             ApplyTrainerFilterForOpen(gen, "open2")
         end
     end)
-    C_Timer.After(0.30, function()
+    C_Timer.After(0.32, function()
         if trainerOpenGen == gen and trainerDoneGen ~= gen then
             ApplyTrainerFilterForOpen(gen, "delay")
         end
     end)
-    C_Timer.After(0.55, function()
+    C_Timer.After(0.60, function()
         if trainerOpenGen == gen and trainerDoneGen ~= gen then
             ApplyTrainerFilterForOpen(gen, "late")
         end
     end)
+end
+
+local function HandlePetChangedForTrainer()
+    if not mod._active then return end
+    local ctf = _G.ClassTrainerFrame
+    if not (F.SafeIsShown(ctf) and IsBeastTrainingContext()) then return end
+    if trainerOpenGen > 0 and trainerUserTouchedGen == trainerOpenGen then return end
+    trainerSessionActive = false
+    BeginTrainerOpenSession(true)
 end
 
 local function HookTrainerFrameIfReady()
@@ -390,7 +446,7 @@ local function HookTrainerFrameIfReady()
     if not trainerHooked and ctf.HookScript then
         trainerHooked = true
         newlyHooked = true
-        ctf:HookScript("OnShow", BeginTrainerOpenSession)
+        ctf:HookScript("OnShow", function() BeginTrainerOpenSession(false) end)
         ctf:HookScript("OnHide", ResetTrainerSession)
         if _G.ClassTrainerFrame_Update then
             _G.hooksecurefunc("ClassTrainerFrame_Update", QueuePolishTrainerRows)
@@ -1361,12 +1417,13 @@ MC.ApplyTrainerFilterForOpen = ApplyTrainerFilterForOpen
 MC.QueuePolishTrainerRows = QueuePolishTrainerRows
 MC.ResetTrainerSession = ResetTrainerSession
 MC.ApplyCraftFrameFilter = ApplyCraftFrameFilter
+MC.HandlePetChangedForTrainer = HandlePetChangedForTrainer
 MC.HandleTrainerUpdate = function()
     if applyingTrainerFilter then return end
     HookTrainerFrameIfReady()
     local ctf = _G.ClassTrainerFrame
-    if ctf and ctf:IsShown() and not trainerSessionActive then
-        BeginTrainerOpenSession()
+    if F.SafeIsShown(ctf) and not trainerSessionActive then
+        BeginTrainerOpenSession(false)
     elseif trainerOpenGen > 0 and trainerDoneGen ~= trainerOpenGen and trainerUserTouchedGen ~= trainerOpenGen then
         local gen = trainerOpenGen
         ApplyTrainerFilterForOpen(gen, "update")

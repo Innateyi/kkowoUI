@@ -97,7 +97,7 @@ function mod:OnEnable()
     RefreshAllModernHUD()
     self:RegisterEvent("TRAINER_SHOW", function()
         HookTrainerFrameIfReady()
-        BeginTrainerOpenSession()
+        BeginTrainerOpenSession(true)
     end)
     self:RegisterEvent("TRAINER_UPDATE", MC.HandleTrainerUpdate)
     self:RegisterEvent("TRAINER_CLOSED", ResetTrainerSession)
@@ -114,8 +114,8 @@ function mod:OnEnable()
         if addonName == "Blizzard_TrainerUI" then
             HookTrainerFrameIfReady()
             local ctf = _G.ClassTrainerFrame
-            if ctf and ctf:IsShown() then
-                BeginTrainerOpenSession()
+            if F.SafeIsShown(ctf) then
+                BeginTrainerOpenSession(false)
             end
         elseif addonName == "Blizzard_CombatText" then
             HookCombatTextSizing()
@@ -170,6 +170,7 @@ function mod:OnEnable()
     self:RegisterUnitEvent("UNIT_HAPPINESS", "pet", RefreshHDPetHappiness)
     self:RegisterUnitEvent("UNIT_PET", "player", function()
         RefreshHDPetHappiness()
+        if MC.HandlePetChangedForTrainer then MC.HandlePetChangedForTrainer() end
         C_Timer.After(0.2, RefreshHDPetHappiness)
     end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function(_, _, isInitialLogin, isReloadingUi)
