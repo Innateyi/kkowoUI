@@ -2303,6 +2303,48 @@ process.stdout.write(JSON.stringify(res));
 
     check('审计回归-28：Tools/check.js 红线拦截反向自检（防门禁失效）', test_28_static_checker_negative_selftest)
 
+    # 29. /kktest orb MUST clear cast/latency arcs at 1.6s interrupt and auto-restore at 3.6s without lingering orb ring blink
+    def test_29_kktest_orb_no_lingering_blink():
+        lua, mock, _ = boot_full()
+        mock.SetResting(False)
+        mock.SetInCombat(False)
+        res = lua.eval(r'''function(mock)
+            local TH = kkowoUI.TestHarness
+            local ch = kkowoUI._CoreHUD
+            local orb = ch.coreFrame._orb
+            assert(TH.HandleSlash("orb") == true, "/kktest orb 返回 false")
+            local cdOnStart = orb._cd:IsShown() and orb._latencyCD:IsShown()
+            local restShownStart = orb._restRing:IsShown()
+            local restPulsingStart = orb._restRingAG and orb._restRingAG:IsPlaying() == true
+            -- Advance past 0.8s delay pulse and 1.6s interrupt -> cast & latency arcs MUST be cleared!
+            mock.AdvanceTime(0.9)
+            mock.AdvanceTime(0.8)
+            local cdClearedAtInterrupt = (not orb._cd:IsShown()) and (not orb._cdGlow:IsShown()) and (not orb._latencyCD:IsShown())
+            -- Advance past 3.6s auto-restore -> ALL preview glows/rings MUST cleanly restore!
+            mock.AdvanceTime(2.2)
+            local afterClean = (not orb._restRing:IsShown())
+                and (not orb._restBadge:IsShown())
+                and (not (orb._restRingAG and orb._restRingAG:IsPlaying()))
+                and (not ch.coreFrame._hpWing._otGlow:IsShown())
+                and (not ch.coreFrame._ppWing._lowManaGlow:IsShown())
+                and (not orb._cd:IsShown())
+                and (not orb._latencyCD:IsShown())
+            return {
+                cdOnStart = cdOnStart,
+                restShownStart = restShownStart,
+                restPulsingStart = restPulsingStart,
+                cdClearedAtInterrupt = cdClearedAtInterrupt,
+                afterClean = afterClean,
+            }
+        end''')(mock)
+        assert res.cdOnStart is True and res.restShownStart is True and res.restPulsingStart is False, \
+            f'/kktest orb 启动态异常（施法弧未亮或休息外环异常抖闪）: {dict(res)}'
+        assert res.cdClearedAtInterrupt is True, f'/kktest orb 1.6s 打断时未清理施法/延迟弧: {dict(res)}'
+        assert res.afterClean is True, f'/kktest orb 3.6s 演示结束后未自动还原，导致中间圆环与预警光晕残留: {dict(res)}'
+        return '/kktest orb 启动清晰 + 1.6s打断即清施法/延迟弧 + 3.6s自动还原无圆环残留闪烁'
+
+    check('审计回归-29：/kktest orb 打断清弧与 3.6s 自动还原防持续闪烁', test_29_kktest_orb_no_lingering_blink)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

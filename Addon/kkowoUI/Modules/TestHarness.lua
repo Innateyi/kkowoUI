@@ -145,6 +145,27 @@ function TH.Reset(silent)
     local ch = F._CoreHUD
     if ch then
         ch._kkTestForcePreview = nil
+        local orb = ch.coreFrame and ch.coreFrame._orb
+        if orb then
+            orb._stateKey = nil
+            if orb._shakeAG and orb._shakeAG.Stop then pcall(orb._shakeAG.Stop, orb._shakeAG) end
+            if orb._flash then
+                if F.Theme and F.Theme.StopFade then F.Theme.StopFade(orb._flash, 0) end
+                pcall(orb._flash.Hide, orb._flash)
+            end
+            if orb._burstRing then pcall(orb._burstRing.Hide, orb._burstRing) end
+            if orb._restRingAG and orb._restRingAG.Stop then pcall(orb._restRingAG.Stop, orb._restRingAG) end
+        end
+        if ch.coreFrame then
+            if ch.coreFrame._hpWing then
+                if ch.coreFrame._hpWing._otGlowAG then pcall(ch.coreFrame._hpWing._otGlowAG.Stop, ch.coreFrame._hpWing._otGlowAG) end
+                if ch.coreFrame._hpWing._otGlow then pcall(ch.coreFrame._hpWing._otGlow.Hide, ch.coreFrame._hpWing._otGlow) end
+            end
+            if ch.coreFrame._ppWing then
+                if ch.coreFrame._ppWing._lowManaAG then pcall(ch.coreFrame._ppWing._lowManaAG.Stop, ch.coreFrame._ppWing._lowManaAG) end
+                if ch.coreFrame._ppWing._lowManaGlow then pcall(ch.coreFrame._ppWing._lowManaGlow.Hide, ch.coreFrame._ppWing._lowManaGlow) end
+            end
+        end
         if ch.SetOrbTimerArc then pcall(ch.SetOrbTimerArc, nil, nil) end
         if ch.UpdateTopTargetHUD then pcall(ch.UpdateTopTargetHUD, true, false) end
         if ch.UpdateTargetOfTarget then pcall(ch.UpdateTargetOfTarget) end
@@ -706,10 +727,15 @@ function TH.RunOrb()
             })
             tested[#tested + 1] = "施法星环+延迟弧"
         end
-        -- 2) 演示休息星光外环 + Zzz 徽章
+        -- 2) 演示休息星光外环 + Zzz 徽章（仅静态预览，不留无限闪烁）
         if orb._restRing and orb._restRing.Show then
+            if orb._restRingAG and orb._restRingAG.Stop then pcall(orb._restRingAG.Stop, orb._restRingAG) end
+            if F.Theme and F.Theme.StopFade then F.Theme.StopFade(orb._restRing, 0.42) else pcall(orb._restRing.SetAlpha, orb._restRing, 0.42) end
             pcall(orb._restRing.Show, orb._restRing)
-            if orb._restBadge and orb._restBadge.Show then pcall(orb._restBadge.Show, orb._restBadge) end
+            if orb._restBadge and orb._restBadge.Show then
+                if F.Theme and F.Theme.StopFade then F.Theme.StopFade(orb._restBadge, 1) else pcall(orb._restBadge.SetAlpha, orb._restBadge, 1) end
+                pcall(orb._restBadge.Show, orb._restBadge)
+            end
             tested[#tested + 1] = "休息星光Zzz"
         end
         -- 3) 演示左翼 OT 预警 + 右翼低蓝微脉冲
@@ -721,18 +747,24 @@ function TH.RunOrb()
             pcall(ch.coreFrame._ppWing._lowManaGlow.Show, ch.coreFrame._ppWing._lowManaGlow)
             tested[#tested + 1] = "右翼低蓝脉冲"
         end
-        -- 4) 0.8s 后触发打退回弹，1.6s 后触发打断红闪+微抖
+        -- 4) 0.8s 后触发打退回弹，1.6s 后触发打断红闪+微抖并立刻清理施法弧，3.6s 自动收尾恢复正常态
         AddTicker(0.8, function()
             if state.activeMode ~= "orb" then return end
             if ch.PlayOrbDelayPulse then pcall(ch.PlayOrbDelayPulse) end
         end, 1)
         AddTicker(1.6, function()
             if state.activeMode ~= "orb" then return end
+            if ch.SetOrbTimerArc then pcall(ch.SetOrbTimerArc, nil, nil) end
             if ch.PlayOrbCastFinish then pcall(ch.PlayOrbCastFinish, "interrupt") end
         end, 1)
+        AddTicker(3.6, function()
+            if state.activeMode ~= "orb" then return end
+            TH.Reset(true)
+            F.Print("|cff5fd3a6[/kktest orb]|r 演示完成，已自动恢复正常状态。")
+        end, 1)
     end
-    ShowBanner("|cff5fd3a6/kktest orb|r 双翼施法光环/休息星光/OT/低蓝预览中 — /kktest reset 恢复")
-    F.Print("|cff5fd3a6[/kktest orb]|r 已演示：" .. table_concat(tested, " · ") .. "（0.8s 打退脉冲 → 1.6s 打断红闪抖动）。")
+    ShowBanner("|cff5fd3a6/kktest orb|r 双翼施法光环/休息星光/OT/低蓝演示中（3.6s 后自动恢复）")
+    F.Print("|cff5fd3a6[/kktest orb]|r 已演示：" .. table_concat(tested, " · ") .. "（0.8s 打退 → 1.6s 打断清弧 → 3.6s 自动恢复）。")
     state.lastReport = { mode = "orb", count = #tested }
     return #tested >= 1
 end

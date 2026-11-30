@@ -340,7 +340,7 @@ local function UpdateRestedIndicator(instant)
     if show then
         orb._restRing:Show()
         orb._restBadge:Show()
-        F.Theme.FadeTo(orb._restRing, unlockOn and 0.40 or 0.56, 0, false)
+        F.Theme.FadeTo(orb._restRing, unlockOn and 0.34 or 0.40, 0, false)
         if instant then
             F.Theme.FadeTo(orb._restBadge, 1, 0, false)
         else
@@ -348,7 +348,7 @@ local function UpdateRestedIndicator(instant)
         end
         if unlockOn then
             if orb._restRingAG and orb._restRingAG:IsPlaying() then orb._restRingAG:Stop() end
-            orb._restRing:SetAlpha(0.40)
+            orb._restRing:SetAlpha(0.34)
         else
             if orb._restRingAG and not orb._restRingAG:IsPlaying() then orb._restRingAG:Play() end
         end
@@ -614,6 +614,7 @@ local function SetOrbLatencyArc(duration, latencySec, isChannel)
     if not latCD then return end
     local db = mod:GetDB()
     if not (db.orbCastRing ~= false and db.orbCastLatency ~= false) or not duration or duration <= 0.15 or not latencySec or latencySec <= 0.015 then
+        if latCD.Resume then pcall(latCD.Resume, latCD) end
         if latCD.Clear then pcall(latCD.Clear, latCD) end
         latCD:Hide()
         return
@@ -621,6 +622,8 @@ local function SetOrbLatencyArc(duration, latencySec, isChannel)
     local frac = math_max(0.03, math_min(0.42, latencySec / duration))
     local now = GetTime()
     -- 利用 Cooldown 暂停切片：在圆环读条终点末端绘制精确珊瑚红延迟安全弧，零 OnUpdate
+    if latCD.Resume then pcall(latCD.Resume, latCD) end
+    if latCD.Clear then pcall(latCD.Clear, latCD) end
     if latCD.SetReverse then pcall(latCD.SetReverse, latCD, isChannel ~= true) end
     if latCD.SetSwipeColor then pcall(latCD.SetSwipeColor, latCD, 1.00, 0.34, 0.44, 0.86) end
     if latCD.SetCooldown then
@@ -677,8 +680,14 @@ local function SetOrbTimerArc(startTime, duration, activeColorR, activeColorG, a
             SetOrbChannelTicks(nil, false, nil, nil)
         end
     else
-        if cd then cd:Hide() end
-        if cdGlow then cdGlow:Hide() end
+        if cd then
+            if cd.Clear then pcall(cd.Clear, cd) end
+            cd:Hide()
+        end
+        if cdGlow then
+            if cdGlow.Clear then pcall(cdGlow.Clear, cdGlow) end
+            cdGlow:Hide()
+        end
         SetOrbLatencyArc(nil, nil, false)
         SetOrbChannelTicks(nil, false, nil, nil)
     end
@@ -690,6 +699,7 @@ local function PlayOrbDelayPulse()
     local orb = CH.coreFrame and CH.coreFrame._orb
     if not orb or M.IsUnlockQuiet() then return end
     if orb._flash then
+        if F.Theme.StopFade then F.Theme.StopFade(orb._flash, 1) else orb._flash:SetAlpha(1) end
         orb._flash:SetVertexColor(1.00, 0.68, 0.24, 0.56)
         orb._flash:Show()
         F.Theme.FadeTo(orb._flash, 0, 0.22, true)
@@ -707,6 +717,7 @@ local function PlayOrbCastFinish(kind)
             orb._stateKey = "interrupt_flash"
         end
         if orb._flash then
+            if F.Theme.StopFade then F.Theme.StopFade(orb._flash, 1) else orb._flash:SetAlpha(1) end
             orb._flash:SetVertexColor(1.00, 0.20, 0.24, 0.72)
             orb._flash:Show()
             F.Theme.FadeTo(orb._flash, 0, 0.28, true)
@@ -2387,17 +2398,17 @@ local function BuildCoreHUD()
         return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false and orbHalo:IsVisible()
     end)
 
-    -- 提案 #1：休息指示器外环（主城/旅店星蓝呼吸微光环）
+    -- 提案 #1：休息指示器外环（主城/旅店克制星蓝柔呼吸外环，BLEND 避免 ADD 闪烁刺眼）
     local restRing = orb:CreateTexture(nil, "BACKGROUND", nil, -4)
     restRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -4, 4)
     restRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 4, -4)
     restRing:SetTexture(ST.TEX.CIRCLE_RING)
-    restRing:SetBlendMode("ADD")
-    restRing:SetVertexColor(0.48, 0.78, 1.00, 1)
+    restRing:SetBlendMode("BLEND")
+    restRing:SetVertexColor(0.46, 0.78, 1.00, 1)
     restRing._kkMoverIgnore = true
     restRing:Hide()
     orb._restRing = restRing
-    orb._restRingAG = M.EnsurePulseAlpha(restRing, 0.22, 0.62, 2.8)
+    orb._restRingAG = M.EnsurePulseAlpha(restRing, 0.28, 0.46, 4.0)
     M.RegisterLoopAnim(orb._restRingAG, function()
         return mod._active == true and not M.IsUnlockQuiet() and restRing:IsVisible()
     end)
@@ -2447,6 +2458,18 @@ local function BuildCoreHUD()
     if cd.SetDrawBling then pcall(cd.SetDrawBling, cd, false) end
     if cd.SetHideCountdownNumbers then pcall(cd.SetHideCountdownNumbers, cd, true) end
     if cd.SetReverse then pcall(cd.SetReverse, cd, true) end
+    if cd.HookScript then
+        cd:HookScript("OnCooldownDone", function(self)
+            if self.Clear then pcall(self.Clear, self) end
+            self:Hide()
+            if orb._cdGlow then
+                if orb._cdGlow.Clear then pcall(orb._cdGlow.Clear, orb._cdGlow) end
+                orb._cdGlow:Hide()
+            end
+            SetOrbLatencyArc(nil, nil, false)
+            SetOrbChannelTicks(nil, false, nil, nil)
+        end)
+    end
     cd:Hide()
     orb._cd = cd
 
