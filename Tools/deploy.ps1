@@ -92,8 +92,16 @@ foreach ($pkg in $pkgDirs) {
 # ---------- 2b) 配套外置插件同步（ForeverFishing + OpenMap）与过期 163UI_Info 归档 ----------
 $otherRoot = Join-Path (Split-Path -Parent $root) 'other-plugins'
 $companionMap = @(
-    @{ Name = 'ForeverFishing'; Src = (Join-Path $otherRoot 'ForeverFishing-0.9.264\ForeverFishing') },
-    @{ Name = 'OpenMap';        Src = (Join-Path $otherRoot 'OpenMap\OpenMap') }
+    @{ Name = 'ForeverFishing'; Src = (Join-Path $otherRoot 'ForeverFishing-0.9.264\ForeverFishing'); ExcludeFiles = @(); ExcludeDirs = @() },
+    @{
+        Name = 'OpenMap'
+        Src = (Join-Path $otherRoot 'OpenMap\OpenMap')
+        # OpenMap 源码仓同时含 Forever (16001) 与 Retail (120105)：
+        # WoW _forever_ 基于 Mainline 12.x 引擎，若目录内同时存在 OpenMap_Mainline.toc 会优先读取它导致「不兼容」并误载正式服数据。
+        # 按上游 tools/package/build.py --client=forever 排除正式服 .toc 与 Retail 数据/贴图目录。
+        ExcludeFiles = @('OpenMap_Mainline.toc')
+        ExcludeDirs  = @('Data\Retail', 'Media\Textures\Retail')
+    }
 )
 $syncedCompanions = @()
 foreach ($cm in $companionMap) {
@@ -108,7 +116,18 @@ foreach ($cm in $companionMap) {
             Move-Item -LiteralPath $existing.FullName -Destination (Join-Path $bk ('AddOns\' + $cm.Name))
         }
     }
-    & robocopy $cm.Src $dst /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    $rcArgs = @($cm.Src, $dst, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+    if ($cm.ExcludeFiles -and $cm.ExcludeFiles.Count -gt 0) {
+        $rcArgs += '/XF'
+        $rcArgs += $cm.ExcludeFiles
+    }
+    if ($cm.ExcludeDirs -and $cm.ExcludeDirs.Count -gt 0) {
+        $rcArgs += '/XD'
+        foreach ($ed in $cm.ExcludeDirs) {
+            $rcArgs += (Join-Path $cm.Src $ed)
+        }
+    }
+    & robocopy @rcArgs | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "配套插件复制失败（robocopy 代码 $LASTEXITCODE）：$($cm.Src) -> $dst" }
     $nComp = @(Get-ChildItem -LiteralPath $dst -File -Recurse).Count
     Write-Host "已同步配套插件：$($cm.Name) -> $dst（$nComp 个文件）" -ForegroundColor Green

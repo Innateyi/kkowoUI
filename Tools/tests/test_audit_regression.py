@@ -1467,6 +1467,8 @@ def run_all():
             'ControlHubUI 缺少 ForeverFishing/OpenMap 快捷入口或 163UI_Info 退役清理'
         assert 'ForeverFishing' in deploy_src and 'OpenMap' in deploy_src and '163UI_Info' in deploy_src, \
             'Tools/deploy.ps1 缺少伴侣插件同步或 163UI_Info 归档'
+        assert 'OpenMap_Mainline.toc' in deploy_src and r'Data\Retail' in deploy_src and r'Media\Textures\Retail' in deploy_src, \
+            'Tools/deploy.ps1 同步 OpenMap 时未排除正式服 OpenMap_Mainline.toc 与 Retail 目录（会导致 _forever_ 标红「不兼容」）'
         return '去重默认项 + 卖灰/换装胶囊 + 重置副本 + 弹窗暗玻璃(可还原) + 地图测距 + ForeverFishing/OpenMap/deploy 直接兼容全部通过'
 
     check('审计回归-21：去重精简 QoL 微提升与 ForeverFishing/OpenMap 直接整合', test_21_lean_qol_and_companion_integration)
