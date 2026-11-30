@@ -3306,6 +3306,222 @@ ForeverFishingDB = {
 
     check('审计回归-42：IsAddOnLoaded 机密返回值读取顺序', test_42_secret_addon_state_read)
 
+    # 43. 大地图开图首帧缩放跳动：同帧同步接管 ResetZoom（含 OpenMap 后挂钩子的顺序错位）
+    WM_ZOOM_PRELUDE = r'''
+WorldMapFrame:SetSize(1000, 700)
+WorldMapFrame.ScrollContainer:SetSize(800, 600)
+WM_ZOOM_VIEW = { 0.42, 0.61, 3.5 }
+WM_ZOOM_WHOLE = { 0.5, 0.5, 1.0 }
+WM_ZOOM_SHOWS = 0
+WM_ZOOM_RESETS = 0
+function WorldMapFrame.ScrollContainer:ResetZoom()
+    WM_ZOOM_VIEW = { WM_ZOOM_WHOLE[1], WM_ZOOM_WHOLE[2], WM_ZOOM_WHOLE[3] }
+    WM_ZOOM_RESETS = WM_ZOOM_RESETS + 1
+end
+WM_ZOOM_MOD = {
+    ViewNow = function() return WM_ZOOM_VIEW[1], WM_ZOOM_VIEW[2], WM_ZOOM_VIEW[3] end,
+    -- 与真实 OpenMap 一致：mod.ShowNow(u, v, zoom) 不带 self
+    ShowNow = function(u, v, z) WM_ZOOM_VIEW = { u, v, z } WM_ZOOM_SHOWS = WM_ZOOM_SHOWS + 1 end,
+    IsStitched = function() return true end,
+}
+OpenMapAPI = { IsStitched = function() return true end }
+OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_ZOOM_MOD end return nil end }
+'''
+
+    def test_43_worldmap_open_zoom_guard():
+        lua, mock, _ = boot_full(pre_sv_lua=WM_ZOOM_PRELUDE)
+        assert lua.eval('(function() return kkowoUI.Modules.Get("euiRuntimeFixes")._active end)()') is True, \
+            'euiRuntimeFixes 未激活，无法验证开图缩放守卫'
+
+        # A) 实机顺序错位复现：OpenMap 在我们之后挂 ResetZoom，守卫必须仍是最外层并同帧还原
+        res = lua.eval(r'''(function()
+            local mod = kkowoUI.Modules.Get("euiRuntimeFixes")
+            local wmf, sc = WorldMapFrame, WorldMapFrame.ScrollContainer
+            -- OpenMap 的 Setup 晚于本模块：它在我们的包装器之外再挂一层（实机跳动的真正成因）
+            hooksecurefunc(sc, "ResetZoom", function()
+                WM_ZOOM_VIEW = { 0.5, 0.5, 1.0 }
+            end)
+            WM_ZOOM_VIEW = { 0.42, 0.61, 3.5 }
+            WM_ZOOM_SHOWS, WM_ZOOM_RESETS = 0, 0
+            wmf:Hide()
+            wmf:Show()          -- 开图：重新确认最外层 + 登记窗口
+            sc:ResetZoom()      -- 默认重置 + OpenMap ResetView 同一调用栈
+            return { u = WM_ZOOM_VIEW[1], v = WM_ZOOM_VIEW[2], z = WM_ZOOM_VIEW[3],
+                     resets = WM_ZOOM_RESETS, shows = WM_ZOOM_SHOWS }
+        end)()''')
+        assert res['resets'] == 1, f"默认 ResetZoom 未执行（应执行 1 次）: {dict(res)}"
+        assert abs(res['z'] - 3.5) < 1e-6 and abs(res['u'] - 0.42) < 1e-6, \
+            f"开图首帧缩放未在同帧还原（仍停在整图默认视角）: {dict(res)}"
+        assert res['shows'] >= 1, '未调用 OpenMap ShowNow 还原视角'
+
+        # B) 玩家滚轮缩放：窗口内用户操作必须放行，不再抢回视角
+        res = lua.eval(r'''(function()
+            local wmf, sc = WorldMapFrame, WorldMapFrame.ScrollContainer
+            WM_ZOOM_VIEW = { 0.42, 0.61, 3.5 }
+            WM_ZOOM_SHOWS, WM_ZOOM_RESETS = 0, 0
+            wmf:Hide()
+            wmf:Show()
+            local wheel = sc:GetScript("OnMouseWheel")
+            if wheel then wheel(sc) end
+            sc:ResetZoom()
+            return { z = WM_ZOOM_VIEW[3], shows = WM_ZOOM_SHOWS, resets = WM_ZOOM_RESETS }
+        end)()''')
+        assert res['resets'] == 1 and abs(res['z'] - 1.0) < 1e-6 and res['shows'] == 0, \
+            f"用户滚轮后仍被守卫抢回视角: {dict(res)}"
+
+        # C) 任务日志开关导致画布尺寸变化：属于正常重排，必须放行
+        res = lua.eval(r'''(function()
+            local wmf, sc = WorldMapFrame, WorldMapFrame.ScrollContainer
+            WM_ZOOM_VIEW = { 0.42, 0.61, 3.5 }
+            WM_ZOOM_SHOWS, WM_ZOOM_RESETS = 0, 0
+            wmf:Hide()
+            wmf:Show()
+            sc:SetSize(700, 600)
+            sc:ResetZoom()
+            sc:SetSize(800, 600)
+            return { z = WM_ZOOM_VIEW[3], shows = WM_ZOOM_SHOWS }
+        end)()''')
+        assert abs(res['z'] - 1.0) < 1e-6 and res['shows'] == 0, \
+            f"画布尺寸变化后的正常重排被守卫拦截: {dict(res)}"
+
+        # D) 开图窗口之外（1s 后）的合法重置必须放行
+        lua.eval(r'''(function()
+            local wmf = WorldMapFrame
+            WM_ZOOM_VIEW = { 0.42, 0.61, 3.5 }
+            WM_ZOOM_SHOWS = 0
+            wmf:Hide()
+            wmf:Show()
+        end)()''')
+        mock.StepTime(1.0, 1)
+        res = lua.eval(r'''(function()
+            WorldMapFrame.ScrollContainer:ResetZoom()
+            return { z = WM_ZOOM_VIEW[3], shows = WM_ZOOM_SHOWS }
+        end)()''')
+        assert abs(res['z'] - 1.0) < 1e-6 and res['shows'] == 0, \
+            f"开图窗口外的合法重置被守卫拦截: {dict(res)}"
+
+        # E) 选项关闭 / 模块停用：包装器必须无损还原，暴雪默认重置照常执行
+        res = lua.eval(r'''(function()
+            local mod = kkowoUI.Modules.Get("euiRuntimeFixes")
+            local wmf, sc = WorldMapFrame, WorldMapFrame.ScrollContainer
+            local wrapped = sc.ResetZoom
+            mod:GetDB().fixWorldMapOpenZoom = false
+            mod.RestoreWorldMapZoomInterceptor(sc)
+            local restored = sc.ResetZoom ~= wrapped
+            WM_ZOOM_VIEW = { 0.42, 0.61, 3.5 }
+            WM_ZOOM_SHOWS, WM_ZOOM_RESETS = 0, 0
+            wmf:Hide()
+            wmf:Show()
+            sc:ResetZoom()
+            local z = WM_ZOOM_VIEW[3]
+            mod:GetDB().fixWorldMapOpenZoom = true
+            mod.EnsureWorldMapOpenZoomGuard()
+            return { restored = restored, z = z, shows = WM_ZOOM_SHOWS, resets = WM_ZOOM_RESETS }
+        end)()''')
+        assert res['restored'] is True, '停用守卫后 sc.ResetZoom 未还原为原函数'
+        assert res['resets'] == 1 and abs(res['z'] - 1.0) < 1e-6 and res['shows'] == 0, \
+            f"守卫停用后仍在接管默认重置: {dict(res)}"
+
+        return '同帧接管 ResetZoom（OpenMap 后挂钩子仍最外层）+ 用户滚轮/画布变化/超窗/停用全部放行'
+
+    check('审计回归-43：大地图开图首帧缩放同帧接管', test_43_worldmap_open_zoom_guard)
+
+    # 44. 事件签名：RegisterEvent 回调恒为 (self, event, ...)，unit 在第 3 位
+    def test_44_event_handler_payload_signature():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local mod = kkowoUI.Modules.Get("coreHUD")
+            if mod and not mod._active then mod:Enable() end
+            local CH = kkowoUI._CoreHUD
+            local hits = { plate = nil, threat = 0 }
+            local origPlate = CH.SyncTargetPlateVisibility
+            local origThreat = CH.UpdateThreatAndManaGlow
+            CH.SyncTargetPlateVisibility = function(unit, hide) hits.plate = tostring(unit) end
+            CH.UpdateThreatAndManaGlow = function() hits.threat = hits.threat + 1 end
+            local hPlate = mod._handlers["NAME_PLATE_UNIT_ADDED"]
+            local hThreat = mod._handlers["UNIT_THREAT_SITUATION_UPDATE"]
+            local ok1, err1 = pcall(hPlate, mod, "NAME_PLATE_UNIT_ADDED", "nameplate1")
+            local ok2 = pcall(hThreat, mod, "UNIT_THREAT_SITUATION_UPDATE", "player")
+            local afterPlayer = hits.threat
+            local ok3 = pcall(hThreat, mod, "UNIT_THREAT_SITUATION_UPDATE", "party1")
+            CH.SyncTargetPlateVisibility = origPlate
+            CH.UpdateThreatAndManaGlow = origThreat
+            return { ok1 = ok1, err1 = err1, plate = hits.plate,
+                     ok2 = ok2, threatPlayer = afterPlayer, threatOther = hits.threat, ok3 = ok3 }
+        end)()''')
+        assert res['ok1'] is True and res['ok2'] is True and res['ok3'] is True, \
+            f'事件处理器执行报错: {dict(res)}'
+        assert res['plate'] == 'target', \
+            f'NAME_PLATE_UNIT_ADDED 未把第 3 参 nameplate 归一为 target: {dict(res)}'
+        assert res['threatPlayer'] == 1, \
+            f'UNIT_THREAT_SITUATION_UPDATE(player) 未刷新威胁光晕: {dict(res)}'
+        assert res['threatOther'] == 1, \
+            f'非 player/target 的 UNIT_THREAT_SITUATION_UPDATE 被误刷新: {dict(res)}'
+        return '姓名板/仇恨事件均从 (self, event, unit) 第 3 参取 unit，目标板同步与威胁光晕恢复触发'
+
+    check('审计回归-44：事件回调 unit 参数位次', test_44_event_handler_payload_signature)
+
+    # 45. 机密数值不得直接作为 for 上限（实机同类：secret number 比较/算术报错）
+    def test_45_secret_number_loop_bounds():
+        lua, mock, _ = boot_full()
+        sec_q = mock.NewSecret('questLogCount')
+        sec_f = mock.NewSecret('factionCount')
+        res = lua.eval(r'''(function(secQ, secF)
+            local QL = _G.C_QuestLog
+            local CR = _G.C_Reputation
+            local origQ = QL.GetNumQuestLogEntries
+            local origF = CR and CR.GetNumFactions
+            QL.GetNumQuestLogEntries = function() return secQ end
+
+            local xp = kkowoUI.Modules.Get("xpBar")
+            if xp and not xp._active then xp:Enable() end
+            local hLevel = xp and xp._handlers and xp._handlers["PLAYER_LEVEL_UP"]
+            local okXP, errXP = true, nil
+            if hLevel then okXP, errXP = pcall(hLevel, xp, "PLAYER_LEVEL_UP") end
+
+            local okBars, errBars = true, nil
+            local MC = kkowoUI._MC
+            if CR and origF and MC and MC.RefreshAllCharacterBars then
+                CR.GetNumFactions = function() return secF end
+                okBars, errBars = pcall(MC.RefreshAllCharacterBars)
+                CR.GetNumFactions = origF
+            end
+
+            QL.GetNumQuestLogEntries = origQ
+            return { okXP = okXP, errXP = errXP, okBars = okBars, errBars = errBars,
+                     hasHandler = hLevel ~= nil, hasBars = MC ~= nil and MC.RefreshAllCharacterBars ~= nil }
+        end)''')(sec_q, sec_f)
+        assert res['hasHandler'] is True, '未取到 xpBar 的 PLAYER_LEVEL_UP 处理器'
+        assert res['okXP'] is True, f'机密任务日志数量进入 for 上限后仍抛错: {res["errXP"]}'
+        assert res['hasBars'] is True, '未取到 MC.RefreshAllCharacterBars'
+        assert res['okBars'] is True, f'机密声望派系数进入 for 上限后仍抛错: {res["errBars"]}'
+        return '任务日志计数/声望派系数遇机密数值时安全降级，for 上限不再抛 secret value 错误'
+
+    check('审计回归-45：机密数值循环边界', test_45_secret_number_loop_bounds)
+
+    # 46. 第三方受限框体注册 ESC：IsShown 必须走 SafeIsShown（实机曾报 forbidden object）
+    def test_46_forbidden_frame_escape_close():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local F = kkowoUI
+            local EUI = _G.EllesmereUI
+            local orig = EUI.RegisterEscapeClose
+            local captured = nil
+            EUI.RegisterEscapeClose = function(frame) captured = frame end
+            local forb = {
+                IsForbidden = function() return true end,
+                IsShown = function() error("Attempt to access forbidden object") end,
+            }
+            local ok, err = pcall(F.Theme.RegisterEscapeClose, forb, function() end)
+            EUI.RegisterEscapeClose = orig
+            return { ok = ok, err = err, captured = captured == forb }
+        end)()''')
+        assert res['ok'] is True, f'受限框体注册 ESC 时裸调 IsShown 抛错: {res["err"]}'
+        assert res['captured'] is True, '受限框体未注册进 EUI 退出栈'
+        return '受限框体注册 ESC 走 F.SafeIsShown，不再触发 forbidden object'
+
+    check('审计回归-46：受限框体 ESC 注册的 IsShown 守卫', test_46_forbidden_frame_escape_close)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

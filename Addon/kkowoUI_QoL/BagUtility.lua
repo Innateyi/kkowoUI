@@ -359,9 +359,12 @@ local function GetContainerFreeSlots()
     end
     local free = 0
     for bag = 0, 4 do
-        local n, bagType = C.GetContainerNumFreeSlots(bag)
+        -- 12.x 背包 API 可能返回机密数值：直接比较/相加会抛 secret number，先 pcall + 脱敏
+        local okFree, rawFree, rawType = pcall(C.GetContainerNumFreeSlots, bag)
+        local n = okFree and F.PlainNumber(rawFree, 0) or 0
+        local bagType = okFree and F.PlainNumber(rawType, nil) or nil
         if bagType == 0 then
-            free = free + (n or 0)
+            free = free + n
         end
     end
     return free
@@ -384,11 +387,13 @@ local function ScanLowValueItems()
         -- 跳过箭袋/弹药袋/灵魂袋，且下面按物品类型再次过滤普通背包中的溢出弹药
         local bagType
         if C.GetContainerNumFreeSlots then
-            local _, bt = C.GetContainerNumFreeSlots(bag)
-            bagType = bt
+            -- 12.x 背包 API 在机密执行下可能返回机密数值：比较/自增前必须先脱敏
+            local okFree, _, bt = pcall(C.GetContainerNumFreeSlots, bag)
+            bagType = okFree and F.PlainNumber(bt, nil) or nil
         end
         if bagType == nil or bagType == 0 then
-            local slots = C.GetContainerNumSlots(bag) or 0
+            local okSlots, rawSlots = pcall(C.GetContainerNumSlots, bag)
+            local slots = okSlots and F.PlainNumber(rawSlots, 0) or 0
             for slot = 1, slots do
                 local info = C.GetContainerItemInfo(bag, slot)
                 if info and info.hyperlink and info.itemID and not info.isLocked then

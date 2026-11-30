@@ -242,7 +242,9 @@ local function GetCompletedQuestXP(force)
         return 0
     end
     local total = 0
-    for i = 1, QL.GetNumQuestLogEntries() do
+    -- 12.x 任务日志计数可能为机密数值：直接作为 for 上限会抛错，先脱敏
+    local questCount = F.PlainNumber(QL.GetNumQuestLogEntries(), 0)
+    for i = 1, questCount do
         local info = QL.GetInfo(i)
         if info and info.questID and not info.isHeader and QL.IsComplete(info.questID) then
             local ok, val = pcall(_G.GetQuestLogRewardXP, info.questID)

@@ -682,10 +682,14 @@ local function GetFreeBagSlots()
     if not (C and C.GetContainerNumFreeSlots) then return 0, 0 end
     local free, total = 0, 0
     for bag = 0, 4 do
-        local n, bagType = C.GetContainerNumFreeSlots(bag)
+        -- 12.x 背包 API 可能返回机密数值：直接比较/相加会抛 "secret number"，先 pcall + 脱敏
+        local okFree, rawFree, rawType = pcall(C.GetContainerNumFreeSlots, bag)
+        local n = okFree and F.PlainNumber(rawFree, 0) or 0
+        local bagType = okFree and F.PlainNumber(rawType, nil) or nil
         if bagType == 0 then
-            free = free + (n or 0)
-            total = total + (C.GetContainerNumSlots and C.GetContainerNumSlots(bag) or 0)
+            free = free + n
+            local okSlots, rawSlots = pcall(C.GetContainerNumSlots, bag)
+            total = total + (okSlots and F.PlainNumber(rawSlots, 0) or 0)
         end
     end
     return free, total

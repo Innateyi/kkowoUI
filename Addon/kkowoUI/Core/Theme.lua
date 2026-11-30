@@ -238,7 +238,8 @@ function Theme.RegisterEscapeClose(frame, onEscape)
             onEscape = type(onEscape) == "function" and onEscape or nil,
         })
         -- EUI.RegisterEscapeClose 仅挂 OnShow/OnHide，若窗体在注册当下已处于显示状态需立即唤醒代理
-        if frame.IsShown and frame:IsShown() then
+        -- （第三方框体可能是受限对象：裸调 IsShown 会抛 "Attempt to access forbidden object"）
+        if F.SafeIsShown(frame) then
             local proxy = _G.EllesmereUI_EscapeProxy
             if proxy and proxy.Show then
                 pcall(proxy.Show, proxy)

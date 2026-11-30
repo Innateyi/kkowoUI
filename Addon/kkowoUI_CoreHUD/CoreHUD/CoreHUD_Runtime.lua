@@ -2157,7 +2157,8 @@ function mod:OnEnable()
             end
         end)
     end)
-    self:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(_, unit)
+    -- 事件回调签名是 fn(self, event, ...)：unit 在第三位，写成 function(_, unit) 会把事件名当成 unit
+    self:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(_, _, unit)
         if not CH.SyncTargetPlateVisibility then return end
         if type(unit) == "string" and unit:match("^nameplate") then
             local hide = mod._active and CH.GetTargetBarVisible("target")
@@ -2165,7 +2166,10 @@ function mod:OnEnable()
             CH.SyncTargetPlateVisibility("target", hide == true)
         end
     end)
-    self:RegisterUnitEvent("UNIT_TARGET", "target", UpdateTargetOfTarget)
+    -- 直接传函数会把 self 当成 instant（fn(self, event, unit)），包一层保持原有「非首次显示才即时」的行为
+    self:RegisterUnitEvent("UNIT_TARGET", "target", function()
+        UpdateTargetOfTarget(nil)
+    end)
 
     self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
         SetCombatBadge(true, true)
@@ -2189,7 +2193,9 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_UPDATE_RESTING", function()
         if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end
     end)
-    self:RegisterEvent("UNIT_THREAT_SITUATION_UPDATE", function(_, unit)
+    -- 同上：UNIT_THREAT_SITUATION_UPDATE 的 unit 在第三位，旧写法永远拿不到 unit，
+    -- 导致威胁/法力光晕在仇恨变化时从不刷新
+    self:RegisterEvent("UNIT_THREAT_SITUATION_UPDATE", function(_, _, unit)
         if unit == nil or unit == "player" or unit == "target" then
             if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
         end

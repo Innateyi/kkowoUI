@@ -255,7 +255,9 @@ local function ResolveRowFaction(child)
     if not (name and CR.GetNumFactions and CR.GetFactionDataByIndex) then
         return nil
     end
-    for i = 1, CR.GetNumFactions() or 0 do
+    -- 12.x 声望派系数量可能为机密数值：先脱敏再作为循环上限
+    local factionCount = F.PlainNumber(CR.GetNumFactions(), 0)
+    for i = 1, factionCount do
         local d = CR.GetFactionDataByIndex(i)
         if d and d.name == name then
             return d
@@ -289,7 +291,8 @@ local function ResolveDetailFactionColor(root)
         end
     end
     collect(root, 0)
-    for i = 1, CR.GetNumFactions() or 0 do
+    local factionCount = F.PlainNumber(CR.GetNumFactions(), 0)
+    for i = 1, factionCount do
         local d = CR.GetFactionDataByIndex(i)
         if d and d.name and d.reaction and names[d.name] then
             local fc = _G.FACTION_BAR_COLORS and _G.FACTION_BAR_COLORS[d.reaction]
