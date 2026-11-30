@@ -222,6 +222,7 @@ def run_all():
             ('/kk', 'kw'),
             ('/kk', 'world'),
             ('/kk', 'unlock'),
+            ('/kk', 'unlock'),
             ('/kk', 'keys'),
             ('/kk', 'friendly'),
             ('/kk', 'hud'),
@@ -1711,7 +1712,9 @@ def run_all():
             assert(not (_G.kkowoUI_ChatBar:IsShown() and _G.kkowoUI_ChatBar:IsMouseClickEnabled() and _G.kkowoUI_ChatBar:GetAlpha() < 0.05),
                 "ChatBar 随 EUI 淡隐到 0 时不得仍接收鼠标点击（P3-15 K12）")
             cbar:SetEnabled(false)
-            assert(unregCalled["kkowoUI_ChatBar"] == true, "ChatBar.OnDisable 未注销 EUI 解锁监听（P3-16）")
+            assert(unregCalled["kkowoUI_ChatBar"] == true
+                or not (_G.kkowoUI.Mover and _G.kkowoUI.Mover.HasUnlockCallback and _G.kkowoUI.Mover.HasUnlockCallback("kkowoUI_ChatBar")),
+                "ChatBar.OnDisable 未注销解锁监听（P3-16）")
         ''')
 
         # 6) CoreHUD K3/K4 secret safety + PetFeedMenu combat close (P3-01..P3-05)
@@ -5796,13 +5799,13 @@ def run_all():
             local f = _G.kkowoUI_XPBar
             local pt = f and f:GetPoint(1)
             local key = {}
-            for _, n in ipairs({ "kkowoUI_XPBar", "kkowoUI_RollBars", "kkowoUI_PlayerHUD", "kkowoUI_TargetHUD" }) do
+            for _, n in ipairs({ "kkowoUI_XPBar", "kkowoUI_RollBars", "kkowoUI_CoreHUD", "kkowoUI_TopTargetHUD" }) do
                 key[n] = _G[n] ~= nil
             end
             return { point = pt, key = key }
         ''')
         assert str(tail.point) == 'TOPLEFT', f'全链路重载后经验条不在左上角: {tail.point}'
-        assert all(bool(tail.key[n]) for n in ('kkowoUI_XPBar', 'kkowoUI_RollBars')), \
+        assert all(bool(tail.key[n]) for n in ('kkowoUI_XPBar', 'kkowoUI_RollBars', 'kkowoUI_CoreHUD', 'kkowoUI_TopTargetHUD')), \
             f'全链路重载后关键框体丢失: {tail.key}'
         return '野外/主城/副本/战斗/机密/重载 6 阶段逐模块 Refresh 0 报错，重载后经验条仍在左上角'
 

@@ -1063,14 +1063,22 @@ local function SkinOneMirrorTimer(timerFrame, timerType)
     end
 
     if not active then
-        if rec.glassHost then rec.glassHost:Hide() end
+        if rec.bg then rec.bg:Hide() end
+        if rec.sheen then rec.sheen:Hide() end
         if rec.flow and rec.flow.SetEnabled then rec.flow:SetEnabled(false) end
+        if ST.ApplyRoundedBorder then ST.ApplyRoundedBorder(sb, 0) end
         if ST.ClearRoundedMask then ST.ClearRoundedMask(sb) end
         return
     end
 
     local h = F.PlainNumber(sb.GetHeight and sb:GetHeight(), 18) or 18
-    if h < 14 then h = 16; pcall(sb.SetHeight, sb, h) end
+    if h < 14 then
+        h = 16
+        local prot = sb.IsProtected and sb:IsProtected()
+        if not (prot and _G.InCombatLockdown and _G.InCombatLockdown()) then
+            pcall(sb.SetHeight, sb, h)
+        end
+    end
     local rad = math_min(ST.GetCornerRadius(6), math_max(3, math_floor(h * 0.45)))
 
     local wantFill = ST.GetBarFillTexture and ST.GetBarFillTexture(false) or ST.TEX.FLAT

@@ -726,6 +726,10 @@ local function UpdateStandaloneTick(self)
         self:Hide()
         return
     end
+    if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then
+        self:SetScript("OnUpdate", nil)
+        return
+    end
     local now = GetTime()
     local db = mod:GetDB()
     local s, e, d, kind
@@ -870,9 +874,25 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_STARTED_MOVING", function() state.moving = true end)
     self:RegisterEvent("PLAYER_STOPPED_MOVING", function() state.moving = false end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", ApplyModeLayout)
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_SwingTimerMotion", function(active)
+            if not container then return end
+            if active then
+                container:SetScript("OnUpdate", nil)
+            elseif mod._active and mod:GetDB().mode == "standalone" then
+                local now = GetTime()
+                if state.mhE > now or state.ohE > now or state.rE > now then
+                    container:SetScript("OnUpdate", UpdateStandaloneTick)
+                end
+            end
+        end)
+    end
 end
 
 function mod:OnDisable()
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_SwingTimerMotion", nil)
+    end
     inCombat = false
     if mhBar and mhBar._flow then mhBar._flow:SetEnabled(false) end
     if ohBar and ohBar._flow then ohBar._flow:SetEnabled(false) end

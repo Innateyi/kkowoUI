@@ -169,7 +169,7 @@ end
 local function MuteOriginalERBCastBar(mute)
     local erb = _G.ERB_CastBarFrame
     if not erb then return end
-    local unlockOn = _G.EllesmereUI and _G.EllesmereUI._unlockActive == true
+    local unlockOn = (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) == true
     local wantMute = mute and (not unlockOn)
 
     -- 永久挂钩 ERB_CastBarFrame：施法瞬间 EUI 自身的 Show/SetAlpha 可能早于我们运行，
@@ -178,7 +178,7 @@ local function MuteOriginalERBCastBar(mute)
         erbHooked = true
         local function EnforceERBMute()
             if erbAlphaBusy or not (mod._active and mutedERB) then return end
-            if _G.EllesmereUI and _G.EllesmereUI._unlockActive == true then return end
+            if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
             erbAlphaBusy = true
             pcall(erb.SetAlpha, erb, 0)
             if erb._barClip then pcall(erb._barClip.SetAlpha, erb._barClip, 0) end
@@ -292,7 +292,7 @@ local function MuteUFCastbar(host, on)
         ufHooked[host] = true
         local function Enforce(self)
             if ufAlphaBusy or mutedUFBar ~= self or not mod._active then return end
-            if _G.EllesmereUI and _G.EllesmereUI._unlockActive == true then return end
+            if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
             ufAlphaBusy = true
             pcall(self.SetAlpha, self, 0)
             ufAlphaBusy = false
@@ -307,7 +307,7 @@ local function MuteUFCastbar(host, on)
 end
 
 local function ApplyHostMute(on)
-    local unlockOn = _G.EllesmereUI and _G.EllesmereUI._unlockActive == true
+    local unlockOn = (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) == true
     local want = on and not unlockOn
     local kind, host = ResolveCastHost()
     castHostKind = kind
@@ -1356,9 +1356,8 @@ function mod:OnEnable()
     ApplyHostMute(true)
     AttachTargetCastSpark()
 
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.RegisterUnlockModeListener then
-        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_CastbarMotion", function(active)
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_CastbarMotion", function(active)
             if not mod._active then return end
             if active then
                 ApplyHostMute(false)
@@ -1371,6 +1370,7 @@ function mod:OnEnable()
                     PaintCastFillColor()
                     overlay:Show()
                 elseif overlay then
+                    overlay:SetScript("OnUpdate", nil)
                     overlay:Hide()
                 end
             else
@@ -1474,9 +1474,8 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.UnregisterUnlockModeListener then
-        pcall(EUI.UnregisterUnlockModeListener, EUI, "kkowoUI_CastbarMotion")
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_CastbarMotion", nil)
     end
     castState.active = false
     castState.nativeTimer = false

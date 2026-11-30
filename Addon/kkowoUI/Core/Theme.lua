@@ -899,7 +899,7 @@ local prettyOrderHooked = setmetatable({}, { __mode = "k" })
 
 local function SyncPrettyOverlayOrder(host, ov)
     if not (host and ov) then return end
-    if host.IsForbidden and host:IsForbidden() then return end
+    if F.IsForbiddenFrame(host) then return end
     local strata = host.GetFrameStrata and F.PlainString(host:GetFrameStrata(), nil) or nil
     local lvl = F.PlainNumber(host.GetFrameLevel and host:GetFrameLevel(), 200) or 200
     if ov.SetFixedFrameStrata then pcall(ov.SetFixedFrameStrata, ov, false) end
@@ -940,7 +940,7 @@ function Theme.EnsurePrettyCardOverlay(host, opts)
     ov:SetAllPoints(host)
     SyncPrettyOverlayOrder(host, ov)
     ov:EnableMouse(false)
-    if not prettyOrderHooked[host] and not (host.IsForbidden and host:IsForbidden()) then
+    if not prettyOrderHooked[host] and not F.IsForbiddenFrame(host) then
         prettyOrderHooked[host] = true
         local function resync(self)
             local cur = prettyOverlays[self]

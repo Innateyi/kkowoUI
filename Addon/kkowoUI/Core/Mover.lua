@@ -41,11 +41,20 @@ function Mover.ContentInsets(frame, pad)
     if not (frame and frame.GetLeft) or (F.IsForbiddenFrame and F.IsForbiddenFrame(frame)) then
         return 0, 0, 0, 0
     end
-    local fl = F.PlainNumber(frame:GetLeft(), nil)
-    local fr = F.PlainNumber(frame:GetRight(), nil)
-    local ft = F.PlainNumber(frame:GetTop(), nil)
-    local fb = F.PlainNumber(frame:GetBottom(), nil)
-    local fScale = F.PlainNumber(frame.GetEffectiveScale and frame:GetEffectiveScale(), 1) or 1
+    local okL, rawFL = pcall(frame.GetLeft, frame)
+    local okR, rawFR = pcall(frame.GetRight, frame)
+    local okT, rawFT = pcall(frame.GetTop, frame)
+    local okB, rawFB = pcall(frame.GetBottom, frame)
+    if not (okL and okR and okT and okB) then return 0, 0, 0, 0 end
+    local fl = F.PlainNumber(rawFL, nil)
+    local fr = F.PlainNumber(rawFR, nil)
+    local ft = F.PlainNumber(rawFT, nil)
+    local fb = F.PlainNumber(rawFB, nil)
+    local okFS, rawFS = false, nil
+    if frame.GetEffectiveScale then
+        okFS, rawFS = pcall(frame.GetEffectiveScale, frame)
+    end
+    local fScale = (okFS and F.PlainNumber(rawFS, 1)) or 1
     if not (fl and fr and ft and fb) or fScale <= 0 then return 0, 0, 0, 0 end
 
     local minL, maxR, minB, maxT = fl, fr, fb, ft
@@ -221,12 +230,21 @@ function Mover.SetUnlockOverride(state)
     end
 end
 
+local EnsureUnlockBridge
+
 function Mover.RegisterUnlockCallback(key, fn)
     if key == nil then return end
     unlockCallbacks[key] = type(fn) == "function" and fn or nil
+    if fn ~= nil then
+        EnsureUnlockBridge()
+    end
 end
 
-local function EnsureUnlockBridge()
+function Mover.HasUnlockCallback(key)
+    return key ~= nil and type(unlockCallbacks[key]) == "function"
+end
+
+EnsureUnlockBridge = function()
     if unlockBridgeInstalled then return end
     local EUI = _G.EllesmereUI
     if EUI and type(EUI.RegisterUnlockModeListener) == "function" then
@@ -343,7 +361,7 @@ function Mover.Register(opts)
         frame:SetClampedToScreen(true)
         frame:RegisterForDrag("LeftButton")
         frame:HookScript("OnDragStart", function(self)
-            if _G.IsShiftKeyDown() and not (InCombatLockdown and InCombatLockdown()) then
+            if _G.IsShiftKeyDown() and not Mover.IsUnlocked() and not (InCombatLockdown and InCombatLockdown()) then
                 dragging = true
                 activeDragStop = function() finishDrag(self, true) end
                 self:StartMoving()
@@ -357,6 +375,7 @@ function Mover.Register(opts)
         end)
     end
 
+    EnsureUnlockBridge()
     local EUI = _G.EllesmereUI
     if EUI and EUI.MakeUnlockElement then
         local el = EUI.MakeUnlockElement({
@@ -366,7 +385,10 @@ function Mover.Register(opts)
             order = opts.order or 50,
             getFrame = function() return frame end,
             getSize = function()
-                local s = F.PlainNumber(frame.GetScale and frame:GetScale(), 1) or 1
+                local fEff = F.PlainNumber(frame.GetEffectiveScale and frame:GetEffectiveScale(), nil)
+                local uiEff = UIParent and F.PlainNumber(UIParent.GetEffectiveScale and UIParent:GetEffectiveScale(), nil) or nil
+                local s = (fEff and uiEff and uiEff > 0) and (fEff / uiEff)
+                    or (F.PlainNumber(frame.GetScale and frame:GetScale(), 1) or 1)
                 local w = F.PlainNumber(frame.GetWidth and frame:GetWidth(), 0) or 0
                 local h = F.PlainNumber(frame.GetHeight and frame:GetHeight(), 0) or 0
                 return w * s, h * s

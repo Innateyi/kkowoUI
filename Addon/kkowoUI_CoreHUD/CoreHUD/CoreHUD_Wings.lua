@@ -727,7 +727,7 @@ local function UpdateIdleFade(instant)
     if not CH.coreFrame then return end
     local db = mod:GetDB()
     if not mod._active then return end
-    local unlockOn = _G.EllesmereUI and _G.EllesmereUI._unlockActive == true
+    local unlockOn = (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) == true
     local targetA = 1.0
     -- 脱战淡隐已统一到「脱战淡隐（统一开关）」：它接管时这里完全不碰透明度（两套淡隐会互相抢）；
     -- 不接管（总开关或「核心双翼」项关掉）时保持 100%，不再走下面这套独立淡隐
@@ -1464,8 +1464,8 @@ local function PositionTopRightMicroToggle(btn)
     if mmL and mmT and mmS > 0 and mm.GetChildren then
         local leftMost = mmL
         for _, ch in ipairs({ mm:GetChildren() }) do
-            if ch and ch ~= btn and not (ch.IsForbidden and ch:IsForbidden())
-                and ch.IsShown and ch:IsShown() and ch.GetLeft and ch.GetRight and ch.GetTop then
+            if ch and ch ~= btn and not F.IsForbiddenFrame(ch)
+                and F.SafeIsShown(ch) and ch.GetLeft and ch.GetRight and ch.GetTop then
                 local l = F.PlainNumber(ch:GetLeft(), nil)
                 local r = F.PlainNumber(ch:GetRight(), nil)
                 local t = F.PlainNumber(ch:GetTop(), nil)
@@ -2099,6 +2099,7 @@ CH.swingTicker:SetScript("OnUpdate", function(_, elapsed)
         return
     end
     if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then
+        CH.swingTicker:Hide()
         return
     end
     swingTickAccum = swingTickAccum + (elapsed or 0.016)

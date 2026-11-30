@@ -1422,7 +1422,9 @@ local function CreateFrames()
     xpFrame._stopHitDrag = StopHitDrag
 
     xpHitBox:SetScript("OnDragStart", function()
-        if _G.IsShiftKeyDown and _G.IsShiftKeyDown() and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+        if _G.IsShiftKeyDown and _G.IsShiftKeyDown()
+            and not (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked())
+            and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
             hitDragging = true
             xpFrame:StartMoving()
         end

@@ -382,7 +382,9 @@ local currentTargetMark = 0
 
 local function StartBarDrag()
     if not barFrame then return end
-    if _G.IsShiftKeyDown and _G.IsShiftKeyDown() and not (inCombat or (_G.InCombatLockdown and _G.InCombatLockdown())) then
+    if _G.IsShiftKeyDown and _G.IsShiftKeyDown()
+        and not (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked())
+        and not (inCombat or (_G.InCombatLockdown and _G.InCombatLockdown())) then
         isDraggingBar = true
         barFrame:StartMoving()
     end

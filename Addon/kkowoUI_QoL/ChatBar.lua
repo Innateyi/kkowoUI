@@ -2549,7 +2549,9 @@ local function CreateBar()
 
     local draggingChatBar = false
     local function StartFreeBarDrag()
-        if mod:GetDB().dockMode == "free" and _G.IsShiftKeyDown() and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+        if mod:GetDB().dockMode == "free" and _G.IsShiftKeyDown()
+            and not (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked())
+            and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
             draggingChatBar = true
             barFrame:StartMoving()
         end
@@ -2693,10 +2695,9 @@ local unlockListenerRegistered = false
 
 local function RegisterChatBarUnlockListener()
     if unlockListenerRegistered then return end
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.RegisterUnlockModeListener then
+    if F.Mover and F.Mover.RegisterUnlockCallback then
         unlockListenerRegistered = true
-        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_ChatBar", function(active)
+        F.Mover.RegisterUnlockCallback("kkowoUI_ChatBar", function(active)
             if not active and mod._active then
                 C_Timer.After(0, function()
                     if mod._active then
@@ -2713,9 +2714,8 @@ end
 local function UnregisterChatBarUnlockListener()
     if not unlockListenerRegistered then return end
     unlockListenerRegistered = false
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.UnregisterUnlockModeListener then
-        pcall(EUI.UnregisterUnlockModeListener, EUI, "kkowoUI_ChatBar")
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_ChatBar", nil)
     end
 end
 

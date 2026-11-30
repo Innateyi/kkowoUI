@@ -840,12 +840,7 @@ do
     local questDialogHooked = setmetatable({}, { __mode = "k" })
 
     local function IsSafeObj(o)
-        if type(o) ~= "table" then return false end
-        if o.IsForbidden then
-            local ok, forb = pcall(o.IsForbidden, o)
-            if not ok or forb then return false end
-        end
-        return true
+        return not F.IsForbiddenFrame(o)
     end
 
     local function IsTopPoint(pt)
@@ -1216,7 +1211,11 @@ do
                 SyncScrollFrameTopGuard(node, want)
                 return
             end
-            local clips = node.DoesClipChildren and node:DoesClipChildren()
+            local clips = false
+            if node.DoesClipChildren then
+                local okCl, rawCl = pcall(node.DoesClipChildren, node)
+                clips = okCl and (not F.IsSecret(rawCl)) and rawCl == true
+            end
             if node.GetRegions then
                 for _, reg in ipairs({ node:GetRegions() }) do
                     if IsSafeObj(reg) and reg.GetObjectType and reg:GetObjectType() == "FontString" then
@@ -1284,7 +1283,11 @@ do
             return
         end
         if root.GetRegions then
-            local clips = root.DoesClipChildren and root:DoesClipChildren()
+            local clips = false
+            if root.DoesClipChildren then
+                local okCl, rawCl = pcall(root.DoesClipChildren, root)
+                clips = okCl and (not F.IsSecret(rawCl)) and rawCl == true
+            end
             for _, reg in ipairs({ root:GetRegions() }) do
                 if IsSafeObj(reg) and reg.GetObjectType and F.PlainString(reg:GetObjectType(), nil) == "FontString" then
                     GuardFontStringHeight(reg, want)

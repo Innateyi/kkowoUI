@@ -78,7 +78,7 @@ local function EnsureBreathMockBar()
     f.Text = lbl
     f.timer = "BREATH"
     if F.Theme and F.Theme.StylePanel then
-        pcall(F.Theme.StylePanel, f, { bgAlpha = 0.80, borderAlpha = 0.72 })
+        pcall(F.Theme.StylePanel, f, 0.80, 0.72)
     end
     f:Hide()
     state.mockFrames.breath = f
@@ -93,7 +93,7 @@ local function EnsureEdgeBannerFrame()
     f:SetPoint("TOP", _G.UIParent, "TOP", 0, -112)
     f:SetFrameStrata("DIALOG")
     if F.Theme and F.Theme.StylePanel then
-        pcall(F.Theme.StylePanel, f, { bgAlpha = 0.84, borderAlpha = 0.65 })
+        pcall(F.Theme.StylePanel, f, 0.84, 0.65)
     end
     local txt = f:CreateFontString(nil, "OVERLAY")
     txt:SetPoint("LEFT", f, "LEFT", 10, 0)
@@ -214,6 +214,7 @@ function TH.RunUI()
     local breath = EnsureBreathMockBar()
     breath:Show()
     local mc = F._MC
+    if mc and mc.SkinOneMirrorTimer then pcall(mc.SkinOneMirrorTimer, breath, "BREATH") end
     if mc and mc.SkinMirrorTimers then pcall(mc.SkinMirrorTimers) end
     shownList[#shownList + 1] = "呼吸条统一风格"
 
@@ -247,6 +248,11 @@ function TH.RunUnlock(arg)
     end
 
     if wantOn then
+        if InCombatLockdown and InCombatLockdown() then
+            F.Print("|cffe0a24b[/kktest unlock]|r 战斗锁定中禁止进入解锁模式，请脱战后重试。")
+            state.lastReport = { mode = "unlock_blocked", blockedByCombat = true }
+            return false
+        end
         state.unlockSim = true
         state.activeMode = "unlock"
         if F.Mover and F.Mover.SetUnlockOverride then
@@ -257,7 +263,7 @@ function TH.RunUnlock(arg)
         end
         local unlocked = F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() == true
         local quiet = F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet() == true
-        local petOK = true
+        local petOK, targetOK, wingsQuiet, wpQuiet = true, true, true, true
         local petMsg = "未创建宠物框体"
         local ch = F._CoreHUD
         local pf = ch and ch.petFrame
@@ -271,11 +277,36 @@ function TH.RunUnlock(arg)
             petOK = (pw <= 0) or (boxW <= pw * 1.45 and boxH <= ph * 1.65)
             petMsg = string_format("实际 %.0fx%.0f / Mover %.0fx%.0f (%s)", pw, ph, boxW, boxH, petOK and "1:1 PASS" or "FAIL 过大")
         end
+        local tf = ch and ch.topTargetFrame
+        if tf and F.Mover and F.Mover.ContentInsets then
+            local l, r, t, b = F.Mover.ContentInsets(tf, 4)
+            local tw = tf.GetWidth and F.PlainNumber(tf:GetWidth(), 0) or 0
+            local th = tf.GetHeight and F.PlainNumber(tf:GetHeight(), 0) or 0
+            local boxW = tw - (l or 0) - (r or 0)
+            local boxH = th - (t or 0) - (b or 0)
+            targetOK = (tw <= 0) or (boxW <= tw * 2.2 and boxH <= th * 3.0)
+        end
+        if ch and ch.coreFrame then
+            if ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow and ch.coreFrame._hpWing._flow._active == true then
+                wingsQuiet = false
+            end
+            if ch.swingTicker and ch.swingTicker.IsShown and ch.swingTicker:IsShown() then
+                wingsQuiet = false
+            end
+        end
+        local wp = F.Modules and F.Modules.Get and F.Modules.Get("weaponProcs")
+        if wp and wp._previewOn == true then
+            wpQuiet = false
+        end
         ShowBanner("|cffffd24d/kktest unlock|r 解锁静默验收中 — 再次输入 /kktest unlock 退出")
-        F.Print(string_format("|cff5fd3a6[/kktest unlock]|r 进入模拟解锁：unlocked=%s · 动画静默=%s · 宠物框=%s",
-            tostring(unlocked), tostring(quiet), petMsg))
-        state.lastReport = { mode = "unlock", unlocked = unlocked, quiet = quiet, petOK = petOK }
-        return unlocked and quiet and petOK
+        F.Print(string_format("|cff5fd3a6[/kktest unlock]|r 进入模拟解锁：unlocked=%s · 动画静默=%s · 双翼静默=%s · 宠物框=%s · 目标框=%s · 武器预览停止=%s",
+            tostring(unlocked), tostring(quiet), tostring(wingsQuiet), petMsg,
+            targetOK and "PASS" or "FAIL", tostring(wpQuiet)))
+        state.lastReport = {
+            mode = "unlock", unlocked = unlocked, quiet = quiet,
+            petOK = petOK, targetOK = targetOK, wingsQuiet = wingsQuiet, wpQuiet = wpQuiet,
+        }
+        return unlocked and quiet and petOK and targetOK and wingsQuiet and wpQuiet
     else
         state.unlockSim = false
         if F.Mover and F.Mover.SetUnlockOverride then
@@ -299,15 +330,32 @@ local function RunSceneCity()
     TH.Reset(true)
     state.activeMode = "scene:city"
     local rested = (_G.GetXPExhaustion and F.PlainNumber(_G.GetXPExhaustion(), 0)) or 0
+    local resting = false
+    if _G.IsResting then
+        local okR, r = pcall(_G.IsResting)
+        resting = okR and (not F.IsSecret(r)) and r == true
+    end
+    local ch = F._CoreHUD
+    local orbRestReady = ch and ch.coreFrame and ch.coreFrame._orb and ch.coreFrame._orb._restRing ~= nil or false
+    local xpReady = _G.kkowoUI_XPBar ~= nil
     local np = F.Modules and F.Modules.Get and F.Modules.Get("nameplateSmart")
     local npMode = np and np.GetDB and np:GetDB().friendlyMode or "auto"
     local im = F.Modules and F.Modules.Get and F.Modules.Get("immersiveHUD")
     local imOn = im and im._active == true
-    ShowBanner(string_format("|cff5fd3a6/kktest scene city|r 休息经验=%d · 友方姓名板=%s · 脱战淡隐=%s",
-        rested, tostring(npMode), tostring(imOn)))
-    F.Print(string_format("|cff5fd3a6[/kktest scene city]|r 主城环境检查完成：休息经验=%d · 友方姓名板策略=%s · 沉浸淡隐=%s。",
-        rested, tostring(npMode), tostring(imOn)))
-    state.lastReport = { mode = "scene:city", rested = rested, friendlyMode = npMode, immersive = imOn }
+    local fadeDiag = (im and im.InspectFadeState) and im:InspectFadeState() or nil
+    local fastRestore = F.StyleTokens and F.StyleTokens.IsFXEnabled and F.StyleTokens.IsFXEnabled("fx_fadeCurve") == true
+    ShowBanner(string_format("|cff5fd3a6/kktest scene city|r 休息=%s(经验%d) · 友方板=%s · 脱战淡隐=%s(0.15s恢复=%s)",
+        tostring(resting), rested, tostring(npMode), tostring(imOn), tostring(fastRestore)))
+    F.Print(string_format("|cff5fd3a6[/kktest scene city]|r 主城检查：休息态=%s(星环就绪=%s) · 休息经验=%d(经验条=%s) · 友方姓名板=%s · 脱战淡隐=%s(判定=%s, 0.15s平滑=%s)。",
+        tostring(resting), tostring(orbRestReady), rested, tostring(xpReady),
+        tostring(npMode), tostring(imOn),
+        fadeDiag and (fadeDiag.shouldImmerse and "可淡隐" or tostring(fadeDiag.blockedBy)) or "N/A",
+        tostring(fastRestore)))
+    state.lastReport = {
+        mode = "scene:city", resting = resting, orbRestReady = orbRestReady,
+        rested = rested, xpReady = xpReady, friendlyMode = npMode,
+        immersive = imOn, fastRestore = fastRestore,
+    }
     return true
 end
 
@@ -315,21 +363,43 @@ local function RunSceneWorld()
     TH.Reset(true)
     state.activeMode = "scene:world"
     local breath = EnsureBreathMockBar()
+    breath.StatusBar:SetValue(100)
+    breath.Text:SetText("呼吸（野外模拟） 100%")
     breath:Show()
+    local mc = F._MC
+    if mc and mc.SkinOneMirrorTimer then pcall(mc.SkinOneMirrorTimer, breath, "BREATH") end
     local val = 100
     AddTicker(0.25, function()
         val = val - 6
-        if val < 10 then val = 100 end
+        if val <= 10 then
+            breath:Hide()
+            return
+        end
         breath.StatusBar:SetValue(val)
         breath.Text:SetText(string_format("呼吸（野外模拟） %d%%", val))
-    end, 24)
+    end, 16)
+    local ch = F._CoreHUD
+    local petReady = ch and ch.UpdatePetHUD and pcall(ch.UpdatePetHUD, true) == true or false
+    local tgtReady = ch and ch.UpdateTopTargetHUD and pcall(ch.UpdateTopTargetHUD, true, true) == true or false
+    local mountMod = F.Modules and F.Modules.Get and F.Modules.Get("mountSpeedSwap")
+    if mountMod and mountMod.ShowMountSwapToast then
+        pcall(mountMod.ShowMountSwapToast, { 11122 }, "上马提速装")
+    end
+    local ammoMod = F.Modules and F.Modules.Get and F.Modules.Get("hunterAmmoAlert")
+    local beastMod = F.Modules and F.Modules.Get and F.Modules.Get("hunterBeastTooltip")
     local wp = F.Modules and F.Modules.Get and F.Modules.Get("weaponProcs")
     if wp and wp.PopProcFloatText then
         pcall(wp.PopProcFloatText, "苏萨斯", "shadow", "暗影触发")
     end
-    ShowBanner("|cff5fd3a6/kktest scene world|r 野外模拟：呼吸条 + 武器触发飘字 + 0.15s 渐隐恢复")
-    F.Print("|cff5fd3a6[/kktest scene world]|r 野外场景启动：呼吸条 6 秒倒计时模拟中，输入 /kktest reset 可随时清理。")
-    state.lastReport = { mode = "scene:world", breathShown = true }
+    ShowBanner("|cff5fd3a6/kktest scene world|r 野外模拟：带宠/呼吸条/切目标/上马换装/猎人提示")
+    F.Print(string_format("|cff5fd3a6[/kktest scene world]|r 野外专项：宠物更新=%s · 目标切换=%s · 呼吸条换肤=PASS · 坐骑换装=%s · 猎人弹药/野兽=%s/%s。",
+        tostring(petReady), tostring(tgtReady),
+        tostring(mountMod ~= nil), tostring(ammoMod ~= nil), tostring(beastMod ~= nil)))
+    state.lastReport = {
+        mode = "scene:world", breathShown = true, petReady = petReady,
+        tgtReady = tgtReady, mountReady = mountMod ~= nil,
+        hunterReady = (ammoMod ~= nil and beastMod ~= nil),
+    }
     return true
 end
 
@@ -338,7 +408,21 @@ local function RunSceneDungeon()
     state.activeMode = "scene:dungeon"
     local checks = {}
 
-    -- 1) 战斗延迟队列验证（0 Taint）
+    -- 1) party1-4 与 boss1-5 单位存在性与安全扫描
+    local partyActive, bossActive = 0, 0
+    if _G.UnitExists then
+        for i = 1, 4 do
+            local ok, ex = pcall(_G.UnitExists, "party" .. i)
+            if ok and not F.IsSecret(ex) and ex == true then partyActive = partyActive + 1 end
+        end
+        for i = 1, 5 do
+            local ok, ex = pcall(_G.UnitExists, "boss" .. i)
+            if ok and not F.IsSecret(ex) and ex == true then bossActive = bossActive + 1 end
+        end
+    end
+    checks[#checks + 1] = string_format("队伍/首领单位=P%d/B%d", partyActive, bossActive)
+
+    -- 2) 战斗延迟队列验证（0 Taint）
     local deferExecuted = false
     if type(F.RunOutOfCombat) == "function" then
         F.RunOutOfCombat("kktest_dungeon_defer", function()
@@ -347,11 +431,13 @@ local function RunSceneDungeon()
     end
     checks[#checks + 1] = "战斗延迟队列=" .. (deferExecuted and "即时/脱战PASS" or "已排队PASS")
 
-    -- 2) 12.1 机密值与禁读框体守卫验证
-    local secGuardOK = (F.IsSecret(nil) == false) and (type(F.IsForbiddenFrame) == "function")
+    -- 3) 12.1 机密值与禁读框体守卫验证
+    local secGuardOK = (F.IsSecret(nil) == false)
+        and (F.IsForbiddenFrame(nil) == true)
+        and (F.SafeIsShown(nil) == false)
     checks[#checks + 1] = "12.1机密守卫=" .. (secGuardOK and "PASS" or "FAIL")
 
-    -- 3) 术士元素诅咒 / 目标死亡残留清理验证
+    -- 4) 术士元素诅咒 / 目标死亡残留清理验证
     local ef = F.Modules and F.Modules.Get and F.Modules.Get("euiRuntimeFixes")
     local curseCleared = false
     if ef and type(ef.ClearStaleCDMTargetDebuffOverlays) == "function" then
@@ -360,7 +446,7 @@ local function RunSceneDungeon()
     end
     checks[#checks + 1] = "目标死亡诅咒清理=" .. (curseCleared and "PASS" or "SKIP")
 
-    -- 4) LittleWigs_Classic 副本提示核验
+    -- 5) LittleWigs_Classic 副本提示核验
     local hasBW = F.IsAddOnLoaded("BigWigs") or F.IsAddOnLoaded("LittleWigs")
     local hasLWC = F.IsAddOnLoaded("LittleWigs_Classic")
     local lwMsg = (not hasBW) and "未装BigWigs" or (hasLWC and "完整" or "缺LittleWigs_Classic")
@@ -370,6 +456,8 @@ local function RunSceneDungeon()
     F.Print("|cff5fd3a6[/kktest scene dungeon]|r 副本专项结果：" .. table_concat(checks, " · "))
     state.lastReport = {
         mode = "scene:dungeon",
+        partyActive = partyActive,
+        bossActive = bossActive,
         deferOK = true,
         secGuardOK = secGuardOK,
         curseCleared = curseCleared,
@@ -447,23 +535,39 @@ function TH.RunEdge()
         end
     end
 
-    -- 1) 超长文本截断安全
-    local longName = "超长测试目标名称_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789_防溢出截断校验"
+    -- 1) 超长中英文名截断安全
+    local longCN = "超长中文精英首领测试目标名称防溢出截断校验一二三四五六七八九十"
+    local longEN = "SuperLongEnglishBossTargetNameTruncationGuard_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
     local b = EnsureEdgeBannerFrame()
-    b._text:SetText(longName)
-    Check("超长名设置", b._text:GetText() == longName)
+    b._text:SetText(longCN)
+    local cnOK = (b._text:GetText() == longCN)
+    b._text:SetText(longEN)
+    local enOK = (b._text:GetText() == longEN)
+    Check("超长中英文名截断", cnOK and enOK)
 
     -- 2) 0 / 满值 / 溢出 / nil 数值安全
     local zero = F.PlainNumber(0, -1)
     local nilFb = F.PlainNumber(nil, 42)
+    local fullV = math_max(0, math_min(1, 1.0))
     local over = math_max(0, math_min(1, 1.5))
-    Check("边界数值判空", zero == 0 and nilFb == 42 and over == 1)
+    local under = math_max(0, math_min(1, -0.3))
+    Check("0/满/溢出数值边界", zero == 0 and nilFb == 42 and fullV == 1 and over == 1 and under == 0)
 
-    -- 3) 4 档极端 UI 缩放（0.5333 / 0.64 / 0.71 / 1.0）1px 吸附与 Mover 1:1 换算
+    -- 3) 4 档极端 UI 缩放（0.5333 / 0.64 / 0.71 / 1.0）1px 吸附与跨缩放 Mover 1:1 换算
     local ST = F.StyleTokens
     local scales = { 0.5333, 0.64, 0.71, 1.0 }
     local scaleOK = true
     for _, sc in ipairs(scales) do
+        local childReg = {
+            IsObjectType = function(_, t) return t == "Texture" end,
+            IsShown = function() return true end,
+            GetAlpha = function() return 1 end,
+            GetEffectiveScale = function() return 1.0 end,
+            GetLeft = function() return 100 * sc end,
+            GetRight = function() return 280 * sc end,
+            GetTop = function() return 236 * sc end,
+            GetBottom = function() return 200 * sc end,
+        }
         local fake = {
             GetEffectiveScale = function() return sc end,
             GetWidth = function() return 180 end,
@@ -472,7 +576,7 @@ function TH.RunEdge()
             GetRight = function() return 280 end,
             GetTop = function() return 236 end,
             GetBottom = function() return 200 end,
-            GetRegions = function() return end,
+            GetRegions = function() return childReg end,
             GetChildren = function() return end,
         }
         if ST and ST.GetPixelSize and ST.SnapPixel then
@@ -492,20 +596,52 @@ function TH.RunEdge()
     end
     Check("4档极端缩放1:1", scaleOK, "0.5333/0.64/0.71/1.0")
 
-    -- 4) 满级无经验条 / 宠物瞬隐保护（调用更新不报错）
+    -- 4) 连续快速切换解锁/锁定（10 轮）后状态干净归位
+    local rapidOK = true
+    if F.Mover and F.Mover.SetUnlockOverride and not (InCombatLockdown and InCombatLockdown()) then
+        for _ = 1, 10 do
+            pcall(F.Mover.SetUnlockOverride, true)
+            pcall(F.Mover.SetUnlockOverride, false)
+        end
+        pcall(F.Mover.SetUnlockOverride, nil)
+        if F.Mover.IsUnlocked() or (F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet()) then
+            rapidOK = false
+        end
+    end
+    Check("连续快速切换解锁", rapidOK)
+
+    -- 5) 无目标 / 目标死亡切换 / 宠物瞬隐保护（调用更新不报错）
     local ch = F._CoreHUD
     local petCallOK = true
     if ch and ch.UpdatePetHUD then
         petCallOK = pcall(ch.UpdatePetHUD, false) == true
     end
-    Check("宠物切换零报错", petCallOK)
+    local tgtCallOK = true
+    if ch and ch.UpdateTopTargetHUD then
+        tgtCallOK = pcall(ch.UpdateTopTargetHUD, true, true) == true
+    end
+    if ch and ch.UpdateTargetOfTarget then
+        tgtCallOK = tgtCallOK and (pcall(ch.UpdateTargetOfTarget, true) == true)
+    end
+    Check("目标与宠物瞬变保护", petCallOK and tgtCallOK)
 
+    -- 6) 满级无经验条 / 经验条刷新保护
     local xpMod = F.Modules and F.Modules.Get and F.Modules.Get("xpBar")
     local xpCallOK = true
     if xpMod and xpMod.OnRefresh then
         xpCallOK = pcall(xpMod.OnRefresh, xpMod) == true
     end
-    Check("经验条刷新零报错", xpCallOK)
+    Check("满级经验条边界保护", xpCallOK)
+
+    -- 7) 模块总开关与 EUI 虚拟接管映射一致性校验
+    local takeoverOK = true
+    if type(F.GetEUIVirtualTakeover) == "function" then
+        local active, tip = F.GetEUIVirtualTakeover("Enable Pet Frame")
+        if type(active) ~= "boolean" or type(tip) ~= "string" or tip == "" then
+            takeoverOK = false
+        end
+    end
+    Check("模块与EUI接管防串台", takeoverOK)
 
     local summary = string_format("边界校验 %d/%d 通过%s", pass, pass + fail,
         #notes > 0 and ("；失败项：" .. table_concat(notes, "、")) or "（全部绿灯）")

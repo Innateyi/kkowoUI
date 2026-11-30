@@ -154,12 +154,7 @@ local function GetUnitQuestProgress(unit)
 end
 
 local function IsSafe(f)
-    if not f then return false end
-    if f.IsForbidden then
-        local ok, forb = pcall(f.IsForbidden, f)
-        if not ok or forb then return false end
-    end
-    return true
+    return not F.IsForbiddenFrame(f)
 end
 
 local function GetEUINPNS()
@@ -872,7 +867,7 @@ end
 
 local function UpdatePlateCastContrast(plate, fx, unit)
     if not (fx and fx.castGlow) then return end
-    if not (mod._active and mod:GetDB().castContrast ~= false and unit and plate.cast and plate.cast:IsShown()) then
+    if not (mod._active and mod:GetDB().castContrast ~= false and unit and F.SafeIsShown(plate.cast)) then
         ClearPlateCastContrast(plate, fx)
         return
     end
@@ -933,7 +928,7 @@ local function ComputeSidePush(plate, side, ah)
             if n > extent then extent = n end
         end
         local rmPos = type(npNS.GetRaidMarkerPos) == "function" and npNS.GetRaidMarkerPos() or nil
-        if rmPos == side and plate.raidFrame and plate.raidFrame.IsShown and plate.raidFrame:IsShown() then
+        if rmPos == side and F.SafeIsShown(plate.raidFrame) then
             local rSz = F.PlainNumber(plate.raidFrame._npSz, nil)
                 or (type(npNS.GetRaidMarkerSize) == "function" and F.PlainNumber(npNS.GetRaidMarkerSize(), nil))
                 or 24
@@ -957,7 +952,7 @@ local function AnchorBreathingArrows(plate, fx, w, h)
 
     -- 左侧箭头：若 EUI 原生左箭头处于显示状态（仅被我们 SetAlpha(0) 静音），直接同步其防重叠外推坐标
     fx.leftBox:ClearAllPoints()
-    if plate.leftArrow and IsSafe(plate.leftArrow) and plate.leftArrow.IsShown and plate.leftArrow:IsShown() then
+    if F.SafeIsShown(plate.leftArrow) then
         fx.leftBox:SetPoint("TOP", plate.leftArrow, "CENTER", 0, halfH)
         fx.leftBox:SetPoint("BOTTOM", plate.leftArrow, "CENTER", 0, -halfH)
     else
@@ -970,7 +965,7 @@ local function AnchorBreathingArrows(plate, fx, w, h)
 
     -- 右侧箭头同理
     fx.rightBox:ClearAllPoints()
-    if plate.rightArrow and IsSafe(plate.rightArrow) and plate.rightArrow.IsShown and plate.rightArrow:IsShown() then
+    if F.SafeIsShown(plate.rightArrow) then
         fx.rightBox:SetPoint("TOP", plate.rightArrow, "CENTER", 0, halfH)
         fx.rightBox:SetPoint("BOTTOM", plate.rightArrow, "CENTER", 0, -halfH)
     else
@@ -1114,7 +1109,7 @@ end
 outlineAnimTask._tick = function(task, dt)
     local plate = task.plate
     local fx = task.fx
-    if not (mod._active and ST.IsFXEnabled("fx_plateOutline") and plate and fx and IsSafe(plate) and plate:IsShown()) then
+    if not (mod._active and ST.IsFXEnabled("fx_plateOutline") and plate and fx and F.SafeIsShown(plate)) then
         if fx and fx.targetOutline then fx.targetOutline:Hide() end
         if plate and fx then ClearOutlineRoundedBorder(plate, fx) end
         task.plate = nil
@@ -1181,7 +1176,7 @@ local function PaintSinglePlate(plate, instantTrail)
 
     local unit = plate.unit
     local db = mod:GetDB()
-    local active = mod._active == true and unit ~= nil and plate:IsShown()
+    local active = mod._active == true and unit ~= nil and F.SafeIsShown(plate)
     local hasTarget = false
     if _G.UnitExists then
         local okT, exT = pcall(_G.UnitExists, "target")
@@ -1364,7 +1359,7 @@ local function RefreshAllPlates(instantTrail)
     local anyTarget = false
     for _, plate in pairs(plates) do
         PaintSinglePlate(plate, instantTrail)
-        if IsSafe(plate) and plate:IsShown() and plate.unit and IsUnitTarget(plate.unit) then
+        if F.SafeIsShown(plate) and plate.unit and IsUnitTarget(plate.unit) then
             anyTarget = true
         end
     end

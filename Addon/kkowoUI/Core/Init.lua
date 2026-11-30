@@ -44,11 +44,12 @@ function F.IsSecret(v)
 end
 
 function F.IsForbiddenFrame(obj)
-    if obj == nil then return true end
+    local t = type(obj)
+    if t ~= "table" and t ~= "userdata" then return true end
     if F.IsSecret(obj) then return true end
     if obj.IsForbidden then
         local ok, forb = pcall(obj.IsForbidden, obj)
-        if not ok or forb == true then
+        if not ok or F.IsSecret(forb) or forb == true then
             return true
         end
     end

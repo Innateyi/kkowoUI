@@ -90,7 +90,7 @@ do
     -- 钩住全部已接管框体的 SetAlpha，脱战淡隐态且未悬停时当帧立即压回目标淡隐值（0 闪屏、覆盖全框体）
     local function EnsureAlphaGuard(frame)
         if not (frame and _G.hooksecurefunc and not alphaHooked[frame]) then return end
-        if frame.IsForbidden and frame:IsForbidden() then return end
+        if F.IsForbiddenFrame(frame) then return end
         alphaHooked[frame] = true
         _G.hooksecurefunc(frame, "SetAlpha", function(self, a)
             if alphaGuardBusy or not (mod._active and isImmersiveNow and managed[self]) then return end
@@ -259,7 +259,7 @@ do
         for k in pairs(seenBuf) do seenBuf[k] = nil end
         local function addFrame(f, rest)
             if not f or seenBuf[f] then return end
-            if (f.IsForbidden and f:IsForbidden()) or not (f.IsShown and f:IsShown()) then return end
+            if F.IsForbiddenFrame(f) or not F.SafeIsShown(f) then return end
             if f._visHidden == true then return end
             -- 不抢占被 EUI 自身 visibility="never" 隐藏（alpha==0 且未由本模块接管）的框体
             local a = F.PlainNumber(f:GetAlpha(), 1)
@@ -324,10 +324,10 @@ do
         -- 父子都在名单里时只淡父框体（否则透明度相乘，子框体会淡得过头，例如属性卡片挂在 EUI 属性面板上）
         for i = #targetBuf, 1, -1 do
             local f = targetBuf[i]
-            local p = (not (f.IsForbidden and f:IsForbidden())) and f.GetParent and f:GetParent() or nil
+            local p = (not F.IsForbiddenFrame(f)) and f.GetParent and f:GetParent() or nil
             local depth = 0
             while p and depth < 10 do
-                if p.IsForbidden and p:IsForbidden() then break end
+                if F.IsForbiddenFrame(p) then break end
                 if seenBuf[p] then
                     table.remove(targetBuf, i)
                     break
@@ -425,7 +425,7 @@ do
     local function ShouldImmerse()
         if not mod._active then return false end
         local db = mod:GetDB()
-        if _G.EllesmereUI and _G.EllesmereUI._unlockActive then return false end
+        if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return false end
         local inInst = IsInCombatInstance()
         if IsPlayerCombatBusy(inInst) then return false end
         if SafeBoolCall(_G.UnitExists, "target") then return false end
@@ -461,7 +461,7 @@ do
             animTargets[f] = nil
             return
         end
-        local shown = f.IsShown and f:IsShown()
+        local shown = F.SafeIsShown(f)
         FadeFrameTo(f, restAlpha[f] or 1.0, instant or not shown)
     end
 
@@ -548,7 +548,7 @@ do
                     end
                 end
                 for f in pairs(managed) do
-                    if f and not (f.IsForbidden and f:IsForbidden()) and f.IsShown and f:IsShown() then
+                    if F.SafeIsShown(f) then
                         local rest = restAlpha[f] or 1.0
                         local over = SafeIsMouseOver(f)
                         local want = over and rest or math_min(rest, a)
@@ -721,7 +721,7 @@ do
             false, not modOn, modOn and "已启用" or "未启用")
 
         -- 2) EUI 解锁模式
-        local unlockOn = (_G.EllesmereUI and _G.EllesmereUI._unlockActive == true) == true
+        local unlockOn = (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) == true
         addCond("unlockMode", "EUI 解锁模式", tostring(unlockOn), false, unlockOn, unlockOn and "解锁拖动中" or "关闭")
 
         -- 3) 战斗锁定（永不机密）
@@ -886,7 +886,7 @@ do
 
         local managedList = {}
         for f in pairs(managed) do
-            if f and not (f.IsForbidden and f:IsForbidden()) then
+            if not F.IsForbiddenFrame(f) then
                 local nm = (f.GetName and F.PlainString(f:GetName(), nil)) or "<anon>"
                 local curA = f.GetAlpha and F.PlainNumber(f:GetAlpha(), nil) or nil
                 managedList[#managedList + 1] = {
@@ -954,10 +954,9 @@ do
     end
 
     function mod:OnEnable()
-        local EUI = _G.EllesmereUI
-        if not unlockHooked and EUI and EUI.RegisterUnlockModeListener then
+        if not unlockHooked and F.Mover and F.Mover.RegisterUnlockCallback then
             unlockHooked = true
-            pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_ImmersiveHUD", function(active)
+            F.Mover.RegisterUnlockCallback("kkowoUI_ImmersiveHUD", function(active)
                 if not mod._active then return end
                 if active then
                     RestoreAllManaged(true)
@@ -1010,9 +1009,8 @@ do
 
     function mod:OnDisable()
         chatWatchToken = chatWatchToken + 1
-        local EUI = _G.EllesmereUI
-        if unlockHooked and EUI and EUI.UnregisterUnlockModeListener then
-            pcall(EUI.UnregisterUnlockModeListener, EUI, "kkowoUI_ImmersiveHUD")
+        if unlockHooked and F.Mover and F.Mover.RegisterUnlockCallback then
+            F.Mover.RegisterUnlockCallback("kkowoUI_ImmersiveHUD", nil)
             unlockHooked = false
         end
         RestoreAllManaged(true)
@@ -1171,7 +1169,8 @@ do
 
     local function IsInCombatInstance()
         if not _G.GetInstanceInfo then return false end
-        local _, iType = _G.GetInstanceInfo()
+        local ok, _, rawType = pcall(_G.GetInstanceInfo)
+        local iType = ok and F.PlainString(rawType, nil) or nil
         return iType == "party" or iType == "raid" or iType == "scenario" or iType == "arena" or iType == "pvp"
     end
 
@@ -1179,14 +1178,20 @@ do
         if db.forceBoost then return "raid" end
         local iType = "none"
         if _G.GetInstanceInfo then
-            local _, t = _G.GetInstanceInfo()
-            if type(t) == "string" then iType = t end
+            local ok, _, rawT = pcall(_G.GetInstanceInfo)
+            local t = ok and F.PlainString(rawT, nil) or nil
+            if t then iType = t end
         end
-        local members = (_G.GetNumGroupMembers and _G.GetNumGroupMembers()) or 0
+        local members = (_G.GetNumGroupMembers and F.PlainNumber(_G.GetNumGroupMembers(), 0)) or 0
         if db.autoRaidTier ~= false and (iType == "raid" or members >= 15) then
             return "raid"
         end
-        if db.autoCityTier ~= false and not IsInCombatInstance() and (_G.IsResting and _G.IsResting()) then
+        local resting = false
+        if _G.IsResting then
+            local okR, r = pcall(_G.IsResting)
+            resting = okR and (not F.IsSecret(r)) and r == true
+        end
+        if db.autoCityTier ~= false and not IsInCombatInstance() and resting then
             return "city"
         end
         return "normal"

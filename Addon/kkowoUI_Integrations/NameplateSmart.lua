@@ -178,13 +178,16 @@ do
 
     local function IsInCombatInstance()
         if not _G.GetInstanceInfo then return false end
-        local _, iType = _G.GetInstanceInfo()
+        local ok, _, rawType = pcall(_G.GetInstanceInfo)
+        local iType = ok and F.PlainString(rawType, nil) or nil
         return iType == "party" or iType == "raid" or iType == "scenario" or iType == "arena" or iType == "pvp"
     end
 
     local function IsInCityOrRest()
         if IsInCombatInstance() then return false end
-        return (_G.IsResting and _G.IsResting()) and true or false
+        if not _G.IsResting then return false end
+        local ok, rest = pcall(_G.IsResting)
+        return ok and (not F.IsSecret(rest)) and rest == true
     end
 
     local function SnapshotCVars(store, list)
@@ -457,9 +460,8 @@ do
                 return
             end
 
-            local settingsOpen = _G.SettingsPanel and _G.SettingsPanel.IsShown and _G.SettingsPanel:IsShown()
-            local euiOpen = _G.EllesmereUI and _G.EllesmereUI._mainFrame
-                and _G.EllesmereUI._mainFrame.IsShown and _G.EllesmereUI._mainFrame:IsShown()
+            local settingsOpen = F.SafeIsShown(_G.SettingsPanel)
+            local euiOpen = F.SafeIsShown(_G.EllesmereUI and _G.EllesmereUI._mainFrame)
             local now = _G.GetTime and _G.GetTime() or 0
             local inGuardWindow = (now <= euiGuardUntil) or euiOpen
 

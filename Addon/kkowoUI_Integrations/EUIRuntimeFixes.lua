@@ -107,16 +107,11 @@ local function GetEUIActiveNameplateProfile()
 end
 
 local function IsSafeFrame(f)
-    if not f then return false end
-    if f.IsForbidden then
-        local ok, forb = pcall(f.IsForbidden, f)
-        if not ok or forb then return false end
-    end
-    return true
+    return not F.IsForbiddenFrame(f)
 end
 
 local function IsTopRowFrame(frame, health)
-    if not (IsSafeFrame(frame) and IsSafeFrame(health) and frame.IsShown and frame:IsShown()) then
+    if not (F.SafeIsShown(frame) and IsSafeFrame(health)) then
         return false, nil
     end
     local ok, p, rel, rp = pcall(frame.GetPoint, frame, 1)
@@ -156,7 +151,7 @@ local function SyncQuestTextFontSize(plate)
     local qf = plate.questTextFrame
     local nameFS = plate.name
     local health = plate.health
-    if not (IsSafeFrame(qf) and IsSafeFrame(nameFS) and IsSafeFrame(health) and qf.IsShown and qf:IsShown()) then
+    if not (F.SafeIsShown(qf) and IsSafeFrame(nameFS) and IsSafeFrame(health)) then
         return
     end
     local onTop = IsTopRowFrame(qf, health)
@@ -394,7 +389,7 @@ end
 local function TreatMenuFrame(menu)
     if not (mod._active and mod:GetDB().fixMenuOverlap ~= false) then return end
     if _G.InCombatLockdown and _G.InCombatLockdown() then return end
-    if not (IsSafeFrame(menu) and menu.IsShown and menu:IsShown()) then return end
+    if not F.SafeIsShown(menu) then return end
 
     BoostMenuBackdropOpacity(menu)
 
@@ -403,7 +398,7 @@ local function TreatMenuFrame(menu)
     local already = false
     for i = 1, #openMenus do
         local m = openMenus[i]
-        if IsSafeFrame(m) and m.IsShown and m:IsShown() then
+        if F.SafeIsShown(m) then
             kept[#kept + 1] = m
             if m == menu then already = true end
         end
@@ -576,13 +571,13 @@ local function AttachCDMGreyGlowHints()
     if not mod._active then return end
     local EUI = _G.EllesmereUI
     local main = EUI and EUI._mainFrame
-    if not (IsSafeFrame(main) and main.IsShown and main:IsShown()) then return end
+    if not F.SafeIsShown(main) then return end
     local function ScanForDesaturatedButtons(parent, depth)
         if not IsSafeFrame(parent) or depth > 6 or not parent.GetChildren then return end
         local okC, children = pcall(function() return { parent:GetChildren() } end)
         if not (okC and type(children) == "table") then return end
         for _, ch in ipairs(children) do
-            if IsSafeFrame(ch) and ch.IsShown and ch:IsShown() then
+            if F.SafeIsShown(ch) then
                 if not cdmGlowHintHooked[ch] and ch._shapeApplied and ch.GetRegions and ch.HookScript then
                     local isDesat = false
                     local okR, regs = pcall(function() return { ch:GetRegions() } end)
@@ -590,7 +585,7 @@ local function AttachCDMGreyGlowHints()
                         for _, r in ipairs(regs) do
                             if r and r.IsDesaturated then
                                 local okD, ds = pcall(r.IsDesaturated, r)
-                                if okD and ds == true then isDesat = true; break end
+                                if okD and (not F.IsSecret(ds)) and ds == true then isDesat = true; break end
                             end
                         end
                     end

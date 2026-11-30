@@ -669,6 +669,7 @@ local function UpdatePetHUD(instant)
         end
     end
 end
+CH.UpdatePetHUD = UpdatePetHUD
 
 -- 敌对阵营玩家显示红名（与怪物区分）；其余单位保持传入的默认文字色
 CH.UnitNameColor = function(unit, r, g, b)
@@ -748,6 +749,7 @@ local function UpdateTargetOfTarget(instant)
         CH.UpdateThreatAndManaGlow()
     end
 end
+CH.UpdateTargetOfTarget = UpdateTargetOfTarget
 
 local function UpdateTopTargetHUD(instant, isTargetSwitch)
     if CH.topTargetFrame then
@@ -759,7 +761,15 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
             if M.CancelBarArriveGlide and CH.topTargetFrame._hpBar and CH.topTargetFrame._hpBar._bar then
                 M.CancelBarArriveGlide(CH.topTargetFrame._hpBar._bar)
             end
+            local tot = CH.topTargetFrame._totBar
+            if tot then
+                tot._targetingMe = false
+                tot._lastLockMe = nil
+                if tot._nameText then tot._nameText:SetText("") end
+                tot:Hide()
+            end
             CH.topTargetFrame:Hide()
+            if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
         else
             local wasShown = CH.topTargetFrame:IsShown()
             if isTargetSwitch == true then
@@ -1732,9 +1742,9 @@ local function ApplyLayoutAndTheme()
         CH.petFrame:SetSize(pW, pTotalH)
         CH.petFrame._hpBar:SetSize(pBarW, pHpH)
         CH.petFrame._ppBar:SetSize(pBarW, pPpH)
-        if CH.petFrame._happyBtn then
+        if CH.petFrame._iconBox then
             local hSz = ScalePx(22, ps, 16)
-            CH.petFrame._happyBtn:SetSize(hSz, hSz)
+            CH.petFrame._iconBox:SetSize(hSz, hSz)
         end
         CH.petFrame._nameText:ClearAllPoints()
         CH.petFrame._hpText:ClearAllPoints()
@@ -1977,8 +1987,16 @@ function mod:OnEnable()
     end
     AttachEUITrails()
 
-    local function OnUnlockStateChanged()
+    local function OnUnlockStateChanged(active)
         if mod._active then
+            if active then
+                if CH.swingTicker then CH.swingTicker:Hide() end
+            else
+                local now = GetTime()
+                if CH.swingTicker and (swingState.mhEnd > now or swingState.ohEnd > now or swingState.rEnd > now or swingState.autoRepeat) then
+                    CH.swingTicker:Show()
+                end
+            end
             UpdateIdleFade(false)
             UpdateOrbAmbientGlow()
             if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(true) end
@@ -1987,10 +2005,6 @@ function mod:OnEnable()
             SyncRangeFadeTicker()
             CH.SyncClickLayers() -- 解锁模式拖动 HUD 后，点击层跟随新位置
         end
-    end
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.RegisterUnlockModeListener then
-        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_CoreHUD_Idle", OnUnlockStateChanged)
     end
     if F.Mover and F.Mover.RegisterUnlockCallback then
         F.Mover.RegisterUnlockCallback("kkowoUI_CoreHUD_Unlock", OnUnlockStateChanged)
@@ -2287,10 +2301,6 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.UnregisterUnlockModeListener then
-        pcall(EUI.UnregisterUnlockModeListener, EUI, "kkowoUI_CoreHUD_Idle")
-    end
     if CH.petEventFrame then CH.petEventFrame:UnregisterAllEvents() end
     CH.swingTicker:Hide()
     self:SetLowHealthPulse(false)

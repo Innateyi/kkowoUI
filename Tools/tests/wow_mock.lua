@@ -78,6 +78,8 @@ local _prints = {}
 local _protectedViolations = {}
 local _allFrames = {}
 local _secretSentinels = setmetatable({}, { __mode = "k" })
+local _secretChecked = setmetatable({}, { __mode = "k" })
+local _mockUnits = {}
 
 local function makeSecretMT(label)
     local function forbid(op)
@@ -335,7 +337,23 @@ function RegionProto:SetScale(s)
     self._scale = s or 1
 end
 function RegionProto:GetScale() return self._scale or 1 end
-function RegionProto:GetEffectiveScale() return self._scale or 1 end
+function RegionProto:SetIgnoreParentScale(on) self._ignoreParentScale = on == true end
+function RegionProto:IsIgnoringParentScale() return self._ignoreParentScale == true end
+function RegionProto:GetEffectiveScale()
+    local acc = self._scale or 1
+    if self._ignoreParentScale then return acc end
+    local cur = self._parent
+    local guard = 0
+    while cur and guard < 32 do
+        guard = guard + 1
+        acc = acc * (cur._scale or 1)
+        if cur._ignoreParentScale then break end
+        local par = cur._parent
+        if par == cur then break end
+        cur = par
+    end
+    return acc
+end
 function RegionProto:SetWidth(w)
     if self._protected then recordProtected("SetWidth", self) end
     self._w = w or 0
@@ -351,12 +369,26 @@ end
 function RegionProto:GetWidth() return self._w or 0 end
 function RegionProto:GetHeight() return self._h or 0 end
 function RegionProto:GetSize() return self._w or 0, self._h or 0 end
-function RegionProto:GetLeft() return 100 end
-function RegionProto:GetRight() return 100 + (self._w or 0) end
-function RegionProto:GetTop() return 500 end
-function RegionProto:GetBottom() return 500 - (self._h or 0) end
-function RegionProto:GetCenter() return 100 + (self._w or 0) / 2, 500 - (self._h or 0) / 2 end
-function RegionProto:GetRect() return 100, 500 - (self._h or 0), self._w or 0, self._h or 0 end
+local function mockOriginScaleFactor(self)
+    local eff = self:GetEffectiveScale()
+    local uiS = (_G.UIParent and _G.UIParent.GetEffectiveScale) and _G.UIParent:GetEffectiveScale() or 1
+    if eff and eff > 0 and uiS and uiS > 0 then
+        return uiS / eff
+    end
+    return 1
+end
+function RegionProto:GetLeft() return 100 * mockOriginScaleFactor(self) end
+function RegionProto:GetRight() return 100 * mockOriginScaleFactor(self) + (self._w or 0) end
+function RegionProto:GetTop() return 500 * mockOriginScaleFactor(self) end
+function RegionProto:GetBottom() return 500 * mockOriginScaleFactor(self) - (self._h or 0) end
+function RegionProto:GetCenter()
+    local k = mockOriginScaleFactor(self)
+    return 100 * k + (self._w or 0) / 2, 500 * k - (self._h or 0) / 2
+end
+function RegionProto:GetRect()
+    local k = mockOriginScaleFactor(self)
+    return 100 * k, 500 * k - (self._h or 0), self._w or 0, self._h or 0
+end
 function RegionProto:ClearAllPoints()
     if self._protected then recordProtected("ClearAllPoints", self) end
     self._points = {}
@@ -435,7 +467,6 @@ end
 function RegionProto:RegisterForClicks() end
 function RegionProto:SetHitRectInsets() end
 function RegionProto:SetIgnoreParentAlpha() end
-function RegionProto:SetIgnoreParentScale() end
 function RegionProto:SetAttribute(k, v)
     if self._protected then recordProtected("SetAttribute", self) end
     self._attrs[k] = v
@@ -970,7 +1001,20 @@ end
 function GetTime() return _now end
 function GetLocale() return _locale end
 function InCombatLockdown() return _inCombat end
-function issecretvalue(v) return _secretSentinels[v] == true end
+function issecretvalue(v)
+    if v ~= nil and _secretSentinels[v] then
+        _secretChecked[v] = (_secretChecked[v] or 0) + 1
+        return true
+    end
+    return false
+end
+function issecrettable(v)
+    if type(v) == "table" and _secretSentinels[v] then
+        _secretChecked[v] = (_secretChecked[v] or 0) + 1
+        return true
+    end
+    return false
+end
 function IsShiftKeyDown() return false end
 function IsControlKeyDown() return false end
 function IsAltKeyDown() return false end
@@ -978,58 +1022,125 @@ function GetRealmName() return "TestRealm" end
 function UnitName(u)
     if _zeroReturnAPIs.UnitName then return end
     if _secretAPIs.UnitName then return newSecretSentinel("UnitName:" .. tostring(u)) end
+    local mu = _mockUnits[u]
+    if mu ~= nil then return mu.name end
     return u == "player" and "TestPlayer" or nil
 end
-function UnitFullName(u) return u == "player" and "TestPlayer" or nil, "TestRealm" end
-function UnitClass(u) return "猎人", "HUNTER", 3 end
-function UnitGUID(u) return u == "player" and "Player-95-00000001" or nil end
-function UnitLevel(u) return 60 end
+function UnitFullName(u)
+    local mu = _mockUnits[u]
+    if mu ~= nil then return mu.name, mu.realm or "TestRealm" end
+    return u == "player" and "TestPlayer" or nil, "TestRealm"
+end
+function UnitClass(u)
+    local mu = _mockUnits[u]
+    if mu and mu.classToken then return mu.className or mu.classToken, mu.classToken, mu.classID or 3 end
+    return "猎人", "HUNTER", 3
+end
+function UnitGUID(u)
+    if _secretAPIs.UnitGUID then return newSecretSentinel("UnitGUID:" .. tostring(u)) end
+    local mu = _mockUnits[u]
+    if mu ~= nil then return mu.guid end
+    return u == "player" and "Player-95-00000001" or nil
+end
+function UnitLevel(u)
+    if _secretAPIs.UnitLevel then return newSecretSentinel("UnitLevel:" .. tostring(u)) end
+    local mu = _mockUnits[u]
+    if mu and mu.level ~= nil then return mu.level end
+    return 60
+end
 function UnitExists(u)
     if _secretAPIs.UnitExists then return newSecretSentinel("UnitExists:" .. tostring(u)) end
+    local mu = _mockUnits[u]
+    if mu ~= nil then return mu.exists ~= false end
     return u == "player"
 end
-function UnitIsDeadOrGhost() return false end
-function UnitAffectingCombat()
+function UnitIsDeadOrGhost(u)
+    if _secretAPIs.UnitIsDeadOrGhost then return newSecretSentinel("UnitIsDeadOrGhost:" .. tostring(u)) end
+    local mu = _mockUnits[u]
+    if mu ~= nil then return mu.dead == true end
+    return false
+end
+function UnitAffectingCombat(u)
     if _secretAPIs.UnitAffectingCombat then return newSecretSentinel("UnitAffectingCombat") end
+    local mu = _mockUnits[u]
+    if mu and mu.inCombat ~= nil then return mu.inCombat == true end
     return _inCombat
 end
-function UnitHealth()
+function UnitHealth(u)
     if _secretAPIs.UnitHealth then return newSecretSentinel("UnitHealth") end
+    local mu = _mockUnits[u]
+    if mu and mu.hp ~= nil then return mu.hp end
     return 5000
 end
-function UnitHealthMax()
+function UnitHealthMax(u)
     if _secretAPIs.UnitHealthMax then return newSecretSentinel("UnitHealthMax") end
+    local mu = _mockUnits[u]
+    if mu and mu.hpMax ~= nil then return mu.hpMax end
     return 5000
 end
-function UnitPower()
+function UnitPower(u)
     if _secretAPIs.UnitPower then return newSecretSentinel("UnitPower") end
+    local mu = _mockUnits[u]
+    if mu and mu.power ~= nil then return mu.power end
     return 3000
 end
-function UnitPowerMax()
+function UnitPowerMax(u)
     if _secretAPIs.UnitPowerMax then return newSecretSentinel("UnitPowerMax") end
+    local mu = _mockUnits[u]
+    if mu and mu.powerMax ~= nil then return mu.powerMax end
     return 3000
 end
-function UnitPowerType()
+function UnitPowerType(u)
     if _secretAPIs.UnitPowerType then return newSecretSentinel("UnitPowerType"), newSecretSentinel("UnitPowerToken") end
+    local mu = _mockUnits[u]
+    if mu and mu.powerType ~= nil then return mu.powerType, mu.powerToken or "MANA" end
     return 0, "MANA"
 end
 function UnitXP() return 1000 end
 function UnitXPMax() return 10000 end
 function GetXPExhaustion() return 500 end
 function UnitFactionGroup() return "Horde", "部落" end
-function UnitReaction() return 5 end
-function UnitIsPlayer(u) return u == "player" end
+function UnitReaction(u)
+    local mu = _mockUnits[u]
+    if mu and mu.reaction ~= nil then return mu.reaction end
+    return 5
+end
+function UnitIsPlayer(u)
+    local mu = _mockUnits[u]
+    if mu and mu.isPlayer ~= nil then return mu.isPlayer == true end
+    return u == "player"
+end
 function UnitClassification(u)
     if _secretAPIs.UnitClassification then return newSecretSentinel("UnitClassification") end
+    local mu = _mockUnits[u]
+    if mu and mu.classification ~= nil then return mu.classification end
     return "normal"
 end
 function UnitCanAttack(a, b)
     if _secretAPIs.UnitCanAttack then return newSecretSentinel("UnitCanAttack") end
+    local mu = _mockUnits[b]
+    if mu and mu.canAttack ~= nil then return mu.canAttack == true end
     if b == "player" or b == "pet" then return false end
     return a == "player"
 end
-function UnitIsEnemy() return false end
-function UnitIsFriend() return true end
+function UnitIsEnemy(a, b)
+    local mu = _mockUnits[b]
+    if mu and mu.isEnemy ~= nil then return mu.isEnemy == true end
+    return false
+end
+function UnitIsFriend(a, b)
+    local mu = _mockUnits[b]
+    if mu and mu.isFriend ~= nil then return mu.isFriend == true end
+    return true
+end
+function UnitIsUnit(a, b)
+    if a == b then return true end
+    local ma, mb = _mockUnits[a], _mockUnits[b]
+    if ma and mb and ma.guid and mb.guid then return ma.guid == mb.guid end
+    if a == "player" and mb and mb.sameAsPlayer then return true end
+    if b == "player" and ma and ma.sameAsPlayer then return true end
+    return false
+end
 function UnitCastingInfo()
     if _zeroReturnAPIs.UnitCastingInfo then return end
     if _secretAPIs.UnitCastingInfo then
@@ -1576,7 +1687,7 @@ local function widgetStub(kind)
         return CreateFrame("Frame", nil, parent), 32
     end
 end
-for _, mname in ipairs({ "SectionHeader", "DualRow", "Row", "SingleRow", "Spacer", "Header", "Description", "Note", "Slider", "Toggle", "Dropdown", "Button", "WideButton", "WideDualButton", "Divider", "SubHeader" }) do
+for _, mname in ipairs({ "SectionHeader", "DualRow", "TripleRow", "Row", "SingleRow", "Spacer", "Header", "Description", "Note", "Slider", "Toggle", "Dropdown", "Button", "WideButton", "WideDualButton", "Divider", "SubHeader" }) do
     MockWidgets[mname] = widgetStub(mname)
 end
 
@@ -1615,6 +1726,110 @@ EllesmereUI = {
     GetPanelColor = function() return 0.06, 0.065, 0.075, 0.86 end,
     GetFont = function() return "Fonts\\ARKai_T.ttf" end,
     _plugins = {},
+    _unlockActive = false,
+    _unlockModeActive = false,
+    _unlockRegisteredElements = {},
+    _unlockModeListeners = {},
+    _unlockSnapshots = {},
+    MakeUnlockElement = function(spec)
+        if type(spec) ~= "table" then return nil end
+        local el = {}
+        for k, v in pairs(spec) do el[k] = v end
+        el.loadPosition = el.loadPosition or el.loadPos
+        el.savePosition = el.savePosition or el.savePos
+        el.clearPosition = el.clearPosition or el.clearPos
+        el.applyPosition = el.applyPosition or el.applyPos
+        return el
+    end,
+    RegisterUnlockElements = function(self, list, owner)
+        local items = (self == EllesmereUI) and list or self
+        if type(items) ~= "table" then return end
+        for _, el in ipairs(items) do
+            if type(el) == "table" and el.key then
+                el._owner = owner
+                EllesmereUI._unlockRegisteredElements[el.key] = el
+            end
+        end
+    end,
+    RegisterUnlockModeListener = function(self, owner, fn)
+        local key, cb
+        if self == EllesmereUI then key, cb = owner, fn else key, cb = self, owner end
+        if key ~= nil and type(cb) == "function" then
+            EllesmereUI._unlockModeListeners[key] = cb
+        end
+    end,
+    UnregisterUnlockModeListener = function(self, owner)
+        local key = (self == EllesmereUI) and owner or self
+        if key ~= nil then
+            EllesmereUI._unlockModeListeners[key] = nil
+        end
+    end,
+    _NotifyUnlockModeListeners = function(self, active, closeAction)
+        for _, fn in pairs(EllesmereUI._unlockModeListeners) do
+            if type(fn) == "function" then
+                pcall(fn, active == true, closeAction)
+            end
+        end
+    end,
+    EnterUnlockMode = function(self)
+        if InCombatLockdown() then return false, "combat" end
+        if EllesmereUI._unlockActive then return true end
+        EllesmereUI._unlockSnapshots = {}
+        for k, el in pairs(EllesmereUI._unlockRegisteredElements) do
+            if type(el.loadPosition) == "function" then
+                local ok, pos = pcall(el.loadPosition, k)
+                if ok and type(pos) == "table" then
+                    EllesmereUI._unlockSnapshots[k] = {
+                        point = pos.point, relPoint = pos.relPoint, x = pos.x, y = pos.y,
+                    }
+                end
+            end
+        end
+        EllesmereUI._unlockActive = true
+        EllesmereUI._unlockModeActive = true
+        EllesmereUI:_NotifyUnlockModeListeners(true)
+        return true
+    end,
+    DragUnlockElement = function(self, key, point, relPoint, x, y)
+        if InCombatLockdown() or not EllesmereUI._unlockActive then return false end
+        local el = EllesmereUI._unlockRegisteredElements[key]
+        if not el then return false end
+        if type(el.savePosition) == "function" then
+            el.savePosition(key, point, relPoint, x, y)
+        end
+        if type(el.applyPosition) == "function" then
+            el.applyPosition()
+        end
+        return true
+    end,
+    ExitUnlockMode = function(self, closeAction)
+        if not EllesmereUI._unlockActive then return true end
+        local action = closeAction or "save"
+        if action == "cancel" then
+            for k, snap in pairs(EllesmereUI._unlockSnapshots) do
+                local el = EllesmereUI._unlockRegisteredElements[k]
+                if el then
+                    if type(el.savePosition) == "function" then
+                        el.savePosition(k, snap.point, snap.relPoint, snap.x, snap.y)
+                    end
+                    if type(el.applyPosition) == "function" then
+                        el.applyPosition()
+                    end
+                end
+            end
+        end
+        EllesmereUI._unlockActive = false
+        EllesmereUI._unlockModeActive = false
+        EllesmereUI:_NotifyUnlockModeListeners(false, action)
+        return true
+    end,
+    ToggleUnlockMode = function(self)
+        if EllesmereUI._unlockActive then
+            return EllesmereUI:ExitUnlockMode("save")
+        else
+            return EllesmereUI:EnterUnlockMode()
+        end
+    end,
     _ModuleNS = {
         EllesmereUIChat = { _kkowoFastTab = true, _kkowoFastTabVer = 6 },
         EllesmereUINameplates = {
@@ -1712,6 +1927,15 @@ function M.SetZeroReturnAPIs(map)
     end
 end
 function M.NewSecret(label) return newSecretSentinel(label) end
+function M.WasSecretChecked(v) return _secretChecked[v] or 0 end
+function M.SetUnit(unit, spec)
+    if unit == nil then
+        _mockUnits = {}
+    else
+        _mockUnits[unit] = spec
+    end
+end
+function M.ClearUnits() _mockUnits = {} end
 function M.NewSecretDuration(startTime, dur) return newDurationObj(startTime or _now, dur or 2.0, true) end
 function M.SetMockHealPrediction(unit, tbl)
     if unit == nil then
@@ -1749,6 +1973,10 @@ function M.ResetScenario()
     _aurasSecret = false
     _secretAPIs = {}
     _zeroReturnAPIs = {}
+    _mockUnits = {}
+    if EllesmereUI and EllesmereUI._unlockActive then
+        EllesmereUI:ExitUnlockMode("cancel")
+    end
     _mouseFoci = {}
     _cursorX, _cursorY = 960, 540
     _mouselooking = false

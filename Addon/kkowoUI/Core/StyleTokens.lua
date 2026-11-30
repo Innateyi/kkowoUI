@@ -649,8 +649,8 @@ local function EnsureMaskWaitFrame()
         for tex, entry in pairs(pendingMasks) do
             local mask = entry.mask
             if not (tex and mask)
-                or (tex.IsForbidden and tex:IsForbidden())
-                or (mask.IsForbidden and mask:IsForbidden()) then
+                or F.IsForbiddenFrame(tex)
+                or F.IsForbiddenFrame(mask) then
                 pendingMasks[tex] = nil
             else
                 entry.tries = entry.tries + 1
@@ -700,8 +700,8 @@ local function EnsureMaskWaitFrame()
             local fill, hole, outer = entry.fill, entry.hole, entry.outer
             if not (keyObj and fill and hole)
                 or borderHoleTokens[keyObj] ~= entry.token
-                or (keyObj.IsForbidden and keyObj:IsForbidden())
-                or (fill.IsForbidden and fill:IsForbidden()) then
+                or F.IsForbiddenFrame(keyObj)
+                or F.IsForbiddenFrame(fill) then
                 pendingBorderHoles[keyObj] = nil
             else
                 entry.tries = entry.tries + 1
@@ -845,7 +845,7 @@ local function WakeHostStalled(host)
 end
 
 local function OnHostSizeChanged(host)
-    if not host or (host.IsForbidden and host:IsForbidden()) then return end
+    if F.IsForbiddenFrame(host) then return end
     local st = roundState[host]
     if not st then return end
     if st.borderFrame and st.borderFrame:IsShown() and st.borderReqRadius and st.borderReqRadius > 0 then
@@ -858,7 +858,7 @@ local function OnHostSizeChanged(host)
 end
 
 local function EnsureHostSizeHook(host)
-    if not host or hookedHostSize[host] or (host.IsForbidden and host:IsForbidden()) then return end
+    if not host or hookedHostSize[host] or F.IsForbiddenFrame(host) then return end
     if host.HookScript and host.HasScript and host:HasScript("OnSizeChanged") then
         hookedHostSize[host] = true
         host:HookScript("OnSizeChanged", OnHostSizeChanged)
@@ -866,7 +866,7 @@ local function EnsureHostSizeHook(host)
 end
 
 local function EnsureHostShowHook(host)
-    if not host or (host.IsForbidden and host:IsForbidden()) then return end
+    if F.IsForbiddenFrame(host) then return end
     EnsureHostSizeHook(host)
     if hookedHostShow[host] then return end
     if host.HookScript and host.HasScript and host:HasScript("OnShow") then
@@ -910,7 +910,7 @@ local function OnMaskedTexSetShown(self, shown)
 end
 
 local function EnsureTexHooks(tex)
-    if not tex or hookedMaskedTex[tex] or (tex.IsForbidden and tex:IsForbidden()) then return end
+    if not tex or hookedMaskedTex[tex] or F.IsForbiddenFrame(tex) then return end
     hookedMaskedTex[tex] = true
     if tex.SetTexture then _G.hooksecurefunc(tex, "SetTexture", OnMaskedTexChanged) end
     if tex.SetAtlas then _G.hooksecurefunc(tex, "SetAtlas", OnMaskedTexChanged) end
@@ -1230,7 +1230,7 @@ SyncRoundedCooldownSwipe = function(host, st)
     uvE.x, uvE.y = (gx + 1) / 16, (gy + 1) / 16
     for cd, lastKey in pairs(st.roundedSwipeCDs) do
         if cd and cd.SetSwipeTexture and cd.SetTexCoordRange
-            and not (cd.IsForbidden and cd:IsForbidden()) then
+            and not F.IsForbiddenFrame(cd) then
             if lastKey ~= uvKey or roundedSwipes[cd] ~= host then
                 pcall(cd.SetSwipeTexture, cd, EUI_AURA_SWIPE)
                 pcall(cd.SetTexCoordRange, cd, uvS, uvE)
@@ -1243,7 +1243,7 @@ end
 
 function ST.ApplyRoundedCooldownSwipe(host, cd, radius)
     if not (host and cd and cd.SetSwipeTexture and cd.SetTexCoordRange and HasEUIRounded()) then return end
-    if cd.IsForbidden and cd:IsForbidden() then return end
+    if F.IsForbiddenFrame(cd) then return end
     local r = math_floor((radius or 6) + 0.5)
     local st = roundState[host]
     if not st then
@@ -1276,7 +1276,7 @@ function ST.ClearRoundedCooldownSwipe(cd, fallbackSwipe)
     if not cd then return end
     if not roundedSwipes[cd] then return end
     roundedSwipes[cd] = nil
-    if cd.IsForbidden and cd:IsForbidden() then return end
+    if F.IsForbiddenFrame(cd) then return end
     if cd.SetSwipeTexture then
         pcall(cd.SetSwipeTexture, cd, fallbackSwipe or "")
     end
@@ -1293,6 +1293,7 @@ FitPixelRoundedBorder = function(host, st)
     if not useEUI then return end
 
     local perfect = GetPerfectScale()
+    bf._kkMoverIgnore = true
     if bf._pxScale ~= perfect then
         bf._pxScale = perfect
         pcall(bf.SetIgnoreParentScale, bf, true)
@@ -1391,12 +1392,7 @@ function ST.SetHostIconMode(host, enabled)
 end
 
 local function IsObjForbidden(obj)
-    if not obj then return true end
-    if obj.IsForbidden then
-        local ok, forb = pcall(obj.IsForbidden, obj)
-        if not ok or forb then return true end
-    end
-    return false
+    return F.IsForbiddenFrame(obj)
 end
 
 function ST.EnsureRoundedMask(host, radius)

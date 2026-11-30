@@ -1881,9 +1881,15 @@ local function ApplyPreviewState()
     if mod._active then Wake() end
 end
 
+function mod:IsPreviewActive()
+    return previewOn == true
+end
+
 function mod:SetPreview(on)
     previewOn = on == true
     if previewOn and _G.InCombatLockdown and _G.InCombatLockdown() then previewOn = false end
+    if previewOn and F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then previewOn = false end
+    mod._previewOn = previewOn
     previewItems = nil   -- 条目可能变了：按当前设置重建示例
     ApplyPreviewState()
 end
@@ -2162,6 +2168,7 @@ function mod:OnEnable()
         inCombat = true
         if previewOn then
             previewOn = false
+            mod._previewOn = false
             ApplyPreviewState()
         end
         Wake()
@@ -2181,14 +2188,14 @@ function mod:OnEnable()
         end
     end)
 
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.RegisterUnlockModeListener then
-        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_WeaponProcs", function(active)
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_WeaponProcs", function(active)
             -- 解锁模式严禁播放假特效演示动画，仅保留清晰的静态定位锚点，退出后无损恢复
             previewByUnlock = false
             if active then
                 if previewOn then
                     previewOn = false
+                    mod._previewOn = false
                     previewItems = nil
                 end
                 if driver then driver:SetScript("OnUpdate", nil) end
@@ -2210,14 +2217,14 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.UnregisterUnlockModeListener then
-        pcall(EUI.UnregisterUnlockModeListener, EUI, "kkowoUI_WeaponProcs")
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_WeaponProcs", nil)
     end
     engineBuildToken = engineBuildToken + 1
     structuralToken = structuralToken + 1
     auraScanPending = false
     previewOn, previewByUnlock, previewItems = false, false, nil
+    mod._previewOn = false
     ReleaseEngine()
     engine.fp = nil
     engine.retryOnOOC = nil

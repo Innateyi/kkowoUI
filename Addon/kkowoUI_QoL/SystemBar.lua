@@ -1129,6 +1129,10 @@ local function CreateBar()
         elseif def.rightFUI then
             btn:SetScript("PostClick", function(_, mouseBtn)
                 if mouseBtn == "RightButton" then
+                    if _G.InCombatLockdown and _G.InCombatLockdown() then
+                        F.Print("战斗中无法打开设置面板，请脱战后重试。")
+                        return
+                    end
                     local EUI = _G.EllesmereUI
                     if EUI and EUI.OpenPlugin then
                         pcall(EUI.OpenPlugin, F.NAME)

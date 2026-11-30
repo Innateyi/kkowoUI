@@ -156,6 +156,7 @@ local loopAnimRegistry = setmetatable({}, { __mode = "k" })
 local loadWatchFrame = CreateFrame("Frame")
 loadWatchFrame:RegisterEvent("LOADING_SCREEN_DISABLED")
 loadWatchFrame:SetScript("OnEvent", function()
+    if M.IsUnlockQuiet() then return end
     for ag, checkFn in pairs(loopAnimRegistry) do
         if ag and ag.Play then
             local want = true
@@ -176,6 +177,9 @@ local livingFlowRegistry = setmetatable({}, { __mode = "k" })
 
 function M.IsUnlockQuiet()
     if unlockQuiet then return true end
+    if F.Mover and type(F.Mover.IsUnlocked) == "function" then
+        return F.Mover.IsUnlocked()
+    end
     local EUI = _G.EllesmereUI
     return (EUI and EUI._unlockActive == true) == true
 end
@@ -2293,7 +2297,8 @@ end
 function M.SyncAuraSlotExpireGlow(slot, expiring, radius, override)
     if not slot then return end
     local st = auraSlotFeel[slot]
-    local want = expiring == true and (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_auraFeel", override)) == true
+    local want = expiring == true and (not M.IsUnlockQuiet())
+        and (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_auraFeel", override)) == true
     if not want then
         if st then
             if st.pulseAG then
@@ -2331,7 +2336,7 @@ function M.SyncAuraSlotExpireGlow(slot, expiring, radius, override)
     st.active = true
     if st.pulseAG then
         M.RegisterLoopAnim(st.pulseAG, function()
-            return st.active == true and slot:IsVisible() and ST.IsFXEnabled("fx_auraFeel", override)
+            return st.active == true and (not M.IsUnlockQuiet()) and slot:IsVisible() and ST.IsFXEnabled("fx_auraFeel", override)
         end)
         if not st.pulseAG:IsPlaying() then st.pulseAG:Play() end
     end

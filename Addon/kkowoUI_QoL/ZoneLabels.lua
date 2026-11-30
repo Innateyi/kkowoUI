@@ -756,7 +756,7 @@ end
 local function UpdateTransportNameplate(unit)
     if not (unit and _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit) then return end
     local okNP, np = pcall(_G.C_NamePlate.GetNamePlateForUnit, unit)
-    if not (okNP and np) or (np.IsForbidden and np:IsForbidden()) then return end
+    if not (okNP and np) or F.IsForbiddenFrame(np) then return end
     local db = mod:GetDB()
     if not (mod._active and db.showTransportNameplates ~= false) then
         HideNameplateBadge(np)
@@ -818,7 +818,7 @@ local function SweepTransportNameplates()
     local ok, plates = pcall(_G.C_NamePlate.GetNamePlates)
     if not ok or type(plates) ~= "table" then return end
     for _, np in ipairs(plates) do
-        if np and not (np.IsForbidden and np:IsForbidden()) then
+        if not F.IsForbiddenFrame(np) then
             local u = F.PlainString(np.namePlateUnitToken or (np.UnitFrame and np.UnitFrame.unit), nil)
             if u then UpdateTransportNameplate(u) end
         end
@@ -904,7 +904,7 @@ function mod:OnEnable()
         unit = F.PlainString(unit, nil)
         if unit and _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit then
             local ok, np = pcall(_G.C_NamePlate.GetNamePlateForUnit, unit)
-            if ok and np and not (np.IsForbidden and np:IsForbidden()) then
+            if ok and not F.IsForbiddenFrame(np) then
                 HideNameplateBadge(np)
             end
         end

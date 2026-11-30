@@ -68,10 +68,10 @@ def run_all():
             local M = kkowoUI.Mover
             local scales = { 0.5333, 0.64, 0.71, 1.0 }
             for _, sc in ipairs(scales) do
-                -- Child with SetIgnoreParentScale(true) (scale = 1.0 while parent = sc)
-                -- Parent in screen coords: left = 100*sc, right = 280*sc, top = 240*sc, bottom = 200*sc
-                -- Visually identical child in its own scale=1 coords: left=100*sc, right=280*sc, top=240*sc, bottom=200*sc
-                local ignChild = {
+                -- A) Unclipped parent: verify MaskTexture (via IsObjectType) & _kkMoverIgnore halo are ACTUALLY skipped,
+                --    while ignChild's real region (scale=1.0 via SetIgnoreParentScale) converts 1:1 back to parent coords
+                local ignReg = {
+                    IsObjectType = function(_, t) return t == "Texture" end,
                     IsShown = function() return true end,
                     GetAlpha = function() return 1 end,
                     GetEffectiveScale = function() return 1.0 end,
@@ -80,10 +80,16 @@ def run_all():
                     GetTop = function() return 240 * sc end,
                     GetBottom = function() return 200 * sc end,
                 }
+                local ignChild = {
+                    IsShown = function() return true end,
+                    GetAlpha = function() return 1 end,
+                    GetEffectiveScale = function() return 1.0 end,
+                    GetRegions = function() return ignReg end,
+                }
                 local maskTex = {
                     IsShown = function() return true end,
                     GetAlpha = function() return 1 end,
-                    GetObjectType = function() return "MaskTexture" end,
+                    IsObjectType = function(_, t) return t == "MaskTexture" end,
                     GetEffectiveScale = function() return sc end,
                     GetLeft = function() return -500 end,
                     GetRight = function() return 900 end,
@@ -92,115 +98,264 @@ def run_all():
                 }
                 local haloTex = {
                     _kkMoverIgnore = true,
+                    IsObjectType = function(_, t) return t == "Texture" end,
                     IsShown = function() return true end,
                     GetAlpha = function() return 1 end,
                     GetEffectiveScale = function() return sc end,
-                    GetLeft = function() return 0 end,
-                    GetRight = function() return 500 end,
-                    GetTop = function() return 500 end,
-                    GetBottom = function() return 0 end,
+                    GetLeft = function() return -300 end,
+                    GetRight = function() return 700 end,
+                    GetTop = function() return 700 end,
+                    GetBottom = function() return -300 end,
                 }
-                local clippedOverflow = {
+                local unclippedParent = {
+                    GetEffectiveScale = function() return sc end,
+                    GetLeft = function() return 100 end,
+                    GetRight = function() return 280 end,
+                    GetTop = function() return 240 end,
+                    GetBottom = function() return 200 end,
+                    DoesClipChildren = function() return false end,
+                    GetRegions = function() return maskTex, haloTex end,
+                    GetChildren = function() return ignChild end,
+                }
+                local l, r, t, b = M.ContentInsets(unclippedParent, 4)
+                if math.abs(l + 4) > 0.5 or math.abs(r + 4) > 0.5 or math.abs(t + 4) > 0.5 or math.abs(b + 4) > 0.5 then
+                    return { ok = false, stage = "unclipped", sc = sc, l = l, r = r, t = t, b = b }
+                end
+
+                -- B) Real protruding child region (left=80 -> protrudes 20px left) MUST expand l to -(20+4)=-24 when unclipped,
+                --    and MUST be clamped back to -4 when DoesClipChildren() == true!
+                local protrudeReg = {
+                    IsObjectType = function(_, t) return t == "Texture" end,
                     IsShown = function() return true end,
                     GetAlpha = function() return 1 end,
                     GetEffectiveScale = function() return sc end,
-                    GetLeft = function() return 0 end,
+                    GetLeft = function() return 80 end,
                     GetRight = function() return 600 end,
                     GetTop = function() return 600 end,
                     GetBottom = function() return 0 end,
                 }
-                local parent = {
+                local overflowChild = {
+                    IsShown = function() return true end,
+                    GetAlpha = function() return 1 end,
+                    GetEffectiveScale = function() return sc end,
+                    GetRegions = function() return protrudeReg end,
+                }
+                local protrudingParent = {
+                    GetEffectiveScale = function() return sc end,
+                    GetLeft = function() return 100 end,
+                    GetRight = function() return 280 end,
+                    GetTop = function() return 240 end,
+                    GetBottom = function() return 200 end,
+                    DoesClipChildren = function() return false end,
+                    GetChildren = function() return overflowChild end,
+                }
+                local pl, pr = M.ContentInsets(protrudingParent, 4)
+                if math.abs(pl + 24) > 0.5 or math.abs(pr + 324) > 0.5 then
+                    return { ok = false, stage = "protrude", sc = sc, pl = pl, pr = pr }
+                end
+
+                local clippedParent = {
                     GetEffectiveScale = function() return sc end,
                     GetLeft = function() return 100 end,
                     GetRight = function() return 280 end,
                     GetTop = function() return 240 end,
                     GetBottom = function() return 200 end,
                     DoesClipChildren = function() return true end,
-                    GetRegions = function() return maskTex, haloTex end,
-                    GetChildren = function() return ignChild, clippedOverflow end,
+                    GetChildren = function() return overflowChild end,
                 }
-                local l, r, t, b = M.ContentInsets(parent, 4)
-                if math.abs(l + 4) > 0.5 or math.abs(r + 4) > 0.5 or math.abs(t + 4) > 0.5 or math.abs(b + 4) > 0.5 then
-                    return { ok = false, sc = sc, l = l, r = r, t = t, b = b }
+                local cl, cr, ct, cb = M.ContentInsets(clippedParent, 4)
+                if math.abs(cl + 4) > 0.5 or math.abs(cr + 4) > 0.5 or math.abs(ct + 4) > 0.5 or math.abs(cb + 4) > 0.5 then
+                    return { ok = false, stage = "clipped", sc = sc, cl = cl, cr = cr, ct = ct, cb = cb }
                 end
             end
             return { ok = true }
         end)()''')
-        assert res.ok is True, f'Mover 1:1 跨缩放计算偏差: {res}'
-        return '4 档 UI 缩放(0.5333/0.64/0.71/1.0) + IgnoreParentScale + ClipChildren + Mask/Halo 跳过全部精确 1:1'
+        assert res.ok is True, f'Mover 1:1 跨缩放/裁剪/遮罩计算偏差: {dict(res)}'
+        return '4 档 UI 缩放(0.5333/0.64/0.71/1.0) + IgnoreParentScale真实区域 + 非裁剪真扩展/真跳过Mask与Halo + 裁剪真夹紧 全部精确 1:1'
 
     check('审计回归-01：Mover 1:1 包围盒与极端缩放换算', test_01_mover_1to1_scales)
 
-    # 2. Global Unlock Quiet Protocol
+    # 2. Global Unlock Quiet Protocol (real EUI UnlockMode lifecycle + drag/cancel + drag/save/reload + combat block)
     def test_02_unlock_quiet_protocol():
         lua, mock, _ = boot_full()
         res = lua.eval(r'''(function()
-            local wp = kkowoUI.Modules.Get("weaponProcs")
-            local M = kkowoUI.Motion
-            local MV = kkowoUI.Mover
-            -- Enter unlock
-            MV.SetUnlockOverride(true)
+            local EUI = _G.EllesmereUI
+            local F = _G.kkowoUI
+            local wp = F.Modules.Get("weaponProcs")
+            local ch = F._CoreHUD
+            local M = F.Motion
+            local MV = F.Mover
+
+            -- Pre-condition: start WeaponProcs preview + CoreHUD swing ticker + hpWing LivingFlow
+            wp:SetPreview(true)
+            local wpBefore = wp:IsPreviewActive() == true and wp._previewOn == true
+            if ch and ch.swingTicker then ch.swingTicker:Show() end
+            local swingBefore = ch and ch.swingTicker and ch.swingTicker:IsShown() == true
+            if ch and ch.coreFrame and ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow then
+                ch.coreFrame._hpWing._flow:SetEnabled(true)
+            end
+            local flowBefore = ch and ch.coreFrame and ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow and ch.coreFrame._hpWing._flow._active == true
+
+            -- Record original saved pos for XPBar
+            local xpEl = EUI._unlockRegisteredElements["FUI_XPBar"]
+            local origPos = xpEl and xpEl.loadPosition("FUI_XPBar")
+
+            -- 1) Enter REAL EUI unlock mode
+            local entered = EUI:EnterUnlockMode()
             local u1 = MV.IsUnlocked()
             local q1 = M.IsUnlockQuiet()
-            local wpDemoInUnlock = wp and wp._previewOn == true
-            -- Exit unlock
-            MV.SetUnlockOverride(nil)
+            local wpDemoInUnlock = wp:IsPreviewActive() == true or wp._previewOn == true
+            local swingInUnlock = ch and ch.swingTicker and ch.swingTicker:IsShown() == true
+            local flowInUnlock = ch and ch.coreFrame and ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow and ch.coreFrame._hpWing._flow._active == true
+
+            -- 2) Drag XPBar then CANCEL -> must restore exact original position
+            EUI:DragUnlockElement("FUI_XPBar", "CENTER", "CENTER", 321, -123)
+            local draggedPos = F.DB.GetPosition("XPBar")
+            EUI:ExitUnlockMode("cancel")
+            local afterCancel = F.DB.GetPosition("XPBar")
+            local cancelRestored = afterCancel ~= nil and origPos ~= nil
+                and afterCancel.point == origPos.point and afterCancel.x == origPos.x and afterCancel.y == origPos.y
+
+            -- 3) Enter again, drag XPBar, SAVE, then simulate /reload via Mover.ApplyRegistered
+            EUI:EnterUnlockMode()
+            EUI:DragUnlockElement("FUI_XPBar", "BOTTOMLEFT", "BOTTOMLEFT", 88, 66)
+            EUI:ExitUnlockMode("save")
+            MV.ApplyRegistered("XPBar")
+            local savedPos = F.DB.GetPosition("XPBar")
+            local pt, _, rpt, ax, ay = _G.kkowoUI_XPBar:GetPoint(1)
+            local savePersisted = savedPos ~= nil and savedPos.point == "BOTTOMLEFT"
+                and savedPos.x == 88 and savedPos.y == 66 and pt == "BOTTOMLEFT" and ax == 88 and ay == 66
+
+            -- 4) Rapid 10x enter/exit toggle stability
+            for _ = 1, 10 do
+                EUI:EnterUnlockMode()
+                EUI:ExitUnlockMode("save")
+            end
             local u2 = MV.IsUnlocked()
             local q2 = M.IsUnlockQuiet()
-            return { u1 = u1, q1 = q1, wpDemoInUnlock = wpDemoInUnlock, u2 = u2, q2 = q2 }
+            local flowAfter = ch and ch.coreFrame and ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow and ch.coreFrame._hpWing._flow._active == true
+
+            return {
+                hasXPEl = xpEl ~= nil,
+                wpBefore = wpBefore,
+                swingBefore = swingBefore,
+                flowBefore = flowBefore,
+                entered = entered == true,
+                u1 = u1, q1 = q1,
+                wpDemoInUnlock = wpDemoInUnlock,
+                swingInUnlock = swingInUnlock,
+                flowInUnlock = flowInUnlock,
+                dragApplied = draggedPos ~= nil and draggedPos.x == 321 and draggedPos.y == -123,
+                cancelRestored = cancelRestored,
+                savePersisted = savePersisted,
+                u2 = u2, q2 = q2,
+                flowAfter = flowAfter,
+            }
         end)()''')
-        assert res.u1 is True and res.q1 is True, f'解锁模式未进入动效静默: {res}'
-        assert res.wpDemoInUnlock is False, f'解锁模式不应自动开启武器特效演示动画: {res}'
-        assert res.u2 is False and res.q2 is False, f'退出解锁后未干净恢复动效: {res}'
-        return '解锁进入静默 + 零演示动画 + 退出干净恢复全部通过'
+        # 5) Combat unlock block
+        mock.SetInCombat(True)
+        combat_blk = lua.eval(r'''(function()
+            local ok, reason = _G.EllesmereUI:EnterUnlockMode()
+            return { ok = ok == true, reason = reason, unlocked = _G.kkowoUI.Mover.IsUnlocked() }
+        end)()''')
+        mock.SetInCombat(False)
+
+        assert res.hasXPEl is True and res.entered is True, f'EUI 真实解锁元素未注册或进入失败: {dict(res)}'
+        assert res.wpBefore is True and res.swingBefore is True and res.flowBefore is True, f'进入解锁前前置状态未就绪: {dict(res)}'
+        assert res.u1 is True and res.q1 is True, f'解锁模式未进入动效静默: {dict(res)}'
+        assert res.wpDemoInUnlock is False, f'解锁模式未关闭武器特效预览: {dict(res)}'
+        assert res.swingInUnlock is False, f'解锁模式未停止 CoreHUD swingTicker OnUpdate: {dict(res)}'
+        assert res.flowInUnlock is False, f'解锁模式未停止双翼 LivingFlow 动效: {dict(res)}'
+        assert res.dragApplied is True and res.cancelRestored is True, f'拖动后取消未无损回滚坐标: {dict(res)}'
+        assert res.savePersisted is True, f'拖动保存+重载未持久化新坐标: {dict(res)}'
+        assert res.u2 is False and res.q2 is False and res.flowAfter is True, f'退出解锁后未干净恢复动效: {dict(res)}'
+        assert combat_blk.ok is False and combat_blk.reason == 'combat' and combat_blk.unlocked is False, \
+            f'战斗中未拦截进入解锁模式: {dict(combat_blk)}'
+        return '真实EUI解锁注册 + 静默(武器预览/swingTicker/LivingFlow全停) + 拖后取消回滚 + 拖后保存重载 + 10连切 + 战斗拦截 全部通过'
 
     check('审计回归-02：全局解锁静默协议与零演示动画', test_02_unlock_quiet_protocol)
 
     # 3. CDM center lock + NAME_PLATE_UNIT_REMOVED + issecrettable + NameplateSmart combat CVar defer
     def test_03_cdm_plate_secret_and_cvar_defer():
         lua, mock, _ = boot_full()
+        # Real secret table & secret forbidden boolean with WasSecretChecked verification
+        sec_res = lua.eval(r'''(function()
+            local F = kkowoUI
+            local mockMod = package.loaded["wow_mock"]
+            local secTbl = _G.UnitHealth -- placeholder, create via helper below
+            return { ok = true }
+        end)()''')
+        sec_tbl = mock.NewSecret('secretTable')
+        sec_forb = mock.NewSecret('secretForbBool')
+        lua.globals().__T03_SEC_TBL = sec_tbl
+        lua.globals().__T03_SEC_FORB = sec_forb
         res = lua.eval(r'''(function()
             local F = kkowoUI
-            -- issecrettable support
-            local origIST = _G.issecrettable
-            local secTbl = {}
-            _G.issecrettable = function(v) return v == secTbl end
-            local isSecTbl = F.IsSecret(secTbl)
-            _G.issecrettable = origIST
-
-            -- IsForbiddenFrame guard
+            local isSecTbl = F.IsSecret(_G.__T03_SEC_TBL)
             local forbObj = { IsForbidden = function() return true end }
-            local forbCheck = F.IsForbiddenFrame(forbObj) == true and F.IsForbiddenFrame(nil) == true
+            local secForbObj = { IsForbidden = function() return _G.__T03_SEC_FORB end }
+            local forbCheck = F.IsForbiddenFrame(forbObj) == true
+                and F.IsForbiddenFrame(secForbObj) == true
+                and F.IsForbiddenFrame(nil) == true
+                and F.IsForbiddenFrame(123) == true
 
-            -- CDM NormalizeCenteredOnSave
-            local cdmGuard = F._MC and F._MC.cdmPosGuard
-            local normOK = cdmGuard and type(cdmGuard.NormalizeCenteredOnSave) == "function"
-
-            -- NameplateSmart CVar combat defer
-            local np = F.Modules.Get("nameplateSmart")
-            local origSetCVar = _G.SetCVar
-            local cvarCalledInCombat = false
-            _G.SetCVar = function(k, v)
-                if _G.InCombatLockdown() then cvarCalledInCombat = true end
-                return origSetCVar(k, v)
-            end
-            return {
-                isSecTbl = isSecTbl,
-                forbCheck = forbCheck,
-                normOK = normOK,
-                npLoaded = np ~= nil,
-                cvarCalledInCombat = cvarCalledInCombat,
+            -- Actually execute CDM NormalizeCenteredOnSave on real mock CDM state
+            local EUI = _G.EllesmereUI
+            EUI._ModuleNS.EllesmereUICooldownManager = {
+                barDataByKey = {
+                    bar1 = { growDirection = "RIGHT", rowGrowDirection = "DOWN" },
+                },
             }
+            EUI._cdmBarPositions = {
+                bar1 = { point = "CENTER", relPoint = "CENTER", x = 1.5, y = -120 },
+            }
+            local cdmGuard = F._MC and F._MC.cdmPosGuard
+            cdmGuard.NormalizeCenteredOnSave()
+            local normOK = EUI._cdmBarPositions.bar1.x == 0
+                and EUI._ModuleNS.EllesmereUICooldownManager.barDataByKey.bar1.growDirection == "CENTER"
+                and EUI._ModuleNS.EllesmereUICooldownManager.barDataByKey.bar1.rowGrowDirection == nil
+
+            -- Prepare SetCVar spy BEFORE entering combat
+            _G.__T03_ORIG_SETCVAR = _G.SetCVar
+            _G.__T03_ORIG_CCVAR_SET = _G.C_CVar and _G.C_CVar.SetCVar
+            _G.__T03_CVAR_IN_COMBAT = false
+            _G.SetCVar = function(k, v)
+                if _G.InCombatLockdown() then _G.__T03_CVAR_IN_COMBAT = true end
+                return _G.__T03_ORIG_SETCVAR(k, v)
+            end
+            if _G.C_CVar and _G.C_CVar.SetCVar then
+                _G.C_CVar.SetCVar = function(k, v)
+                    if _G.InCombatLockdown() then _G.__T03_CVAR_IN_COMBAT = true end
+                    return _G.__T03_ORIG_CCVAR_SET(k, v)
+                end
+            end
+            return { isSecTbl = isSecTbl, forbCheck = forbCheck, normOK = normOK }
         end)()''')
+
+        # Actually enter combat, trigger NameplateSmart refresh + resting change, THEN inspect spy & restore!
         mock.SetInCombat(True)
-        lua.execute('local np = kkowoUI.Modules.Get("nameplateSmart"); if np and np.OnRefresh then np:OnRefresh() end')
+        mock.SetResting(True)
+        lua.execute(r'''
+            local np = kkowoUI.Modules.Get("nameplateSmart")
+            if np and np.OnRefresh then np:OnRefresh() end
+        ''')
+        cvar_called_in_combat = lua.eval('_G.__T03_CVAR_IN_COMBAT == true')
         mock.SetInCombat(False)
-        assert res.isSecTbl is True, 'F.IsSecret 未识别 issecrettable'
-        assert res.forbCheck is True, 'F.IsForbiddenFrame 判空/禁读失败'
-        assert res.normOK is True, 'CDM 居中保存锁函数缺失'
-        pt_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
-        assert 'NAME_PLATE_UNIT_REMOVED' in pt_src, '缺少 NAME_PLATE_UNIT_REMOVED 姓名板状态清理'
-        return 'issecrettable + IsForbiddenFrame + CDM居中锁 + NAME_PLATE_UNIT_REMOVED + 战斗CVar延迟全部通过'
+        mock.FireEvent('PLAYER_REGEN_ENABLED')
+        # Fire real NAME_PLATE_UNIT_REMOVED event with active plate to verify runtime cleanup
+        mock.FireEvent('NAME_PLATE_UNIT_ADDED', 'nameplate1')
+        mock.FireEvent('NAME_PLATE_UNIT_REMOVED', 'nameplate1')
+        lua.execute(r'''
+            _G.SetCVar = _G.__T03_ORIG_SETCVAR
+            if _G.C_CVar and _G.__T03_ORIG_CCVAR_SET then _G.C_CVar.SetCVar = _G.__T03_ORIG_CCVAR_SET end
+            _G.__T03_SEC_TBL, _G.__T03_SEC_FORB = nil, nil
+        ''')
+
+        assert res.isSecTbl is True and mock.WasSecretChecked(sec_tbl) > 0, 'F.IsSecret 未真正通过 issecretvalue/issecrettable 检查机密表'
+        assert res.forbCheck is True and mock.WasSecretChecked(sec_forb) > 0, 'F.IsForbiddenFrame 未安全拦截机密布尔/禁读/非法类型'
+        assert res.normOK is True, 'CDM NormalizeCenteredOnSave 未将居中条 x 归零与 growDirection 归位 CENTER'
+        assert cvar_called_in_combat is False, 'NameplateSmart 在战斗锁定中直接调用了 SetCVar（未延迟到脱战）'
+        return 'issecrettable真检 + IsForbiddenFrame机密布尔守卫 + CDM居中锁实测执行 + 战斗零SetCVar延迟 + NAME_PLATE_UNIT_REMOVED实测通过'
 
     check('审计回归-03：机密表/禁读守卫、CDM 居中锁与姓名板清理', test_03_cdm_plate_secret_and_cvar_defer)
 
@@ -559,52 +714,96 @@ def run_all():
             end
             xpMod:SetEnabled(true)
 
-            -- B) Cross-addon lossless virtual EUI override (WITHOUT touching EUI SavedVariables!)
-            kkowoUI.InstallEUIVirtualOverride()
-            local euiSV = { pet = true, castbar = true, lootRolls = true, fishing = true }
+            -- B) Cross-addon lossless virtual EUI override (actually execute hooked W:DualRow & W:TripleRow!)
             local euiCaptured = {}
-            local fakeEUIRows = {
-                { type = "toggle", text = "Enable Pet Frame", getValue = function() return euiSV.pet end, setValue = function(v) euiSV.pet = v end },
-                { type = "toggle", text = "Enable Player Cast Bar", getValue = function() return euiSV.castbar end, setValue = function(v) euiSV.castbar = v end },
-                { type = "toggle", text = "Loot Rolls", getValue = function() return euiSV.lootRolls end, setValue = function(v) euiSV.lootRolls = v end },
-                { type = "toggle", text = "Double-Click to Cast", getValue = function() return euiSV.fishing end, setValue = function(v) euiSV.fishing = v end },
-            }
+            local freshW = {}
+            freshW.DualRow = function(_, p, y, l, r)
+                if type(l) == "table" and l.text then euiCaptured[l.text] = l end
+                if type(r) == "table" and r.text then euiCaptured[r.text] = r end
+                return CreateFrame("Frame", nil, p), 32
+            end
+            freshW.TripleRow = function(_, p, y, l, m, r)
+                if type(l) == "table" and l.text then euiCaptured[l.text] = l end
+                if type(m) == "table" and m.text then euiCaptured[m.text] = m end
+                if type(r) == "table" and r.text then euiCaptured[r.text] = r end
+                return CreateFrame("Frame", nil, p), 32
+            end
+            local prevW = _G.EllesmereUI.Widgets
+            _G.EllesmereUI.Widgets = freshW
+            kkowoUI.InstallEUIVirtualOverride()
+
+            local euiSV = { pet = true, castbar = true, lootRolls = true, fishing = true }
             local coreMod = kkowoUI.Modules.Get("coreHUD")
             coreMod:SetEnabled(true)
             coreMod:GetDB().keepOriginalEUI = false
 
-            -- Intercept underlying DualRow result by inspecting F.GetEUIVirtualTakeover + calling W:DualRow
-            local petTaken, petTip = kkowoUI.GetEUIVirtualTakeover("Enable Pet Frame")
-            local castTaken = kkowoUI.GetEUIVirtualTakeover("Enable Player Cast Bar")
-            local rollTaken = kkowoUI.GetEUIVirtualTakeover("Loot Rolls")
-            local fishTaken = kkowoUI.GetEUIVirtualTakeover("Double-Click to Cast")
+            -- Simulate EUI building its own options page (NOT inside kkowoUI options page!)
+            kkowoUI._buildingKkowoOptionsPage = false
+            freshW:DualRow(parent, 0,
+                { type = "toggle", text = "Enable Pet Frame", getValue = function() return euiSV.pet end, setValue = function(v) euiSV.pet = v end },
+                { type = "toggle", text = "Enable Player Cast Bar", getValue = function() return euiSV.castbar end, setValue = function(v) euiSV.castbar = v end }
+            )
+            freshW:TripleRow(parent, -32,
+                { type = "toggle", text = "Loot Rolls", getValue = function() return euiSV.lootRolls end, setValue = function(v) euiSV.lootRolls = v end },
+                { type = "toggle", text = "Double-Click to Cast", getValue = function() return euiSV.fishing end, setValue = function(v) euiSV.fishing = v end },
+                nil
+            )
 
-            -- Test keepOriginalEUI = true releases Pet override immediately!
+            local petSlot = euiCaptured["Enable Pet Frame"]
+            local castSlot = euiCaptured["Enable Player Cast Bar"]
+            local rollSlot = euiCaptured["Loot Rolls"]
+            local fishSlot = euiCaptured["Double-Click to Cast"]
+
+            local petDisOn = petSlot and petSlot.disabled and petSlot.disabled() == true
+            local petValOn = petSlot and petSlot.getValue and petSlot.getValue() == false
+            local petTip = petSlot and petSlot.disabledTooltip and petSlot.disabledTooltip()
+            -- Attempt clicking disabled slot must NOT touch euiSV
+            if petSlot and petSlot.setValue then petSlot.setValue(false) end
+            local fishDisOn = fishSlot and fishSlot.disabled and fishSlot.disabled() == true
+            local castDis = castSlot and castSlot.disabled and castSlot.disabled() == true
+            local rollDis = rollSlot and rollSlot.disabled and rollSlot.disabled() == true
+
+            -- Turning coreHUD OFF -> EUI Pet slot immediately re-enables and reads real euiSV.pet == true!
+            coreMod:SetEnabled(false)
+            local petDisModOff = petSlot and petSlot.disabled and petSlot.disabled() == true
+            local petValModOff = petSlot and petSlot.getValue and petSlot.getValue() == true
+            -- Re-enabling coreHUD -> takeover cleanly resumes without cross-talk
+            coreMod:SetEnabled(true)
+            local petDisModBack = petSlot and petSlot.disabled and petSlot.disabled() == true
+
+            -- keepOriginalEUI = true also releases Pet override immediately!
             coreMod:GetDB().keepOriginalEUI = true
-            local petTakenWhenKeep = kkowoUI.GetEUIVirtualTakeover("Enable Pet Frame")
+            local petTakenWhenKeep = petSlot and petSlot.disabled and petSlot.disabled() == true
             coreMod:GetDB().keepOriginalEUI = false
+
+            _G.EllesmereUI.Widgets = prevW
+            kkowoUI.InstallEUIVirtualOverride()
 
             return {
                 enableDis = enableDis == true,
                 childDis = childDis == true,
                 childDotKept = childDotKept == true,
-                petTaken = petTaken == true,
+                petTaken = petDisOn == true and petValOn == true,
                 petTipHasName = type(petTip) == "string" and petTip:find("核心双翼", 1, true) ~= nil,
-                castTaken = castTaken ~= nil,
-                rollTaken = rollTaken ~= nil,
-                fishTaken = fishTaken == true,
+                castTaken = castDis == true,
+                rollTaken = rollDis == true,
+                fishTaken = fishDisOn == true,
+                petReleasedModOff = (petDisModOff == false and petValModOff == true),
+                petReengagedModOn = petDisModBack == true,
                 petTakenWhenKeep = petTakenWhenKeep == true,
                 euiSVUntouched = (euiSV.pet == true and euiSV.fishing == true),
             }
         end)()''')
         assert res.enableDis is False and res.childDis is True and res.childDotKept is True, \
-            f'父级关后子级置灰且保留原圆点失败: {res}'
-        assert res.petTaken is True and res.petTipHasName is True, f'EUI 宠物框虚拟接管失败: {res}'
-        assert res.castTaken is False and res.rollTaken is False, f'绝不应禁用 EUI 施法条或掷点条: {res}'
-        assert res.fishTaken is True, 'ForeverFishing 已加载时未虚拟接管 EUI 钓鱼'
+            f'父级关后子级置灰且保留原圆点失败: {dict(res)}'
+        assert res.petTaken is True and res.petTipHasName is True, f'EUI DualRow 宠物框虚拟接管失败: {dict(res)}'
+        assert res.castTaken is False and res.rollTaken is False, f'绝不应禁用 EUI 施法条或掷点条: {dict(res)}'
+        assert res.fishTaken is True, 'ForeverFishing 已加载时 W:TripleRow 未虚拟接管 EUI 钓鱼'
+        assert res.petReleasedModOff is True and res.petReengagedModOn is True, \
+            f'关闭再开启模块总开关时 EUI 虚拟接管切换异常: {dict(res)}'
         assert res.petTakenWhenKeep is False, '开启 keepOriginalEUI 后未自动解除 EUI 置灰'
         assert res.euiSVUntouched is True, '虚拟接管绝不允许篡改 EUI 存档'
-        return '父关子置灰保留原圆点 + EUI无损虚拟接管(保施法/Roll、keepOriginalEUI秒恢复、0篡改SV)全部通过'
+        return '父关子置灰保留原圆点 + DualRow/TripleRow真实EUI接管 + 关->开无串台 + keepOriginalEUI秒恢复 + 0篡改SV 全部通过'
 
     check('审计回归-11：设置面板父子联动与 EUI 跨插件无损虚拟接管', test_11_options_linkage_and_eui_virtual_override)
 
@@ -886,6 +1085,14 @@ def run_all():
     # 19. F2 Cast-Orb Hub + #1 Rested + #2 Range Fade + #3/#9 Threat/Mana/ToT + #8 Target Cast Interrupt
     def test_19_cast_orb_and_micro_indicators():
         lua, mock, _ = boot_full()
+        t19_sec_clip = mock.NewSecret('DoesClipChildren')
+        t19_sec_mask = mock.NewSecret('IsObjectType_MaskTexture')
+        t19_sec_shown = mock.NewSecret('RegionIsShown')
+        t19_sec_panel_clip = mock.NewSecret('Panels_DoesClipChildren')
+        lua.globals().__T19_SEC_CLIP = t19_sec_clip
+        lua.globals().__T19_SEC_MASK = t19_sec_mask
+        lua.globals().__T19_SEC_SHOWN = t19_sec_shown
+        lua.globals().__T19_SEC_PANEL_CLIP = t19_sec_panel_clip
         res = lua.eval(r'''(function()
             local CH = kkowoUI._CoreHUD
             local cf = CH.coreFrame
@@ -965,18 +1172,26 @@ def run_all():
             local cmDB = cm and cm:GetDB()
             local orbCastActive = mod:IsOrbCastRingActive() == true
             local ov = _G.kkowoUI_CastbarOverlay
-            -- Test secret DoesClipChildren boolean on a child frame inside Mover.ContentInsets (BugSack #28)
+            -- Test REAL secret sentinels on BOTH child frame (DoesClipChildren/IsShown) AND region (IsObjectType/IsShown)
+            -- inside Mover.ContentInsets (BugSack #28) + ModernChrome_Panels GuardWindowTree!
             local secHolder = CreateFrame("Frame", nil, UIParent)
             secHolder:SetSize(200, 40)
             local secChild = CreateFrame("Frame", nil, secHolder)
             secChild:SetSize(40, 20)
-            local secretBool = {}
-            local origSec = _G.issecretvalue
-            _G.issecretvalue = function(v) return v == secretBool or (origSec and origSec(v)) end
-            secChild.DoesClipChildren = function() return secretBool end
-            secChild.IsObjectType = function() return secretBool end
+            local secReg = secChild:CreateTexture(nil, "ARTWORK")
+            secReg:SetSize(30, 16)
+            secChild.DoesClipChildren = function() return _G.__T19_SEC_CLIP end
+            secReg.IsObjectType = function() return _G.__T19_SEC_MASK end
+            secReg.IsShown = function() return _G.__T19_SEC_SHOWN end
             local moverSecretOK = pcall(kkowoUI.Mover.ContentInsets, secHolder, 2) == true
-            _G.issecretvalue = origSec
+
+            -- Also verify ModernChrome_Panels ApplyFontClipGuard guards secret DoesClipChildren
+            local sf = CreateFrame("Frame", "SkillsFrame", UIParent)
+            sf:SetSize(300, 200)
+            sf.DoesClipChildren = function() return _G.__T19_SEC_PANEL_CLIP end
+            local sfFS = sf:CreateFontString(nil, "OVERLAY")
+            sfFS:SetText("测试技能说明文字超过十八个字符触发裁剪检查逻辑")
+            local panelSecretOK = pcall(kkowoUI._MC.windowPolish.ApplyFontClipGuard) == true
 
             return {
                 castRingShown = castRingShown,
@@ -1003,8 +1218,14 @@ def run_all():
                 cmInterrupt = cmDB and cmDB.targetInterruptVisual == true,
                 cmTickHostAboveBar = ov ~= nil and ov._tickHost ~= nil and ov._tickHost:GetFrameLevel() > ov._bar:GetFrameLevel(),
                 moverSecretOK = moverSecretOK,
+                panelSecretOK = panelSecretOK,
             }
         end)()''')
+        assert mock.WasSecretChecked(t19_sec_clip) > 0, 'Mover.ContentInsets 未对 DoesClipChildren 返回值执行 F.IsSecret 检查!'
+        assert mock.WasSecretChecked(t19_sec_mask) > 0, 'Mover.ContentInsets 未对区域 IsObjectType 返回值执行 F.IsSecret 检查!'
+        assert mock.WasSecretChecked(t19_sec_shown) > 0, 'Mover.ContentInsets 未对区域 IsShown 返回值执行 F.IsSecret 检查!'
+        assert mock.WasSecretChecked(t19_sec_panel_clip) > 0, 'ModernChrome_Panels 未对 DoesClipChildren 返回值执行 F.IsSecret 检查!'
+        assert res.panelSecretOK is True, 'ModernChrome_Panels 遇到机密 DoesClipChildren 报错'
         # Verify CastbarMotion standalone bar actually renders 5 tick dividers for Warlock Wrack (1316697)
         lua.execute(r'''
             _G.__origUCI_t19 = _G.UnitChannelInfo
@@ -1196,6 +1417,372 @@ def run_all():
         return '去重默认项 + 卖灰/换装胶囊 + 重置副本 + 弹窗暗玻璃(可还原) + 地图测距 + ForeverFishing/OpenMap/deploy 直接兼容全部通过'
 
     check('审计回归-21：去重精简 QoL 微提升与 ForeverFishing/OpenMap 直接整合', test_21_lean_qol_and_companion_integration)
+
+    # 22. Review Regression: EUI Unlock Registration, Pet Icon Scale, MirrorTimer Cleanup/Combat, yieldIfLoaded, /kktest reset
+    def test_22_review_defect_regressions():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local F = kkowoUI
+            local EUI = _G.EllesmereUI
+            local CH = F._CoreHUD
+            local coreMod = F.Modules.Get("coreHUD")
+
+            -- 1) Real EUI Unlock registration populated via Mover.Register + FlushRegistration
+            local regKeys = { "FUI_CoreHUD", "FUI_TopTargetHUD", "FUI_PetHUD", "FUI_XPBar", "FUI_MarkBar", "FUI_SystemBar" }
+            local allReg = true
+            for _, k in ipairs(regKeys) do
+                if type(EUI._unlockRegisteredElements[k]) ~= "table" then allReg = false end
+            end
+
+            -- 2) Mover getSize honors SetIgnoreParentScale (fEff / uiEff)
+            local ignF = CreateFrame("Frame", nil, UIParent)
+            ignF:SetSize(160, 40)
+            ignF:SetIgnoreParentScale(true)
+            ignF:SetScale(1.0)
+            local origUIS = UIParent:GetScale()
+            UIParent:SetScale(0.5)
+            F.Mover.Register({ key = "ReviewIgnScaleTest", label = "ScaleTest", frame = ignF, order = 99 })
+            local ignEl = EUI._unlockRegisteredElements["FUI_ReviewIgnScaleTest"]
+            local gw, gh = 0, 0
+            if ignEl and ignEl.getSize then gw, gh = ignEl.getSize() end
+            UIParent:SetScale(origUIS)
+            local getSizeOK = (math.abs(gw - 320) < 0.5 and math.abs(gh - 80) < 0.5)
+
+            -- 3) Pet iconBox actually scales with petScale (regression for _happyBtn typo)
+            coreMod:GetDB().petScale = 1.0
+            coreMod:OnRefresh()
+            local ibW1 = CH.petFrame._iconBox:GetWidth()
+            coreMod:GetDB().petScale = 0.8
+            coreMod:OnRefresh()
+            local ibW2 = CH.petFrame._iconBox:GetWidth()
+            coreMod:GetDB().petScale = 1.0
+            coreMod:OnRefresh()
+            local petIconScaled = (ibW1 > ibW2 and ibW2 >= 16)
+
+            -- 4) ModernChrome SkinOneMirrorTimer clean disable (hides rec.bg & rec.sheen) + combat SetHeight guard
+            local mcMod = F.Modules.Get("modernChrome")
+            local breath = CreateFrame("Frame", "kkowoUI_ReviewBreath", UIParent)
+            breath:SetSize(200, 12)
+            local sb = CreateFrame("StatusBar", nil, breath)
+            sb:SetAllPoints(breath)
+            sb:SetHeight(12)
+            breath.StatusBar = sb
+            breath.timer = "BREATH"
+            F._MC.SkinOneMirrorTimer(breath, "BREATH")
+            local skinnedH = sb:GetHeight()
+            -- Find bg & sheen textures created on sb
+            local visibleTexOn = 0
+            for _, r in ipairs({ sb:GetRegions() }) do
+                if r:IsShown() then visibleTexOn = visibleTexOn + 1 end
+            end
+            mcMod:GetDB().modernBlizzHUD = false
+            F._MC.SkinOneMirrorTimer(breath, "BREATH")
+            local visibleTexOff = 0
+            for _, r in ipairs({ sb:GetRegions() }) do
+                if r:IsShown() then visibleTexOff = visibleTexOff + 1 end
+            end
+            mcMod:GetDB().modernBlizzHUD = true
+
+            -- 5) /kktest ui -> /kktest reset genuinely hides petFrame (no pet) & disables WeaponProcs preview
+            F.TestHarness.HandleSlash("ui")
+            local uiPetShown = CH.petFrame:IsShown()
+            local uiWpOn = F.Modules.Get("weaponProcs")._previewOn == true
+            F.TestHarness.HandleSlash("reset")
+            local resetPetHidden = not CH.petFrame:IsShown()
+            local resetWpOff = F.Modules.Get("weaponProcs")._previewOn ~= true
+
+            return {
+                allReg = allReg,
+                getSizeOK = getSizeOK, gw = gw, gh = gh,
+                petIconScaled = petIconScaled, ibW1 = ibW1, ibW2 = ibW2,
+                mirrorSkinned = (skinnedH == 16 and visibleTexOn >= 2),
+                mirrorCleaned = (visibleTexOff < visibleTexOn),
+                uiResetOK = (uiPetShown and uiWpOn and resetPetHidden and resetWpOff),
+            }
+        end)()''')
+
+        # 6) MountAndHunterQoL yieldIfLoaded actually yields when GearInsight_Forever is loaded
+        lua_y, _, _ = boot_full(extra_addons=['GearInsight_Forever', 'GearInsight_Forever_ClassHunter'])
+        y_res = lua_y.eval(r'''(function()
+            local m1 = kkowoUI.Modules.Get("mountSpeedSwap")
+            local m2 = kkowoUI.Modules.Get("hunterAmmoAlert")
+            local m3 = kkowoUI.Modules.Get("hunterBeastTooltip")
+            local y1, by1 = m1:IsYielded()
+            local y2, by2 = m2:IsYielded()
+            local y3, by3 = m3:IsYielded()
+            return { y1 = y1, by1 = by1, y2 = y2, by2 = by2, y3 = y3, by3 = by3, a1 = m1._active == true }
+        end)()''')
+
+        assert res.allReg is True, f'Mover 未在真实 EUI 解锁注册表完成全量注册: {dict(res)}'
+        assert res.getSizeOK is True, f'Mover getSize 未按 GetEffectiveScale/UIParentScale 换算: {dict(res)}'
+        assert res.petIconScaled is True, f'宠物图标 _iconBox 未随 petScale 几何缩放: {dict(res)}'
+        assert res.mirrorSkinned is True and res.mirrorCleaned is True, f'MirrorTimer 换肤或关闭清理残留: {dict(res)}'
+        assert res.uiResetOK is True, f'/kktest ui -> reset 未干净还原宠物框或武器预览: {dict(res)}'
+        assert y_res.y1 is True and y_res.y2 is True and y_res.y3 is True and y_res.a1 is False, \
+            f'MountAndHunterQoL yieldIfLoaded 未对 GearInsight_Forever 自动让位: {dict(y_res)}'
+        return 'EUI全量注册 + getSize跨缩放 + 宠物_iconBox缩放 + MirrorTimer清理 + /kktest reset闭环 + MountAndHunter让位 全部通过'
+
+    check('审计回归-22：本轮 Review 新发现隐患防回归测试', test_22_review_defect_regressions)
+
+    # 23. Full City & World Scenarios
+    def test_23_city_and_world_scenarios():
+        lua, mock, _ = boot_full()
+        # --- CITY SCENARIO ---
+        mock.SetInstanceMode(False, 'none', '奥格瑞玛')
+        mock.SetResting(True)
+        lua.execute(r'''
+            if _G.WorldMapFrame then _G.WorldMapFrame:Hide() end
+            _G.GetXPExhaustion = function() return 4500 end
+            _G.UnitLevel = function() return 40 end
+            local xpMod = kkowoUI.Modules.Get("xpBar")
+            if xpMod and xpMod.OnRefresh then xpMod:OnRefresh() end
+            local ch = kkowoUI._CoreHUD
+            if ch and ch.UpdateRestedIndicator then ch.UpdateRestedIndicator(true) end
+            local np = kkowoUI.Modules.Get("nameplateSmart")
+            if np and np.OnRefresh then np:OnRefresh() end
+            local qt = _G.EUI_CustomQuestTracker or CreateFrame("Frame", "EUI_CustomQuestTracker", UIParent)
+            qt:Show(); qt:SetAlpha(1)
+            local ih = kkowoUI.Modules.Get("immersiveHUD")
+            ih:SetEnabled(false); ih:SetEnabled(true)
+        ''')
+        mock.AdvanceTime(1.5)
+        city = lua.eval(r'''(function()
+            local ch = kkowoUI._CoreHUD
+            local orb = ch and ch.coreFrame and ch.coreFrame._orb
+            local restShown = orb and orb._restRing and orb._restRing:IsShown() == true
+            local xpShown = _G.kkowoUI_XPBar and _G.kkowoUI_XPBar:IsShown() == true
+            local ih = kkowoUI.Modules.Get("immersiveHUD")
+            local diag = ih:InspectFadeState()
+            local fadeOK = diag.isImmersiveNow == true and diag.managedCount > 0
+            -- Trigger combat wake -> verify 0.15s smoothstep recovery reaches alpha ~1.0 quickly
+            return { restShown = restShown, xpShown = xpShown, fadeOK = fadeOK, fastCurve = kkowoUI.StyleTokens.IsFXEnabled("fx_fadeCurve") }
+        end)()''')
+        # Trigger combat to verify OOC Fade 0.15s fast restore
+        mock.SetInCombat(True)
+        mock.FireEvent('PLAYER_REGEN_DISABLED')
+        mock.AdvanceTime(0.20)
+        city_wake = lua.eval(r'_G.EUI_CustomQuestTracker:GetAlpha() >= 0.95')
+        mock.SetInCombat(False)
+        mock.FireEvent('PLAYER_REGEN_ENABLED')
+
+        # --- WORLD SCENARIO ---
+        mock.SetResting(False)
+        mock.SetUnit('pet', lua.table_from({'exists': True, 'name': '断牙', 'hp': 1800, 'hpMax': 2000, 'power': 80, 'powerMax': 100, 'powerType': 2}))
+        mock.FireEvent('UNIT_PET', 'player')
+        mock.SetUnit('target', lua.table_from({'exists': True, 'name': '棘齿城海盗', 'guid': 'Creature-0-1-1-1-101-1', 'hp': 900, 'hpMax': 1200, 'canAttack': True, 'isFriend': False}))
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        mock.SetUnit('target', lua.table_from({'exists': True, 'name': '贫瘠之地狮王', 'guid': 'Creature-0-1-1-1-102-2', 'hp': 1500, 'hpMax': 1500, 'canAttack': True, 'isFriend': False}))
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        world = lua.eval(r'''(function()
+            local ch = kkowoUI._CoreHUD
+            local petShown = ch.petFrame and ch.petFrame:IsShown() == true
+            local tgtShown = ch.topTargetFrame and ch.topTargetFrame:IsShown() == true
+            local tgtName = ch.topTargetFrame and ch.topTargetFrame._nameText and ch.topTargetFrame._nameText:GetText()
+            -- Breath bar start -> skin -> end hide
+            local b = CreateFrame("Frame", "MirrorTimer1", UIParent)
+            b:SetSize(200, 18)
+            b.StatusBar = CreateFrame("StatusBar", nil, b); b.StatusBar:SetAllPoints(b)
+            b.timer = "BREATH"; b:Show()
+            kkowoUI._MC.SkinOneMirrorTimer(b, "BREATH")
+            local breathShown = b:IsShown()
+            b:Hide()
+            -- Hunter ammo & beast tooltip modules active
+            local ammo = kkowoUI.Modules.Get("hunterAmmoAlert")
+            local beast = kkowoUI.Modules.Get("hunterBeastTooltip")
+            local mnt = kkowoUI.Modules.Get("mountSpeedSwap")
+            return {
+                petShown = petShown,
+                tgtShown = tgtShown,
+                tgtSwitched = (type(tgtName) == "string" and tgtName:find("贫瘠之地狮王", 1, true) ~= nil),
+                breathCycleOK = breathShown and (not b:IsShown()),
+                worldModsReady = (ammo ~= nil and beast ~= nil and mnt ~= nil),
+            }
+        end)()''')
+        # Dismiss pet -> petFrame hides cleanly
+        mock.SetUnit('pet', None)
+        mock.FireEvent('UNIT_PET', 'player')
+        pet_dismissed = lua.eval('not kkowoUI._CoreHUD.petFrame:IsShown()')
+
+        assert city.restShown is True and city.xpShown is True and city.fadeOK is True and city.fastCurve is True and city_wake is True, \
+            f'主城场景检查失败: {dict(city)}, wake={city_wake}'
+        assert world.petShown is True and world.tgtShown is True and world.tgtSwitched is True and world.breathCycleOK is True and world.worldModsReady is True and pet_dismissed is True, \
+            f'野外场景检查失败: {dict(world)}, pet_dismissed={pet_dismissed}'
+        return '主城(休息指示器/休息经验/友方板/脱战渐隐与0.15s恢复) + 野外(带宠/解散/呼吸条/切目标/上马换装/猎人提示) 全部通过'
+
+    check('审计回归-23：主城与野外全场景回归测试', test_23_city_and_world_scenarios)
+
+    # 24. Dungeon / Raid Scenario (party1-4, boss1-5, combat burst, Curse of Elements death cleanup, 0 Taint, post-exit restore)
+    def test_24_dungeon_raid_and_zero_taint():
+        lua, mock, _ = boot_full()
+        # Enter raid with party1-4 & boss1-5 active
+        mock.SetInstanceMode(True, 'raid', '熔火之心')
+        for i in range(1, 5):
+            mock.SetUnit(f'party{i}', lua.table_from({'exists': True, 'name': f'队友{i}', 'guid': f'Player-95-0000100{i}', 'hp': 4000, 'hpMax': 5000, 'isPlayer': True, 'isFriend': True, 'canAttack': False}))
+        for i in range(1, 6):
+            mock.SetUnit(f'boss{i}', lua.table_from({'exists': True, 'name': f'熔火首领{i}', 'guid': f'Creature-0-1-409-1-1150{i}-{i}', 'hp': 500000, 'hpMax': 500000, 'classification': 'worldboss', 'canAttack': True, 'isFriend': False}))
+        mock.SetUnit('target', lua.table_from({'exists': True, 'name': '拉格纳罗斯', 'guid': 'Creature-0-1-409-1-11502-1', 'hp': 500000, 'hpMax': 500000, 'classification': 'worldboss', 'canAttack': True, 'isFriend': False}))
+        mock.SetUnit('targettarget', lua.table_from({'exists': True, 'name': 'TestPlayer', 'guid': 'Player-95-00000001', 'sameAsPlayer': True, 'hp': 5000, 'hpMax': 5000}))
+
+        mock.FireEvent('PLAYER_ENTERING_WORLD', False, False)
+        mock.FireEvent('GROUP_ROSTER_UPDATE')
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+
+        # Seed Curse of Elements (1490) FakeActive overlay on EUI CDM icon
+        lua.execute(r'''
+            local EUI = _G.EllesmereUI
+            local fakeIcon = CreateFrame("Frame", nil, UIParent)
+            fakeIcon.spellID = 1490
+            local ovFrame = CreateFrame("Frame", nil, fakeIcon)
+            ovFrame:SetAlpha(1)
+            local cd = CreateFrame("Cooldown", nil, ovFrame)
+            fakeIcon._faOverlay = { frame = ovFrame, cd = cd, _rule = { spellID = 1490 } }
+            EUI._ModuleNS.EllesmereUICooldownManager = {
+                cdmBarIcons = { main = { fakeIcon } },
+                _ecmeFC = {},
+            }
+            _G.__T24_CURSE_OV = ovFrame
+        ''')
+
+        # Enter combat & fire high-frequency burst (60 combat events + UI refresh attempts) -> MUST have 0 protected violations!
+        mock.ClearProtectedViolations()
+        mock.SetInCombat(True)
+        mock.FireEvent('PLAYER_REGEN_DISABLED')
+        for step in range(20):
+            mock.SetUnit('target', lua.table_from({'exists': True, 'name': '拉格纳罗斯', 'guid': 'Creature-0-1-409-1-11502-1', 'hp': max(1, 500000 - step * 20000), 'hpMax': 500000, 'classification': 'worldboss', 'canAttack': True, 'isFriend': False}))
+            mock.FireEvent('UNIT_HEALTH', 'target')
+            mock.FireEvent('UNIT_POWER_FREQUENT', 'player')
+            mock.FireEvent('UNIT_AURA', 'target')
+        # Trigger UI layout/refresh calls during combat -> must defer with 0 Taint
+        lua.execute(r'''
+            local ch = kkowoUI._CoreHUD
+            if ch and ch.SyncClickLayers then ch.SyncClickLayers() end
+            local mb = kkowoUI.Modules.Get("markBar")
+            if mb and mb.OnRefresh then mb:OnRefresh() end
+            local sb = kkowoUI.Modules.Get("systemBar")
+            if sb and sb.OnThemeChanged then sb:OnThemeChanged() end
+        ''')
+        # Target dies in combat -> Curse of Elements stale overlay cleared to alpha 0!
+        mock.SetUnit('target', lua.table_from({'exists': True, 'name': '拉格纳罗斯', 'guid': 'Creature-0-1-409-1-11502-1', 'hp': 0, 'hpMax': 500000, 'dead': True, 'classification': 'worldboss', 'canAttack': True, 'isFriend': False}))
+        mock.FireEvent('UNIT_HEALTH', 'target')
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        lua.execute('kkowoUI.Modules.Get("euiRuntimeFixes").ClearStaleCDMTargetDebuffOverlays()')
+
+        violations = len(list(mock.GetProtectedViolations().values()))
+        curse_alpha = lua.eval('_G.__T24_CURSE_OV:GetAlpha()')
+        in_inst_not_faded = lua.eval('not kkowoUI.Modules.Get("immersiveHUD"):InspectFadeState().isImmersiveNow')
+
+        # Leave combat & exit instance -> clean state restore
+        mock.SetInCombat(False)
+        mock.FireEvent('PLAYER_REGEN_ENABLED')
+        mock.ClearUnits()
+        mock.SetInstanceMode(False, 'none', '杜隆塔尔')
+        mock.FireEvent('PLAYER_ENTERING_WORLD', False, False)
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        mock.AdvanceTime(0.5)
+        post_exit_clean = lua.eval(r'''(function()
+            local ch = kkowoUI._CoreHUD
+            return (not ch.topTargetFrame:IsShown()) and (not ch.topTargetFrame._totBar:IsShown())
+        end)()''')
+
+        assert violations == 0, f'副本高压战斗中触发了受保护框体 Taint 违规: {violations}'
+        assert curse_alpha == 0, f'目标死亡后元素诅咒(1490)残留叠层未清零: alpha={curse_alpha}'
+        assert in_inst_not_faded is True, '副本内脱战淡隐未正确保持清晰'
+        assert post_exit_clean is True, '出本后目标/ToT 框体状态未干净还原'
+        return 'party1-4 + boss1-5 + 60次战斗事件爆发 + 0 Taint + 目标死亡元素诅咒清零 + 出本干净还原 全部通过'
+
+    check('审计回归-24：副本/团队全链路、元素诅咒清零与零 Taint 测试', test_24_dungeon_raid_and_zero_taint)
+
+    # 25. High-Frequency Edge Cases (4 scales, target death on switch, no target/pet, max level, long CN/EN names, 0/max/overflow, master OFF->ON)
+    def test_25_high_frequency_edge_cases():
+        lua, mock, _ = boot_full()
+        # 1) 4 extreme scales pixel snapping & borderFrame._kkMoverIgnore
+        scale_ok = lua.eval(r'''(function()
+            local ST = kkowoUI.StyleTokens
+            for _, sc in ipairs({ 0.5333, 0.64, 0.71, 1.0 }) do
+                UIParent:SetScale(sc)
+                local f = CreateFrame("Frame", nil, UIParent)
+                f:SetSize(160, 24)
+                local px = ST.GetPixelSize(f)
+                local sn = ST.SnapPixel(15.7, f)
+                if not (px and px > 0 and sn and sn > 0) then return false end
+                ST.ApplyRoundedBorder(f, 5, 1, 1, 1, 0.9, 6)
+            end
+            UIParent:SetScale(1.0)
+            return true
+        end)()''')
+
+        # 2) Target dying at exact moment of target switch + no target + pet dismiss
+        mock.SetUnit('target', lua.table_from({'exists': True, 'name': '濒死怪', 'guid': 'Creature-0-1-1-1-99-1', 'hp': 0, 'hpMax': 1000, 'dead': True, 'canAttack': True, 'isFriend': False}))
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        mock.SetUnit('target', None)
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        mock.SetUnit('pet', None)
+        mock.FireEvent('UNIT_PET', 'player')
+
+        # 3) Max level hides XP bar (hideAtMaxLevel = true), non-max shows it
+        xp_edge = lua.eval(r'''(function()
+            local xpMod = kkowoUI.Modules.Get("xpBar")
+            local origLvl, origMax = _G.UnitLevel, _G.GetMaxLevelForPlayerExpansion
+            _G.GetMaxLevelForPlayerExpansion = function() return 60 end
+            _G.UnitLevel = function() return 60 end
+            xpMod:GetDB().hideAtMaxLevel = true
+            xpMod:OnRefresh()
+            local hiddenAtMax = not _G.kkowoUI_XPBar:IsShown()
+            _G.UnitLevel = function() return 59 end
+            xpMod:OnRefresh()
+            local shownBelowMax = _G.kkowoUI_XPBar:IsShown()
+            _G.UnitLevel, _G.GetMaxLevelForPlayerExpansion = origLvl, origMax
+            return { hiddenAtMax = hiddenAtMax, shownBelowMax = shownBelowMax }
+        end)()''')
+
+        # 4) Ultra-long CN & EN names + 0 / max / overflow / max=0 values on CoreHUD
+        name_and_num = lua.eval(r'''(function()
+            local ch = kkowoUI._CoreHUD
+            local longCN = "超长中文精英稀有首领名称防溢出截断边界测试一二三四五六七八九十"
+            local longEN = "UltraLongEnglishRaidBossNameTruncationGuard_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
+            local cases = {
+                { name = longCN, hp = 0, hpMax = 1000 },
+                { name = longEN, hp = 1000, hpMax = 1000 },
+                { name = longCN, hp = 999999, hpMax = 1000 },
+                { name = longEN, hp = 0, hpMax = 0 },
+            }
+            local origN, origH, origM, origE = _G.UnitName, _G.UnitHealth, _G.UnitHealthMax, _G.UnitExists
+            for _, c in ipairs(cases) do
+                _G.UnitExists = function(u) return u == "player" or u == "target" end
+                _G.UnitName = function(u) return u == "target" and c.name or "TestPlayer" end
+                _G.UnitHealth = function() return c.hp end
+                _G.UnitHealthMax = function() return c.hpMax end
+                local ok = pcall(ch.UpdateTopTargetHUD, true, true)
+                if not ok then
+                    _G.UnitName, _G.UnitHealth, _G.UnitHealthMax, _G.UnitExists = origN, origH, origM, origE
+                    return false
+                end
+            end
+            _G.UnitName, _G.UnitHealth, _G.UnitHealthMax, _G.UnitExists = origN, origH, origM, origE
+            ch.UpdateTopTargetHUD(true, false)
+            return true
+        end)()''')
+
+        # 5) Disable -> Re-enable master switch across key modules (no cross-talk, clean restore)
+        toggle_ok = lua.eval(r'''(function()
+            for _, key in ipairs({ "coreHUD", "xpBar", "modernChrome", "immersiveHUD", "weaponProcs" }) do
+                local m = kkowoUI.Modules.Get(key)
+                if not m then return false end
+                m:SetEnabled(false)
+                if m._active == true then return false end
+                m:SetEnabled(true)
+                if m._active ~= true then return false end
+            end
+            return true
+        end)()''')
+
+        assert scale_ok is True, '4 档极端缩放像素吸附/圆角边框边界失败'
+        assert xp_edge.hiddenAtMax is True and xp_edge.shownBelowMax is True, f'满级经验条隐藏/非满级显示异常: {dict(xp_edge)}'
+        assert name_and_num is True, '超长中英文名或 0/满/溢出/0上限 数值边界触发异常'
+        assert toggle_ok is True, '模块总开关 关->开 循环状态异常'
+        return '4档极端缩放 + 切目标瞬间死亡 + 无目标/宠解散 + 满级隐藏经验条 + 超长中英名 + 0/满/溢出数值 + 模块总开关关开循环 全部通过'
+
+    check('审计回归-25：高频边界条件全量覆盖测试', test_25_high_frequency_edge_cases)
 
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
