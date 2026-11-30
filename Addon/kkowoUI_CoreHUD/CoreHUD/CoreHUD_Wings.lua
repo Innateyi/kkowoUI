@@ -245,39 +245,35 @@ local function UpdateOrbAmbientGlow()
         ringA = inCombat and 0.90 or 0.72
     end
 
-    -- 饱和职业/学派色呼吸外晕（克制通透，无纯白 ADD 过爆）
+    -- 饱和职业/学派色背光晕：脱战静止时保持柔和静态微光（零闪烁），进战/施法才呼吸脉动
     if orb._halo then
         if not glowOn then
             if orb._haloAG and orb._haloAG:IsPlaying() then orb._haloAG:Stop() end
             orb._halo:Hide()
         else
             orb._halo:SetVertexColor(ringR, ringG, ringB, 1)
-            if unlockOn then
+            if unlockOn or not energized then
                 if orb._haloAG and orb._haloAG:IsPlaying() then orb._haloAG:Stop() end
-                orb._halo:SetAlpha(0.24)
+                orb._halo:SetAlpha(0.20)
             else
                 if orb._haloAG and orb._haloAG._al then
-                    orb._haloAG._al:SetFromAlpha(energized and 0.30 or 0.18)
-                    orb._haloAG._al:SetToAlpha(energized and 0.54 or 0.34)
+                    orb._haloAG._al:SetFromAlpha(0.26)
+                    orb._haloAG._al:SetToAlpha(0.46)
                     if not orb._haloAG:IsPlaying() then orb._haloAG:Play() end
                 end
             end
             orb._halo:Show()
         end
     end
-    -- 受控单层彩色旋转流光弧（BLEND 高饱和着色，绝不过爆成白圈，施法/进战略提亮，解锁静默）
+    -- 受控单层彩色旋转流光弧：仅在进战或施法激活时旋转显示，脱战静止/解锁/退出演示立刻停转隐藏
     if orb._spinArc then
-        if not glowOn then
+        if (not glowOn) or (not energized) or unlockOn then
             if orb._spinAG and orb._spinAG:IsPlaying() then orb._spinAG:Stop() end
             orb._spinArc:Hide()
         else
-            orb._spinArc:SetVertexColor(ringR, ringG, ringB, energized and 0.68 or 0.42)
+            orb._spinArc:SetVertexColor(ringR, ringG, ringB, 0.64)
             orb._spinArc:Show()
-            if unlockOn then
-                if orb._spinAG and orb._spinAG:IsPlaying() then orb._spinAG:Stop() end
-            else
-                if orb._spinAG and not orb._spinAG:IsPlaying() then orb._spinAG:Play() end
-            end
+            if orb._spinAG and not orb._spinAG:IsPlaying() then orb._spinAG:Play() end
         end
     end
     -- 外层副环仅在施法期间以克制学派色反向轻旋，强化读条流光质感
@@ -338,19 +334,15 @@ local function UpdateRestedIndicator(instant)
     local show = mod._active == true and resting and (not IsPlayerInCombatSafe())
     local unlockOn = M.IsUnlockQuiet()
     if show then
+        if orb._restRingAG and orb._restRingAG:IsPlaying() then orb._restRingAG:Stop() end
         orb._restRing:Show()
         orb._restBadge:Show()
-        F.Theme.FadeTo(orb._restRing, unlockOn and 0.34 or 0.40, 0, false)
+        -- 休息外环保持静谧温润静态星蓝（不循环闪烁），与右下角 Zzz 徽标形成克制的主城辨识
+        F.Theme.FadeTo(orb._restRing, unlockOn and 0.30 or 0.36, 0, false)
         if instant then
             F.Theme.FadeTo(orb._restBadge, 1, 0, false)
         else
             F.Theme.FadeTo(orb._restBadge, 1, 0.25, false)
-        end
-        if unlockOn then
-            if orb._restRingAG and orb._restRingAG:IsPlaying() then orb._restRingAG:Stop() end
-            orb._restRing:SetAlpha(0.34)
-        else
-            if orb._restRingAG and not orb._restRingAG:IsPlaying() then orb._restRingAG:Play() end
         end
     else
         if orb._restRingAG and orb._restRingAG:IsPlaying() then orb._restRingAG:Stop() end
@@ -2393,12 +2385,13 @@ local function BuildCoreHUD()
     orbHalo:SetAlpha(0.24)
     orbHalo._kkMoverIgnore = true
     orb._halo = orbHalo
-    orb._haloAG = M.EnsurePulseAlpha(orbHalo, 0.18, 0.34, 2.4)
+    orb._haloAG = M.EnsurePulseAlpha(orbHalo, 0.26, 0.46, 2.4)
     M.RegisterLoopAnim(orb._haloAG, function()
-        return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false and orbHalo:IsVisible()
+        return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false
+            and orbHalo:IsVisible() and (IsPlayerInCombatSafe() or orbState.castActive == true)
     end)
 
-    -- 提案 #1：休息指示器外环（主城/旅店克制星蓝柔呼吸外环，BLEND 避免 ADD 闪烁刺眼）
+    -- 提案 #1：休息指示器外环（主城/旅店克制静谧星蓝外环，零闪烁）
     local restRing = orb:CreateTexture(nil, "BACKGROUND", nil, -4)
     restRing:SetPoint("TOPLEFT", orb, "TOPLEFT", -4, 4)
     restRing:SetPoint("BOTTOMRIGHT", orb, "BOTTOMRIGHT", 4, -4)
@@ -2408,9 +2401,9 @@ local function BuildCoreHUD()
     restRing._kkMoverIgnore = true
     restRing:Hide()
     orb._restRing = restRing
-    orb._restRingAG = M.EnsurePulseAlpha(restRing, 0.28, 0.46, 4.0)
+    orb._restRingAG = M.EnsurePulseAlpha(restRing, 0.28, 0.42, 4.0)
     M.RegisterLoopAnim(orb._restRingAG, function()
-        return mod._active == true and not M.IsUnlockQuiet() and restRing:IsVisible()
+        return false
     end)
 
     local orbBg = orb:CreateTexture(nil, "BACKGROUND", nil, -2)
@@ -2546,7 +2539,8 @@ local function BuildCoreHUD()
     orb._spinArc = spinArc
     orb._spinAG = M.EnsureSpinRing(spinArc, 2.4, false)
     M.RegisterLoopAnim(orb._spinAG, function()
-        return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false and spinArc:IsVisible()
+        return mod._active == true and not M.IsUnlockQuiet() and mod:GetDB().orbGlow ~= false
+            and spinArc:IsVisible() and (IsPlayerInCombatSafe() or orbState.castActive == true)
     end)
 
     local spinArc2 = orb:CreateTexture(nil, "OVERLAY", nil, 2)

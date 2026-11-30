@@ -395,22 +395,33 @@ def run_all():
 
     # 5. CoreHUD Orb, Upper Twin Bars, Target Center HP + Right %, ToT Plan A + Aura Width Avoidance
     def test_05_corehud_orb_upper_and_target_tot():
-        lua, _, _ = boot_full()
-        res = lua.eval(r'''(function()
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function(mock)
             local CH = kkowoUI._CoreHUD
             local mod = kkowoUI.Modules.Get("coreHUD")
             local cf = CH.coreFrame
             local tf = CH.topTargetFrame
+            -- Out of combat idle: spinArc MUST be hidden & stopped (zero idle spinning/blinking!)
+            mock.SetInCombat(false)
+            mod:GetDB().orbGlow = true
+            CH.RefreshOrbVisual()
+            local idleSpinStopped = (not cf._orb._spinArc:IsShown())
+                and (not (cf._orb._spinAG and cf._orb._spinAG:IsPlaying()))
+                and (not (cf._orb._haloAG and cf._orb._haloAG:IsPlaying()))
+            -- In combat energized: spinArc shows & spins in BLEND with colored tint
+            mock.SetInCombat(true)
+            CH.RefreshOrbVisual()
             local spinBlend = cf._orb._spinArc._blendMode or "BLEND"
             local spinCol = cf._orb._spinArc._vertexColor
             local spinNotPureWhite = not (spinCol and spinCol[1] > 0.98 and spinCol[2] > 0.98 and spinCol[3] > 0.98 and (spinCol[4] or 1) > 0.85)
-            -- Turning orbGlow off hides halo + spin arcs cleanly
+            local shownWhenOn = cf._orb._halo:IsShown() and cf._orb._spinArc:IsShown()
+            -- Turning orbGlow off hides halo + spin arcs cleanly even in combat
             mod:GetDB().orbGlow = false
             CH.RefreshOrbVisual()
             local hiddenWhenOff = (not cf._orb._halo:IsShown()) and (not cf._orb._spinArc:IsShown()) and (not cf._orb._spinArc2:IsShown())
             mod:GetDB().orbGlow = true
+            mock.SetInCombat(false)
             CH.RefreshOrbVisual()
-            local shownWhenOn = cf._orb._halo:IsShown() and cf._orb._spinArc:IsShown()
             local rightGrooveHidden = (cf._rightTopGroove == nil) or (not cf._rightTopGroove:IsShown())
             local hasManaTop = cf._manaTopWing ~= nil
             local hasPctText = tf._hpPctText ~= nil
@@ -420,6 +431,7 @@ def run_all():
             CH.UpdateTargetAuraWidth(false)
             local wNoToT = tf._auraHost:GetWidth()
             return {
+                idleSpinStopped = idleSpinStopped,
                 spinBlend = spinBlend,
                 spinNotPureWhite = spinNotPureWhite,
                 hiddenWhenOff = hiddenWhenOff,
@@ -432,7 +444,8 @@ def run_all():
                 wWithToT = wWithToT,
                 wNoToT = wNoToT,
             }
-        end)()''')
+        end''')(mock)
+        assert res.idleSpinStopped is True, f'脱战静止时中球流光弧仍在空转/呼吸闪烁: {dict(res)}'
         assert res.spinBlend == 'BLEND' and res.spinNotPureWhite is True, f'双翼中球存在纯白 ADD 过爆风险: {res}'
         assert res.shownWhenOn is True and res.hiddenWhenOff is True, f'双翼中球光效开关控制异常: {res}'
         assert res.rightGrooveHidden is True and res.hasManaTop is True, f'双翼上沿蓝条回蓝条配置异常: {res}'
@@ -2325,6 +2338,9 @@ process.stdout.write(JSON.stringify(res));
             local afterClean = (not orb._restRing:IsShown())
                 and (not orb._restBadge:IsShown())
                 and (not (orb._restRingAG and orb._restRingAG:IsPlaying()))
+                and (not orb._spinArc:IsShown())
+                and (not (orb._spinAG and orb._spinAG:IsPlaying()))
+                and (not (orb._haloAG and orb._haloAG:IsPlaying()))
                 and (not ch.coreFrame._hpWing._otGlow:IsShown())
                 and (not ch.coreFrame._ppWing._lowManaGlow:IsShown())
                 and (not orb._cd:IsShown())

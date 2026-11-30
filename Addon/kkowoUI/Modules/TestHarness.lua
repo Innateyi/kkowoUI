@@ -154,6 +154,11 @@ function TH.Reset(silent)
                 pcall(orb._flash.Hide, orb._flash)
             end
             if orb._burstRing then pcall(orb._burstRing.Hide, orb._burstRing) end
+            if orb._spinAG and orb._spinAG.Stop then pcall(orb._spinAG.Stop, orb._spinAG) end
+            if orb._spinArc then pcall(orb._spinArc.Hide, orb._spinArc) end
+            if orb._spinAG2 and orb._spinAG2.Stop then pcall(orb._spinAG2.Stop, orb._spinAG2) end
+            if orb._spinArc2 then pcall(orb._spinArc2.Hide, orb._spinArc2) end
+            if orb._haloAG and orb._haloAG.Stop then pcall(orb._haloAG.Stop, orb._haloAG) end
             if orb._restRingAG and orb._restRingAG.Stop then pcall(orb._restRingAG.Stop, orb._restRingAG) end
         end
         if ch.coreFrame then
