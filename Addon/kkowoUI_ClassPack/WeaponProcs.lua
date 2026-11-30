@@ -2827,8 +2827,10 @@ function mod:OnEnable()
         if not (mod._active and mod:GetDB().fierySoloApprox == true) then return end
         local act = F.PlainString(action, nil)
         local sch = F.PlainNumber(school, nil)
-        if act == "WOUND" and sch == 4 and type(amount) ~= "nil" and IsSoloNonFireWithFieryEnchant() then
-            PopProcFloatText("灼热武器", 1.00, 0.42, 0.16, "✦ 灼热武器 %s", amount)
+        -- amount 在 12.x 战斗中可能是机密值：先过 PlainNumber，绝不把原值塞进 string.format
+        local amt = F.PlainNumber(amount, nil)
+        if act == "WOUND" and sch == 4 and amt and IsSoloNonFireWithFieryEnchant() then
+            PopProcFloatText("灼热武器", 1.00, 0.42, 0.16, "✦ 灼热武器 %s", amt)
         end
     end)
     self:RegisterEvent("SPELL_DATA_LOAD_RESULT", function(_, _, spellID, success)

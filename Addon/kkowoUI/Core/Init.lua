@@ -103,7 +103,11 @@ function F.IsAddOnLoaded(name)
         return false
     end
     local ok, loaded = pcall(fn, name)
-    return ok and loaded == true
+    -- loaded 万一是机密值，直接 == true 比较会抛「attempt to compare a secret boolean value」
+    if not ok or F.IsSecret(loaded) then
+        return false
+    end
+    return loaded == true
 end
 
 function F.Print(msg)

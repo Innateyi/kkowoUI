@@ -3282,6 +3282,30 @@ ForeverFishingDB = {
 
     check('审计回归-41：12.x 客户端 CLEU 注册红线', test_41_cleu_registration_redline)
 
+    # 42. 机密值读取顺序红线：IsAddOnLoaded 返回 secret 时不得直接 == true（实机曾报 compare secret boolean）
+    def test_42_secret_addon_state_read():
+        lua, mock, _ = boot_full()
+        sec = mock.NewSecret('addonLoadedState')
+        res = lua.eval(r'''(function(sec)
+            local F = kkowoUI
+            _G.C_AddOns = _G.C_AddOns or {}
+            local orig = _G.C_AddOns.IsAddOnLoaded
+            _G.C_AddOns.IsAddOnLoaded = function() return sec end
+            local ok, val = pcall(F.IsAddOnLoaded, "EllesmereUI")
+            _G.C_AddOns.IsAddOnLoaded = orig
+            -- 普通布尔仍要走通
+            _G.C_AddOns.IsAddOnLoaded = function() return true end
+            local ok2, val2 = pcall(F.IsAddOnLoaded, "EllesmereUI")
+            _G.C_AddOns.IsAddOnLoaded = orig
+            return { ok = ok, val = val, ok2 = ok2, val2 = val2 }
+        end)''')(sec)
+        assert res['ok'] is True, 'IsAddOnLoaded 遇到机密返回值时抛错'
+        assert res['val'] is False, '机密返回值未被当作「未加载」'
+        assert res['ok2'] is True and res['val2'] is True, '普通 true 返回值被误判'
+        return 'IsAddOnLoaded 机密返回值安全降级为 false，普通 true 不受影响'
+
+    check('审计回归-42：IsAddOnLoaded 机密返回值读取顺序', test_42_secret_addon_state_read)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 
