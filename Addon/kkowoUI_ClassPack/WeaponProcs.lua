@@ -165,6 +165,11 @@ local cleu = {
     anchor = nil,           -- 独立锚点：挂在特效条左侧，避免与 AuraKit 容器重叠
     rows = {},
     stats = { total = 0, aura = 0, damage = 0, died = 0, matched = 0, unknown = 0, err = nil, last = nil },
+    unknownSeen = {},       -- 未知法术去重键：只记首次，防刷日志
+    unknownCount = 0,       -- 未知法术现场日志条数上限（/reload 或重新启用模块时重置）
+    detEarly = 1.5,         -- 引爆归属：允许早于倒计时结束 1.5 秒（实机若偏差大可只调这里）
+    detLate = 2.0,          -- 引爆归属：允许晚于倒计时结束 2.0 秒
+    maxRows = 6,            -- CLEU 兜底条最多 6 行：AoE 多目标时防铺满屏幕（记录仍保留，飘字不受影响）
     warned = false,
 }
 
@@ -362,7 +367,9 @@ local function BuildEntries()
                     for _, al in ipairs(p.aliases) do
                         if type(al) == "string" and al ~= "" then
                             if not nameIndex[al] then nameIndex[al] = e end
-                            if #al >= 4 then
+                            -- 子串别名至少 9 字节（约 3 个汉字）：两字泛化别名（如「夜幕」）只走全名精确匹配，
+                            -- 否则「深渊夜幕」这类无关法术会被误认成武器特效
+                            if #al >= 9 then
                                 needles[#needles + 1] = al:lower()
                             end
                         end
@@ -1227,7 +1234,9 @@ end
 local function StopFloatPool()
     -- floatPool 同时含 next（数字游标）与数字槽位；pairs 会遍历到 next=0，直接索引会报错，
     -- 导致 OnDisable 在 StopFloatPool 中断、后续引擎流光/容器清理全部跳过。
-    for i = 1, (floatPool.next or 0) do
+    -- 遍历固定容量 1..6，不能只到 next：游标回绕后 next 可能小于已创建的最大槽位，
+    -- 那样解锁/停用会漏停 2~5 号飘字，残留动画正好违反「解锁静默」。
+    for i = 1, 6 do
         local slot = floatPool[i]
         if type(slot) == "table" then
             if slot.ag then pcall(slot.ag.Stop, slot.ag) end
@@ -1974,39 +1983,48 @@ do
 local function PlainUnitGUID(unit) return cleu.PlainUnitGUID(unit) end
 local function GetPlayerGUID() return cleu.GetPlayerGUID() end
 
+-- 返回 entry, weak；weak=true 表示仅靠别名子串命中（可信度低，不写入 db.learned）
 local function MatchEntryBySpellName(name)
-    if type(name) ~= "string" or name == "" then return nil end
+    if type(name) ~= "string" or name == "" then return nil, false end
     local e = nameIndex[name]
-    if e and e.enabled then return e end
+    if e and e.enabled then return e, false end
+    for _, en in ipairs(entries) do
+        if en.enabled and en.label == name then return en, false end
+    end
     local low = name:lower()
+    local hit
     for _, rec in ipairs(aliasEntries) do
         local en = rec.entry
         if en and en.enabled then
             for _, needle in ipairs(rec.needles) do
-                if low:find(needle, 1, true) then return en end
+                if low:find(needle, 1, true) then
+                    -- 多条目同时命中视为歧义：宁可不动，也不猜错归属
+                    if hit and hit ~= en then return nil, false end
+                    hit = en
+                    break
+                end
             end
         end
     end
-    for _, en in ipairs(entries) do
-        if en.enabled and en.label == name then return en end
-    end
-    return nil
+    return hit, hit ~= nil
 end
 
 -- 优先 spellId；无限服若拆分子法术/重分配 ID，则用 spellName 全名或别名兜底
 local function MatchCLEUEntry(spellId, spellName)
     local byID = false
     local e = spellId and idIndex[spellId] or nil
+    local weak = false
     if e and e.enabled then
         byID = true
     else
-        e = MatchEntryBySpellName(spellName)
+        e, weak = MatchEntryBySpellName(spellName)
     end
-    return e, byID
+    return e, byID, weak
 end
 
-local function LearnFromCLEU(e, spellId, byID)
-    if e and spellId and not byID and not e.ids[spellId] then
+local function LearnFromCLEU(e, spellId, byID, weak)
+    -- 只有 ID 命中或全名精确命中才允许学习；别名子串命中不落库，避免泛化别名永久污染 db.learned
+    if e and spellId and not byID and not weak and not e.ids[spellId] then
         Learn(e, spellId)
     end
 end
@@ -2016,6 +2034,19 @@ local function RecordCLEU(subEvent, sourceGUID, destGUID, spellId, spellName, am
     if FL and type(FL.CombatLog) == "function" then
         pcall(FL.CombatLog, subEvent, sourceGUID, destGUID, spellId, spellName, amount, critical)
     end
+end
+
+-- 未知法术首次出现时记一条现场日志（只记与玩家相关的事件，去重 + 上限 60 条），
+-- 让 /kk rec log cleu 能反查无限服改过 ID 的真实法术，而不是只剩一个计数。
+local function LogUnknownSpell(subEvent, sg, dg, sid, sname, amount, critical, pGUID)
+    if not sid or not pGUID then return end
+    if not (sg == pGUID or dg == pGUID) then return end
+    local key = tostring(sid) .. "|" .. tostring(sname or "")
+    if cleu.unknownSeen[key] then return end
+    if cleu.unknownCount >= 60 then return end
+    cleu.unknownSeen[key] = true
+    cleu.unknownCount = cleu.unknownCount + 1
+    RecordCLEU("UNKNOWN:" .. tostring(subEvent), sg, dg, sid, sname, amount, critical)
 end
 
 local function CLEUIsCrit(critical)
@@ -2065,33 +2096,6 @@ local function CLEUFloatDetonation(d, amount, critical)
     end
 end
 
-local function TrackCLEUDebuff(guid, e, now)
-    -- 瞬发伤害类（灼热武器/生命偷取）没有可计时减益，绝不强行挂倒计时条
-    if not e or e.instantProc then return end
-    -- 只对预设里明确写了 duration 的减益计时；未知时长不猜 15 秒，避免强行覆盖真实光环
-    local dur = F.PlainNumber(e.preset and e.preset.duration, nil)
-    if not dur or dur <= 0 then return end
-    local t = cleu.debuffs[guid]
-    if not t then t = {}; cleu.debuffs[guid] = t end
-    t[e.key] = {
-        exp = now + dur, applied = now, dur = dur,
-        label = e.label, colorKey = e.key, icon = e.icon,
-    }
-end
-
-local function StartDetonation(guid, e, now)
-    local p = e and e.preset
-    local delay = p and F.PlainNumber(p.detonateDelay, 0) or 0
-    if delay <= 0 then return end
-    local k = guid .. "|" .. e.key
-    cleu.detonations[k] = {
-        destGUID = guid, entryKey = e.key,
-        label = F.PlainString(p.detonateLabel, nil) or "暗影引爆",
-        colorKey = e.key, icon = e.icon,
-        dur = delay, exp = now + delay,
-    }
-end
-
 local function ClearDetonations(destGUID, entryKey)
     for k, d in pairs(cleu.detonations) do
         if d.destGUID == destGUID and (not entryKey or d.entryKey == entryKey) then
@@ -2100,12 +2104,59 @@ local function ClearDetonations(destGUID, entryKey)
     end
 end
 
-local function TakeDetonation(destGUID, entryKey)
+local function TrackCLEUDebuff(guid, e, now, spellId)
+    -- 瞬发伤害类（灼热武器/生命偷取）没有可计时减益，绝不强行挂倒计时条
+    if not e or e.instantProc then return end
+    -- 只对预设里明确写了 duration 的减益计时；未知时长不猜 15 秒，避免强行覆盖真实光环
+    local dur = F.PlainNumber(e.preset and e.preset.duration, nil)
+    if not dur or dur <= 0 then return end
+    -- 同一减益重新挂上，说明上一次“结束后引爆”的窗口已失效：先撤销旧倒计时，
+    -- 否则减益条与旧引爆条会并存，旧窗口还会误认领后续伤害
+    ClearDetonations(guid, e.key)
+    local t = cleu.debuffs[guid]
+    if not t then t = {}; cleu.debuffs[guid] = t end
+    t[e.key] = {
+        exp = now + dur, applied = now, dur = dur, sid = spellId,
+        label = e.label, colorKey = e.key, icon = e.icon,
+    }
+end
+
+local function StartDetonation(guid, e, now, spellId)
+    local p = e and e.preset
+    local delay = p and F.PlainNumber(p.detonateDelay, 0) or 0
+    if delay <= 0 then return end
+    local k = guid .. "|" .. e.key
+    cleu.detonations[k] = {
+        destGUID = guid, entryKey = e.key, sid = spellId,
+        label = F.PlainString(p.detonateLabel, nil) or "暗影引爆",
+        colorKey = e.key, icon = e.icon,
+        dur = delay, exp = now + delay,
+    }
+end
+
+local function TakeDetonation(destGUID, entryKey, now, spellId, allowTimeFallback)
+    local fallbackK, fallbackD
     for k, d in pairs(cleu.detonations) do
         if d.destGUID == destGUID and (not entryKey or d.entryKey == entryKey) then
-            cleu.detonations[k] = nil
-            return d
+            -- 1) 伤害法术 ID 与减益/引爆法术 ID 相同：最可信，提前到也不拦；
+            --    但超过 detLate 后仍不得认领（记录可能因没有 Render 而残留，不能拿很久以前的倒计时当引爆）
+            if spellId and d.sid and spellId == d.sid
+                and ((not d.exp) or (not now) or now <= d.exp + cleu.detLate) then
+                cleu.detonations[k] = nil
+                return d
+            end
+            -- 2) 时间兜底：只有临近倒计时结束（默认 exp-1.5s ~ exp+2.0s）的直伤才可能是引爆本身。
+            --    DoT 跳伤不参与兜底（否则倒计时末段任意一跳都会抢走「暗影引爆」的伤害数字）；
+            --    同一目标上的普通技能（英勇打击 / 旋风斩等）也不会在窗口外被误认领。
+            if allowTimeFallback and ((not d.exp) or (not now)
+                or (now >= d.exp - cleu.detEarly and now <= d.exp + cleu.detLate)) then
+                if not fallbackD then fallbackK, fallbackD = k, d end
+            end
         end
+    end
+    if fallbackK then
+        cleu.detonations[fallbackK] = nil
+        return fallbackD
     end
     return nil
 end
@@ -2146,60 +2197,81 @@ local function HandleCLEU()
     if not pGUID then return end
     local sg = F.PlainString(sourceGUID, nil)
     local dg = F.PlainString(destGUID, nil)
-    local sid = F.PlainNumber(spellId, nil)
-    local sname = F.PlainString(spellName, nil)
-    local e, byID = MatchCLEUEntry(sid, sname)
 
     -- 直伤附魔 / 延迟引爆：sourceGUID 必须是自己，destGUID 是目标（绝不能拿 destGUID ~= player 误过滤）
     if isDamage or isMiss then
+        -- 先按 sourceGUID 过滤再匹配：团本战斗日志里绝大多数伤害事件与自己无关，
+        -- 提前 return 可避免每条事件都遍历 entries / aliases
         if not sg or sg ~= pGUID or not dg then return end
+        local sid = F.PlainNumber(spellId, nil)
+        local sname = F.PlainString(spellName, nil)
+        local e, byID, weak = MatchCLEUEntry(sid, sname)
         if e then cleu.stats.damage = cleu.stats.damage + 1 end
         if e and e.instantProc then
             CLEUFloatDamage(e, amount, critical, isMiss)
         end
-        local det = TakeDetonation(dg, e and e.key or nil)
-        if det then
-            CLEUFloatDetonation(det, amount, critical)
+        local consumed = false
+        -- 未命中不产生伤害，不能吞掉待结算的引爆倒计时
+        if not isMiss then
+            -- 时间窗兜底只认直伤：DoT 跳伤在倒计时末段同样会落在时间窗内，不能让它抢走「暗影引爆」的伤害数字
+            local det = TakeDetonation(dg, e and e.key or nil, GetTime(), sid, subEvent == "SPELL_DAMAGE")
+            if det then
+                consumed = true
+                -- 实机核对用：非同一法术 ID 而靠时间窗认领时留一条证据，方便确认服务端真实引爆 ID / 时点
+                if not (sid and det.sid and sid == det.sid) then
+                    RecordCLEU("DETONATE-FALLBACK", sg, dg, sid, sname, amount, critical)
+                end
+                CLEUFloatDetonation(det, amount, critical)
+            end
         end
         if e then
-            LearnFromCLEU(e, sid, byID)
+            LearnFromCLEU(e, sid, byID, weak)
             RecordCLEU(subEvent, sg, dg, sid, sname, amount, critical)
+        else
+            LogUnknownSpell(subEvent, sg, dg, sid, sname, amount, critical, pGUID)
         end
-        Wake()
+        -- 只有真的消费了引爆条才需要重排/重绘；普通伤害不必触发整帧 Render（团本每秒十几条伤害事件）
+        if consumed then Wake() end
         return
     end
 
-    if not e then
-        cleu.stats.unknown = cleu.stats.unknown + 1
-        return
-    end
-    -- 自身增益看 destGUID；目标触发看 sourceGUID。两边都不沾的（队友/别的术士）一律忽略
+    -- 光环：先判归属再做名称匹配；队友 / 别的术士的光环直接忽略，不再空跑匹配与 unknown 统计
     local selfSide = (dg ~= nil and dg == pGUID)
     local targetSide = (sg ~= nil and sg == pGUID and dg ~= nil and dg ~= pGUID)
     if not selfSide and not targetSide then return end
+    local sid = F.PlainNumber(spellId, nil)
+    local sname = F.PlainString(spellName, nil)
+    local e, byID, weak = MatchCLEUEntry(sid, sname)
+    if not e then
+        cleu.stats.unknown = cleu.stats.unknown + 1
+        LogUnknownSpell(subEvent, sg, dg, sid, sname, amount, critical, pGUID)
+        return
+    end
     if selfSide and e.unit == "target" then return end
     if targetSide and e.unit == "player" and not e.instantProc then return end
 
     cleu.stats.matched = cleu.stats.matched + 1
     cleu.stats.aura = cleu.stats.aura + 1
-    LearnFromCLEU(e, sid, byID)
+    LearnFromCLEU(e, sid, byID, weak)
     RecordCLEU(subEvent, sg, dg, sid, sname, amount, critical)
 
     local now = GetTime()
     local applied = (subEvent == "SPELL_AURA_APPLIED" or subEvent == "SPELL_AURA_REFRESH" or subEvent == "SPELL_AURA_APPLIED_DOSE")
-    local removed = (subEvent == "SPELL_AURA_REMOVED" or subEvent == "SPELL_AURA_REMOVED_DOSE"
+    -- 掉层（REMOVED_DOSE）不等于光环结束：不清条、不触发引爆，避免叠层减益被当成提前结束
+    local removed = (subEvent == "SPELL_AURA_REMOVED"
         or subEvent == "SPELL_AURA_BROKEN" or subEvent == "SPELL_AURA_BROKEN_SPELL")
 
     if selfSide then
-        -- 十字军等自身增益：刷新引擎容器（引擎会重新读光环），并弹一次学派色飘字
-        TriggerProcFloatIfNew(e, "cleu:" .. e.key)
+        -- 十字军等自身增益：刷新引擎容器（引擎会重新读光环）；只在获得/刷新时弹一次学派色飘字，
+        -- 光环结束（REMOVED/BROKEN）不再误报成一次新触发
+        if applied then TriggerProcFloatIfNew(e, "cleu:" .. e.key) end
         local c = engine.container
         if c and c.UpdateAllAuras and not engine.hiddenForPreview then pcall(c.UpdateAllAuras, c) end
     elseif e.instantProc then
         if applied then TriggerProcFloatIfNew(e, "cleu:" .. e.key) end
     else
         if applied then
-            TrackCLEUDebuff(dg, e, now)
+            TrackCLEUDebuff(dg, e, now, sid)
             TriggerProcFloatIfNew(e, "cleu:" .. e.key)
             local tg = PlainUnitGUID("target")
             if tg and tg == dg then RefreshTargetEngineContainer(true) end
@@ -2209,7 +2281,7 @@ local function HandleCLEU()
             local tg = PlainUnitGUID("target")
             if tg and tg == dg then RefreshTargetEngineContainer(true) end
             -- 减益结束后进入延迟引爆窗口（苏萨斯：5 秒暗影引爆）；目标死亡由 UNIT_DIED 立即清掉
-            StartDetonation(dg, e, now)
+            StartDetonation(dg, e, now, sid)
         end
     end
     Wake()
@@ -2234,9 +2306,11 @@ cleu.CollectItems = function(now)
     if previewItems or not mod._active then return out end
 
     for k, d in pairs(cleu.detonations) do
-        if (d.exp or 0) <= now then
+        -- 到期后不画，但保留 detLate 秒抓迟到伤害：真实引爆常常略晚于倒计时结束后才进战斗日志，
+        -- 一到点就删会让「暗影引爆」永远看不到数字
+        if (d.exp or 0) <= now - cleu.detLate then
             cleu.detonations[k] = nil
-        else
+        elseif (d.exp or 0) > now and #out < cleu.maxRows then
             out[#out + 1] = d
         end
     end
@@ -2249,12 +2323,19 @@ cleu.CollectItems = function(now)
                 t[key] = nil
             else
                 alive = true
-                -- 光环接口被加密时，CLEU 记录就是唯一可信的 15 秒减益条来源
-                if restrictedTarget and guid == restrictedTarget and (rec.exp or 0) > now and #out < 4 then
-                    out[#out + 1] = {
-                        label = rec.label, colorKey = rec.colorKey, icon = rec.icon,
-                        stacks = 0, exp = rec.exp, dur = rec.dur or 15,
-                    }
+                -- 光环接口被加密时，CLEU 记录就是唯一可信的 15 秒减益条来源。
+                -- 复用 rec.item：CollectItems 每帧都会跑，若每帧新建表，SetupRow 会误判为“换了新条目”
+                -- 从而每帧重设文字/图标并整条重绘（PaintRow），在团本里是纯浪费。
+                if restrictedTarget and guid == restrictedTarget and (rec.exp or 0) > now and #out < cleu.maxRows then
+                    local it = rec.item
+                    if not it then it = {}; rec.item = it end
+                    it.label = rec.label
+                    it.colorKey = rec.colorKey
+                    it.icon = rec.icon
+                    it.stacks = 0
+                    it.exp = rec.exp
+                    it.dur = rec.dur or 15
+                    out[#out + 1] = it
                 end
             end
         end
@@ -2291,6 +2372,9 @@ local function FullRefresh(immediate)
     if immediate then BuildEngine() else mod:ScheduleEngineBuild() end
     for _, row in ipairs(procRows) do RefreshRowFX(row) end
     for _, row in ipairs(enchRows) do RefreshRowFX(row) end
+    if cleu.rows then
+        for _, row in ipairs(cleu.rows) do RefreshRowFX(row) end
+    end
     for row in pairs(engineRows) do RefreshRowFX(row) end
     Wake()
 end
@@ -2434,8 +2518,9 @@ function mod:DumpDiagnostics()
         end
     end
     for _, d in pairs(cleu.detonations) do
-        F.Print(string_format("    CLEU引爆倒计时: %s dest=%s rem=%.1fs",
-            tostring(d.label or "?"), tostring(d.destGUID or "?"), math_max(0, (d.exp or 0) - now)))
+        F.Print(string_format("    CLEU引爆倒计时: %s dest=%s sid=%s rem=%.1fs",
+            tostring(d.label or "?"), tostring(d.destGUID or "?"), tostring(d.sid or "-"),
+            math_max(0, (d.exp or 0) - now)))
     end
 end
 
@@ -2629,6 +2714,10 @@ function mod:OnEnable()
     for i = #cleu.items, 1, -1 do cleu.items[i] = nil end
     cleu.stats.err = nil
     cleu.warned = false
+    -- unknownSeen 有 60 条上限；重新启用模块时清空，否则一次会话里见过的未知法术
+    -- 会把后续诊断永久挤掉（用户切开关后无法再看到新的未知 ID）
+    for k in pairs(cleu.unknownSeen) do cleu.unknownSeen[k] = nil end
+    cleu.unknownCount = 0
     inCombat = (_G.InCombatLockdown and _G.InCombatLockdown()) == true
     engine.failed = false
     enchSessionStart = GetTime()
@@ -2785,6 +2874,8 @@ function mod:OnEnable()
                 StopFloatPool()
                 HideRows(procRows)
                 HideRows(enchRows)
+                -- CLEU 兜底条同样要静默：解锁时 OnUpdate 已停，留着的条会冻结在屏幕上
+                HideRows(cleu.rows)
                 if procAnchor then procAnchor:Show() end
                 if enchAnchor then enchAnchor:Show() end
             elseif mod._active then

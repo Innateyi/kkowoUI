@@ -2407,6 +2407,11 @@ def run_all():
         hub_src = (ADDON_BASE / 'kkowoUI_Options' / 'ControlHubUI.lua').read_text(encoding='utf-8')
         assert 'HasLittleWigsClassic' in hub_src and 'LittleWigs_Forever' in hub_src, 'ControlHub 未同时识别 LittleWigs_Classic/Forever'
         assert 'EUILootRollsEnabled' in hub_src and 'wantEUIReveal = not hasOpenMap' in hub_src, 'ControlHub 健康检查/对齐未覆盖 EUI 掷点与 OpenMap 互斥'
+        # EUI lootRolls 真实存档在 EllesmereUIDB.profiles[活动方案].addons.EllesmereUIQoL；
+        # 写 edb.profile 只会在 EUI 存档里留垃圾表且开关不生效（假红 + 掷点仍旧退回暴雪弹窗）。
+        assert 'addons.EllesmereUIQoL' in hub_src and 'EUI._LootRolls' in hub_src, 'ControlHub 未按 EUI 真实层级/公开 API 读取 lootRolls'
+        bad_profile_paths = [ln for ln in hub_src.splitlines() if 'edb.profile' in ln and 'edb.profiles' not in ln]
+        assert not bad_profile_paths, f'ControlHub 仍在用不存在的 EllesmereUIDB.profile 层级: {bad_profile_paths[:2]}'
         alert_src = (ADDON_BASE / 'kkowoUI_QoL' / 'CombatAlert.lua').read_text(encoding='utf-8')
         assert 'EUIHandlesCombatAlert' in alert_src and 'if EUIHandlesCombatAlert() then return end' in alert_src, 'CombatAlert 未在 EUI 接管时让位'
         zone_src = (ADDON_BASE / 'kkowoUI_QoL' / 'ZoneLabels.lua').read_text(encoding='utf-8')
@@ -2437,6 +2442,479 @@ def run_all():
         return 'CLEU 自身Buff/目标瞬伤/Debuff刷新移除/UNIT_DIED/sourceGUID/GUID延迟/spellName兜底 + LiveRecorder字段 + 五项冲突修复全部通过'
 
     check('审计回归-32：WeaponProcs CLEU 实战化与第五步冲突修复', test_32_weaponprocs_cleu_and_conflict_fixes)
+
+    # 33. 解锁静默：飘字 6 格游标回绕后仍须全停；CLEU 兜底条不得冻结在屏幕上
+    def test_33_unlock_quiet_after_float_wrap():
+        lua, mock, _ = boot_full()
+        player = lua.eval('UnitGUID("player")')
+        target = 'Creature-0-1-2-3-4-5-UNLOCK'
+        assert lua.eval('kkowoUI.Modules.Get("weaponProcs")._active') is True, 'WeaponProcs 未激活'
+
+        def cleu(sub, src, dst, sid, sname):
+            mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
+                                  sid, sname, 0, 0, 0, 0, 0, 0, 0, False)
+            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+
+        cleu('SPELL_AURA_APPLIED', player, target, 11658, '苏萨斯')
+        cleu('SPELL_AURA_REMOVED', player, target, 11658, '苏萨斯')
+
+        res = lua.eval(r'''(function()
+            local wp = kkowoUI.Modules.Get("weaponProcs")
+            local function cleuRows()
+                local n = 0
+                local a = _G.kkowoUI_WeaponProcCLEUBars
+                if a then
+                    for _, ch in ipairs({ a:GetChildren() }) do
+                        if ch and ch.IsShown and ch:IsShown() then n = n + 1 end
+                    end
+                end
+                return n
+            end
+            local function floats()
+                local n = 0
+                for _, ch in ipairs({ UIParent:GetChildren() }) do
+                    if ch and ch.IsShown and ch:IsShown() and ch.GetFrameStrata
+                        and ch:GetFrameStrata() == "HIGH" and ch:GetWidth() == 280 and ch:GetHeight() == 26 then
+                        n = n + 1
+                    end
+                end
+                return n
+            end
+            local rowsBefore = cleuRows()
+            -- 新环境游标从 0 起：7 条必然回绕到 1 号槽，旧实现只停 1..next 会漏停 2~6 号
+            local pops = 0
+            for i = 1, 7 do
+                if wp.PopProcFloatText("测试飘字" .. i, "fire", "+" .. i) then pops = pops + 1 end
+            end
+            local floatsBefore = floats()
+            kkowoUI.Mover.SetUnlockOverride(true)
+            local floatsAfter, rowsAfter = floats(), cleuRows()
+            kkowoUI.Mover.SetUnlockOverride(nil)
+            -- 退出解锁应无损恢复（引爆条仍在有效期内）
+            local rowsBack = cleuRows()
+            return { rowsBefore = rowsBefore, pops = pops, floatsBefore = floatsBefore,
+                     floatsAfter = floatsAfter, rowsAfter = rowsAfter, rowsBack = rowsBack }
+        end)()''')
+        assert res.rowsBefore >= 1, f'引爆倒计时条未渲染: {dict(res)}'
+        assert res.pops == 7 and res.floatsBefore >= 6, f'飘字未按预期创建: {dict(res)}'
+        assert res.floatsAfter == 0, f'解锁后仍有残留飘字（游标回绕漏停）: {dict(res)}'
+        assert res.rowsAfter == 0, f'解锁后 CLEU 兜底条仍冻结在屏幕上: {dict(res)}'
+        assert res.rowsBack >= 1, f'退出解锁后 CLEU 条未恢复: {dict(res)}'
+        return '解锁静默：7 条飘字回绕后全停 + CLEU 引爆条隐藏/恢复全部通过'
+
+    check('审计回归-33：解锁静默与飘字游标回绕', test_33_unlock_quiet_after_float_wrap)
+
+    # 34. ControlHub 体检读取 EUI lootRolls 必须走真实层级/公开 API，且不得污染 EUI 存档
+    def test_34_controlhub_lootrolls_real_path():
+        lua, mock, _ = boot_full()
+        mock.SetAddonLoaded('EllesmereUIQoL', True)
+        res = lua.eval(r'''(function()
+            local hub = kkowoUI.Modules.Get("controlHub")
+            if not hub or type(hub.PrintHealthReport) ~= "function" then return { ok = false, why = "no hub" } end
+            local lines = {}
+            local orig = _G.print
+            _G.print = function(...)
+                local parts = {}
+                for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+                lines[#lines + 1] = table.concat(parts, " ")
+            end
+            local function reportHasLootWarn()
+                for i = #lines, 1, -1 do lines[i] = nil end
+                hub:PrintHealthReport()
+                local all = table.concat(lines, "\n")
+                return all:find("掷点条", 1, true) ~= nil
+            end
+            _G.EllesmereUIDB = _G.EllesmereUIDB or {}
+            _G.EllesmereUIDB.activeProfile = "Default"
+            _G.EllesmereUIDB.profiles = { Default = { addons = { EllesmereUIQoL = { lootRolls = { enabled = false } } } } }
+            _G.EllesmereUI = _G.EllesmereUI or {}
+            _G.EllesmereUI._LootRolls = nil
+            local offWarn = reportHasLootWarn()
+            _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls.enabled = true
+            local onWarn = reportHasLootWarn()
+            -- EUI 公开 API 分支：Get 返回 true 时也不得再报「未开启」
+            _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls.enabled = false
+            _G.EllesmereUI._LootRolls = {
+                Get = function() return true end,
+                Cfg = function() return _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls end,
+            }
+            local apiWarn = reportHasLootWarn()
+            -- Get 返回 nil（老版本/未注册键）时必须回退到真实 profile，不能误报关闭
+            _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls.enabled = true
+            _G.EllesmereUI._LootRolls.Get = function() return nil end
+            local nilApiWarn = reportHasLootWarn()
+            local polluted = (_G.EllesmereUIDB.profile ~= nil)
+            _G.print = orig
+            return { offWarn = offWarn, onWarn = onWarn, apiWarn = apiWarn,
+                     nilApiWarn = nilApiWarn, polluted = polluted }
+        end)()''')
+        assert res.offWarn is True, f'关闭时未报「EUI 掷点条未开启」: {dict(res)}'
+        assert res.onWarn is False, f'已开启仍报假红（存档层级读错）: {dict(res)}'
+        assert res.apiWarn is False and res.nilApiWarn is False and res.polluted is False, \
+            f'EUI 公开 API 分支（含 Get 返回 nil 回退）或存档被污染: {dict(res)}'
+        return 'ControlHub 掷点体检：关闭报红 / 真实层级开启不报红 / API 分支与 nil 回退不报红 / 零存档污染 全部通过'
+
+    check('审计回归-34：ControlHub EUI lootRolls 真实层级', test_34_controlhub_lootrolls_real_path)
+
+    # 35. 引爆归属窗口：窗口内普通技能不得抢走引爆，临近结算才认领
+    def test_35_detonation_attribution_window():
+        lua, mock, _ = boot_full()
+        player = lua.eval('UnitGUID("player")')
+        target = 'Creature-0-1-2-3-4-5-DET'
+
+        def cleu(sub, src, dst, sid, sname, amount=0):
+            mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
+                                  sid, sname, 0, amount, 0, 0, 0, 0, 0, False)
+            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+
+        def det_count():
+            return int(lua.eval('''(function()
+                local n = 0
+                for _ in pairs(kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().detonations) do n = n + 1 end
+                return n
+            end)()'''))
+
+        cleu('SPELL_AURA_APPLIED', player, target, 11658, '苏萨斯')
+        cleu('SPELL_AURA_REMOVED', player, target, 11658, '苏萨斯')
+        assert det_count() == 1, '引爆倒计时未建立'
+        # 5 秒窗口刚开始：普通技能（英勇打击）不得消费引爆
+        cleu('SPELL_DAMAGE', player, target, 78, '英勇打击', 500)
+        assert det_count() == 1, '窗口早期普通技能抢走了引爆归属'
+        # 推进到 exp 前 0.4 秒：此时伤害才按引爆结算
+        mock.AdvanceTime(4.6)
+        cleu('SPELL_DAMAGE', player, target, 78, '英勇打击', 500)
+        assert det_count() == 0, '临近结算的伤害未认领引爆'
+        return '引爆归属窗口：早期普通技能不抢、临结算才认领 通过'
+
+    check('审计回归-35：引爆归属窗口', test_35_detonation_attribution_window)
+
+    # 36. 掉层（REMOVED_DOSE）不等于光环结束：不清条、不提前引爆
+    def test_36_removed_dose_is_not_aura_end():
+        lua, mock, _ = boot_full()
+        player = lua.eval('UnitGUID("player")')
+        target = 'Creature-0-1-2-3-4-5-DOSE'
+
+        def cleu(sub):
+            mock.SetCombatLogInfo(100.0, sub, False, player, 'Src', 0, 0, target, 'Dst', 0, 0,
+                                  11658, '苏萨斯', 0, 0, 0, 0, 0, 0, 0, False)
+            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+
+        def counts():
+            return lua.eval('''(function()
+                local st = kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()
+                local deb, det = 0, 0
+                for _ in pairs(st.debuffs) do deb = deb + 1 end
+                for _ in pairs(st.detonations) do det = det + 1 end
+                return { deb = deb, det = det }
+            end)()''')
+
+        cleu('SPELL_AURA_APPLIED')
+        assert counts().deb == 1, '减益未建条'
+        cleu('SPELL_AURA_APPLIED_DOSE')
+        cleu('SPELL_AURA_REMOVED_DOSE')
+        c = counts()
+        assert c.deb == 1 and c.det == 0, f'掉层被当成光环结束（提前清条/触发引爆）: deb={c.deb} det={c.det}'
+        cleu('SPELL_AURA_REMOVED')
+        c = counts()
+        assert c.deb == 0 and c.det == 1, f'真正结束未清条或未建引爆: deb={c.deb} det={c.det}'
+        return '掉层不清条不引爆、真正结束才清条并建引爆 通过'
+
+    check('审计回归-36：SPELL_AURA_REMOVED_DOSE 不等同光环结束', test_36_removed_dose_is_not_aura_end)
+
+    # 37. 未知法术首次出现写入现场日志（可反查真实 ID），重复不再刷、第三方事件不记
+    def test_37_unknown_spell_field_log():
+        lua, mock, _ = boot_full()
+        player = lua.eval('UnitGUID("player")')
+        target = 'Creature-0-1-2-3-4-5-UNK'
+        other = 'Player-0-0-0-0-0-0-OTHER'
+
+        def cleu(sub, src, dst, sid, sname):
+            mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
+                                  sid, sname, 0, 0, 0, 0, 0, 0, 0, False)
+            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+
+        def unknown_logs(name):
+            code = '''(function()
+                local list = _G.kkowoUIRecordDB and _G.kkowoUIRecordDB.fieldLog
+                local n = 0
+                if type(list) == "table" then
+                    for _, e in ipairs(list) do
+                        if e.k == "cleu" and type(e.d) == "table" and e.d.name == "%s"
+                            and tostring(e.d.sub or ""):find("UNKNOWN:", 1, true) then
+                            n = n + 1
+                        end
+                    end
+                end
+                return n
+            end)()''' % name
+            return int(lua.eval(code))
+
+        cleu('SPELL_AURA_APPLIED', player, target, 990001, '审计未知法术甲')
+        assert unknown_logs('审计未知法术甲') == 1, '未知法术未写入现场日志'
+        cleu('SPELL_AURA_APPLIED', player, target, 990001, '审计未知法术甲')
+        assert unknown_logs('审计未知法术甲') == 1, '同一未知法术重复刷日志'
+        cleu('SPELL_AURA_APPLIED', other, 'Creature-0-9-9-9-9-9-THIRD', 990002, '第三方未知法术乙')
+        assert unknown_logs('第三方未知法术乙') == 0, '路人的未知光环污染了现场日志'
+        cleu('SPELL_DAMAGE', player, target, 990003, '审计未知伤害丙')
+        assert unknown_logs('审计未知伤害丙') == 1, '自身未知伤害未写入现场日志'
+        return '未知法术首见入日志、重复不刷、第三方不记、未知伤害可反查 通过'
+
+    check('审计回归-37：未知法术 ID 现场日志可反查', test_37_unknown_spell_field_log)
+
+    # 38. 别名子串命中属于弱匹配：可用于飘字，但绝不写入 db.learned；全名精确命中才学习
+    def test_38_alias_weak_match_never_learns():
+        lua, mock, _ = boot_full()
+        player = lua.eval('UnitGUID("player")')
+        target = 'Creature-0-1-2-3-4-5-ALIAS'
+
+        def cleu(sid, sname):
+            mock.SetCombatLogInfo(100.0, 'SPELL_AURA_APPLIED', False, player, 'Src', 0, 0, target, 'Dst', 0, 0,
+                                  sid, sname, 0, 0, 0, 0, 0, 0, 0, False)
+            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+
+        def learned(key, sid):
+            code = '''(function()
+                local db = kkowoUI.Modules.Get("weaponProcs"):GetDB()
+                local t = db.learned and db.learned["%s"]
+                return (type(t) == "table" and t[%d] == true) and 1 or 0
+            end)()''' % (key, sid)
+            return int(lua.eval(code))
+
+        cleu(990077, '法术易伤·审计扩展')   # 子串命中 nightfall（弱匹配）
+        assert learned('nightfall', 990077) == 0, '别名子串命中被永久写入 db.learned'
+        cleu(990078, '法术易伤')           # 全名精确命中（强匹配）
+        assert learned('nightfall', 990078) == 1, '全名精确命中未学习真实法术 ID'
+        return '别名子串不落库、全名精确才学习 通过'
+
+    check('审计回归-38：别名弱匹配不污染 db.learned', test_38_alias_weak_match_never_learns)
+
+    # 39. 引爆认领：同法术 ID 优先（不限时间），时间兜底含晚到窗口，过期后保留 detLate 秒抓迟到伤害
+    def test_39_detonation_sid_and_late_window():
+        lua, mock, _ = boot_full()
+        player = lua.eval('UnitGUID("player")')
+        target = 'Creature-0-1-2-3-4-5-DET2'
+
+        def cleu(sub, sid, sname, amount=0):
+            mock.SetCombatLogInfo(100.0, sub, False, player, 'Src', 0, 0, target, 'Dst', 0, 0,
+                                  sid, sname, 0, amount, 0, 0, 0, 0, 0, False)
+            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+
+        def state():
+            return lua.eval('''(function()
+                local st = kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()
+                local det = 0
+                for _ in pairs(st.detonations) do det = det + 1 end
+                local floats = 0
+                for _, ch in ipairs({ UIParent:GetChildren() }) do
+                    if ch and ch.IsShown and ch:IsShown() and ch.GetFrameStrata
+                        and ch:GetFrameStrata() == "HIGH" and ch:GetWidth() == 280 and ch:GetHeight() == 26 then
+                        floats = floats + 1
+                    end
+                end
+                return { det = det, rows = #st.items, floats = floats }
+            end)()''')
+
+        def arm():
+            cleu('SPELL_AURA_APPLIED', 11658, '苏萨斯')
+            cleu('SPELL_AURA_REMOVED', 11658, '苏萨斯')
+            assert state().det == 1, '引爆倒计时未建立'
+
+        def fallback_logs():
+            return int(lua.eval('''(function()
+                local list = _G.kkowoUIRecordDB and _G.kkowoUIRecordDB.fieldLog
+                local n = 0
+                if type(list) == "table" then
+                    for _, e in ipairs(list) do
+                        if e.k == "cleu" and tostring(e.d and e.d.sub or ""):find("DETONATE-FALLBACK", 1, true) then
+                            n = n + 1
+                        end
+                    end
+                end
+                return n
+            end)()'''))
+
+        # A) 同法术 ID 的伤害：即使远早于倒计时结束也应立刻认领
+        arm()
+        cleu('SPELL_DAMAGE', 11658, '苏萨斯', 900)
+        assert state().det == 0, '同 ID 伤害未认领（被时间窗误拦）'
+        assert fallback_logs() == 0, '同 ID 认领不应记「时间窗兜底」证据'
+        # B) 无关技能在窗口外不认领，推进到晚到窗口内才认领（此时应留一条兜底证据供实机核对）
+        arm()
+        cleu('SPELL_DAMAGE', 78, '英勇打击', 500)
+        assert state().det == 1, '窗口外普通技能抢走引爆'
+        mock.AdvanceTime(5.5)
+        cleu('SPELL_DAMAGE', 78, '英勇打击', 500)
+        assert state().det == 0, '晚到窗口内的引爆伤害未认领'
+        assert fallback_logs() == 1, '时间窗兜底认领未留证据'
+        # C) 超过晚到窗口：不得再标成「暗影引爆」（记录到期后由清理丢弃，关键是不能误飘字）
+        #    先用解锁把 A/B 残留的飘字清干净，保证下面统计到的只可能是本次误弹
+        mock.StepTime(0.2, 1)
+        lua.eval('kkowoUI.Mover.SetUnlockOverride(true)')
+        lua.eval('kkowoUI.Mover.SetUnlockOverride(nil)')
+        assert state().floats == 0, '前置飘字未清理（测试环境异常）'
+        arm()
+        mock.AdvanceTime(7.5)
+        cleu('SPELL_DAMAGE', 78, '英勇打击', 500)
+        assert state().floats == 0, '超窗普通伤害仍被标成引爆（误飘字）'
+        # D) 到期即不再绘制，但保留 detLate 秒用于抓迟到伤害
+        arm()
+        mock.AdvanceTime(5.2)
+        lua.eval('kkowoUI.Modules.Get("weaponProcs"):SetPreview(false)')
+        st = state()
+        assert st.det == 1 and st.rows == 0, f'过期引爆仍在绘制或已提前丢弃: det={st.det} rows={st.rows}'
+        mock.AdvanceTime(2.0)
+        lua.eval('kkowoUI.Modules.Get("weaponProcs"):SetPreview(false)')
+        assert state().det == 0, '晚到窗口结束后引爆记录未清理'
+        return '同 ID 直认领、时间兜底含晚到、超窗不误标、过期不绘制但保留抓迟到 通过'
+
+    check('审计回归-39：引爆同 ID 认领与晚到窗口', test_39_detonation_sid_and_late_window)
+
+    # 40. CLEU 边缘回归：减益重挂撤销旧引爆窗口、DoT 不抢引爆、条目复用不每帧重绘、第三方光环零成本
+    def test_40_cleu_reapply_periodic_and_item_reuse():
+        lua, mock, _ = boot_full()
+        player = lua.eval('UnitGUID("player")')
+        t_reapply = 'Creature-0-1-2-3-4-5-REAPPLY'
+        t_periodic = 'Creature-0-1-2-3-4-5-PERIODIC'
+        t_item = 'Creature-0-1-2-3-4-5-ITEM'
+
+        def cleu(sub, src, dst, sid, sname, amount=0):
+            mock.SetCombatLogInfo(100.0, sub, False, src, 'Src', 0, 0, dst, 'Dst', 0, 0,
+                                  sid, sname, 0, amount, 0, 0, 0, 0, 0, False)
+            mock.FireEvent('COMBAT_LOG_EVENT_UNFILTERED')
+
+        def counts(guid):
+            return lua.eval('''function(guid)
+                local st = kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()
+                local deb, det = 0, 0
+                local t = st.debuffs[guid]
+                if t then for _ in pairs(t) do deb = deb + 1 end end
+                for _, d in pairs(st.detonations) do
+                    if d.destGUID == guid then det = det + 1 end
+                end
+                return { deb = deb, det = det }
+            end''')(guid)
+
+        def floats():
+            return int(lua.eval('''(function()
+                local n = 0
+                for _, ch in ipairs({ UIParent:GetChildren() }) do
+                    if ch and ch.IsShown and ch:IsShown() and ch.GetFrameStrata
+                        and ch:GetFrameStrata() == "HIGH" and ch:GetWidth() == 280 and ch:GetHeight() == 26 then
+                        n = n + 1
+                    end
+                end
+                return n
+            end)()'''))
+
+        # A) 减益重新挂上：旧“结束后引爆”窗口必须立即撤销，不能和 15 秒减益条并存
+        cleu('SPELL_AURA_APPLIED', player, t_reapply, 11658, '苏萨斯')
+        cleu('SPELL_AURA_REMOVED', player, t_reapply, 11658, '苏萨斯')
+        assert counts(t_reapply).det == 1, '减益结束后未建立引爆倒计时'
+        cleu('SPELL_AURA_APPLIED', player, t_reapply, 11658, '苏萨斯')
+        c = counts(t_reapply)
+        assert c.deb == 1 and c.det == 0, f'减益重挂后旧引爆窗口未撤销: deb={c.deb} det={c.det}'
+        cleu('SPELL_AURA_REMOVED', player, t_reapply, 11658, '苏萨斯')
+        assert counts(t_reapply).det == 1, '重挂后的再次结束未重新建立引爆'
+
+        # B) DoT 跳伤落在倒计时末段时间窗内，不得抢走「暗影引爆」；直伤才认领
+        cleu('SPELL_AURA_APPLIED', player, t_periodic, 11658, '苏萨斯')
+        cleu('SPELL_AURA_REMOVED', player, t_periodic, 11658, '苏萨斯')
+        mock.AdvanceTime(4.6)
+        cleu('SPELL_PERIODIC_DAMAGE', player, t_periodic, 78, '割裂', 300)
+        assert counts(t_periodic).det == 1, 'DoT 跳伤抢走了待结算的引爆'
+        cleu('SPELL_DAMAGE', player, t_periodic, 78, '英勇打击', 500)
+        assert counts(t_periodic).det == 0, '末段直伤未认领引爆'
+
+        # B2) 同 ID 也不能无限期认领：超过 detLate 的残留记录不得把很久后的伤害再标成引爆
+        lua.eval('kkowoUI.Mover.SetUnlockOverride(true)')
+        lua.eval('kkowoUI.Mover.SetUnlockOverride(nil)')
+        assert floats() == 0, '前置飘字未清理（测试环境异常）'
+        t_late = 'Creature-0-1-2-3-4-5-LATE'
+        cleu('SPELL_AURA_APPLIED', player, t_late, 11658, '苏萨斯')
+        cleu('SPELL_AURA_REMOVED', player, t_late, 11658, '苏萨斯')
+        mock.AdvanceTime(7.5)
+        before = floats()
+        cleu('SPELL_DAMAGE', player, t_late, 11658, '苏萨斯', 900)
+        assert floats() == before, '过期很久的引爆记录仍被同 ID 晚到伤害认领并弹字'
+
+        # C) CLEU 兜底条的 item 表必须跨帧复用，否则 SetupRow 每帧都会重设文字/图标并整条重绘
+        mock.SetUnit('target', { 'exists': True, 'name': '木桩', 'guid': t_item, 'hp': 1000, 'hpMax': 1000,
+                                 'canAttack': True, 'isFriend': False })
+        lua.eval('''(function()
+            _G.EllesmereUI = _G.EllesmereUI or {}
+            _G.EllesmereUI.AuraKit = _G.EllesmereUI.AuraKit or {}
+            _G.EllesmereUI.AuraKit.AurasRestricted = function() return true end
+        end)()''')
+        cleu('SPELL_AURA_APPLIED', player, t_item, 11658, '苏萨斯')
+        marked = lua.eval('''(function()
+            local st = kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()
+            local n = 0
+            for _, it in ipairs(st.items) do
+                if it.dur == 15 then it._probe = 4242; n = n + 1 end
+            end
+            return n
+        end)()''')
+        assert marked >= 1, 'CLEU 减益条未渲染，无法验证 item 复用'
+        lua.eval('kkowoUI.Mover.SetUnlockOverride(true)')
+        lua.eval('kkowoUI.Mover.SetUnlockOverride(nil)')
+        kept = lua.eval('''(function()
+            local st = kkowoUI.Modules.Get("weaponProcs"):GetCLEUState()
+            local n = 0
+            for _, it in ipairs(st.items) do if it._probe == 4242 then n = n + 1 end end
+            return n
+        end)()''')
+        assert kept >= 1, 'CLEU 条目每帧新建表（SetupRow 会每帧重绘），item 未复用'
+
+        # C2) AoE 多目标：CLEU 兜底条必须有上限，不能把屏幕铺满（记录仍保留，飘字不受影响）
+        for i in range(1, 9):
+            t_cap = f'Creature-0-1-2-3-4-5-CAP{i}'
+            cleu('SPELL_AURA_APPLIED', player, t_cap, 11658, '苏萨斯')
+            cleu('SPELL_AURA_REMOVED', player, t_cap, 11658, '苏萨斯')
+        lua.eval('kkowoUI.Modules.Get("weaponProcs"):SetPreview(false)')
+        cap_rows = int(lua.eval('(function() return #kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().items end)()'))
+        assert cap_rows <= 6, f'CLEU 兜底条未限行（AoE 多目标铺屏）: rows={cap_rows}'
+
+        # D) 第三方未知光环：必须在名称匹配前被 GUID 过滤，不推高 unknown 统计
+        before = int(lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().stats.unknown'))
+        cleu('SPELL_AURA_APPLIED', 'Player-0-0-0-0-0-0-OTHER', 'Player-0-0-0-0-0-0-OTHER2', 999123, '别人的未知法术')
+        after = int(lua.eval('kkowoUI.Modules.Get("weaponProcs"):GetCLEUState().stats.unknown'))
+        assert after == before, '第三方未知光环仍进入匹配与 unknown 统计（未提前 GUID 过滤）'
+
+        # E) EUI 返回值可能是 secret：比较前必须 IsSecret，不能抛 "attempt to compare secret value"
+        mock.SetAddonLoaded('EllesmereUIQoL', True)
+        lua.eval('''function(mock)
+            _G.EllesmereUI = _G.EllesmereUI or {}
+            _G.__kkProbeSecret = mock.NewSecret("combatAlertEnabled")
+            _G.EllesmereUI.QoLExtrasGet = function() return _G.__kkProbeSecret end
+        end''')(mock)
+        mock.FireEvent('PLAYER_REGEN_DISABLED')  # 旧代码在此抛 secret 比较错误
+
+        # F) 未知法术日志上限 60 条：重新启用模块必须同时清空去重表与计数，
+        #    否则同一会话里见过的未知 ID 再也抓不到（切换开关后诊断失效）
+        def unknown_logs_for(name):
+            return int(lua.eval('''function(name)
+                local list = _G.kkowoUIRecordDB and _G.kkowoUIRecordDB.fieldLog
+                local n = 0
+                if type(list) == "table" then
+                    for _, e in ipairs(list) do
+                        if e.k == "cleu" and type(e.d) == "table" and e.d.name == name
+                            and tostring(e.d.sub or ""):find("UNKNOWN:", 1, true) then
+                            n = n + 1
+                        end
+                    end
+                end
+                return n
+            end''')(name))
+
+        for i in range(1, 61):
+            cleu('SPELL_AURA_APPLIED', player, 'Creature-0-1-2-3-4-5-UNKCAP', 910000 + i, f'未知法术{i}')
+        assert unknown_logs_for('未知法术1') == 1, '未知法术首见未入日志（前置条件失败）'
+        lua.eval('(function() local wp = kkowoUI.Modules.Get("weaponProcs"); wp:Disable(); wp:Enable() end)()')
+        cleu('SPELL_AURA_APPLIED', player, 'Creature-0-1-2-3-4-5-UNKCAP', 910001, '未知法术1')
+        assert unknown_logs_for('未知法术1') == 2, '重新启用后 unknownSeen/unknownCount 未重置，未知法术无法再记录'
+        return '减益重挂撤销旧引爆 / DoT 不抢引爆 / CLEU item 复用 / 第三方提前过滤 / secret 比较安全 / 未知日志上限重置 全部通过'
+
+    check('审计回归-40：CLEU 重挂、DoT、条目复用与 secret 守卫', test_40_cleu_reapply_periodic_and_item_reuse)
 
     # 28. Gate 1 (Tools/check.js) negative self-test: proves static analyzer genuinely blocks Lua 5.2+ & print() & bad secret order
     def test_28_static_checker_negative_selftest():

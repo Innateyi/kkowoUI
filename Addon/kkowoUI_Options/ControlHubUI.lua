@@ -105,13 +105,38 @@ local function HasLittleWigsClassic()
 end
 
 -- EUI QoL 掷点条：RollBars 已移除，EUI lootRolls 关闭时掷点会退回暴雪弹窗，体检与一键对齐需覆盖。
+-- 真实存档是 EllesmereUIDB.profiles[活动方案].addons.EllesmereUIQoL.lootRolls
+-- （EUI Lite.NewDB("EllesmereUIQoLDB") 的 profile 切片）；EllesmereUIDB.profile 并不存在，
+-- 写错层级只会在 EUI 存档里留下垃圾表且开关不生效。优先用 EUI 公开 API，再回退到真实层级。
+local function EUILootRollsApi()
+    local EUI = _G.EllesmereUI
+    local api = type(EUI) == "table" and EUI._LootRolls or nil
+    return type(api) == "table" and api or nil
+end
+
 local function EUILootRollsProfile()
+    local api = EUILootRollsApi()
+    if api and type(api.Cfg) == "function" then
+        local ok, prof = pcall(api.Cfg)
+        if ok and type(prof) == "table" then return prof end
+    end
     local edb = _G.EllesmereUIDB
-    local prof = type(edb) == "table" and edb.profile
-    return type(prof) == "table" and prof.lootRolls or nil
+    if type(edb) ~= "table" then return nil end
+    local profName = F.PlainString(edb.activeProfile, nil) or "Default"
+    local profData = type(edb.profiles) == "table" and edb.profiles[profName] or nil
+    local addons = type(profData) == "table" and profData.addons or nil
+    local qol = type(addons) == "table" and addons.EllesmereUIQoL or nil
+    if type(qol) == "table" and type(qol.lootRolls) == "table" then return qol.lootRolls end
+    return nil
 end
 
 local function EUILootRollsEnabled()
+    local api = EUILootRollsApi()
+    if api and type(api.Get) == "function" then
+        local ok, v = pcall(api.Get, "enabled")
+        -- 老版本 / 未注册该键时 Get 可能返回 nil：不能据此判死，回退到真实 profile 存档
+        if ok and (not F.IsSecret(v)) and v ~= nil then return v == true end
+    end
     local lr = EUILootRollsProfile()
     return type(lr) == "table" and lr.enabled == true
 end
@@ -291,12 +316,11 @@ local function AlignRecommendedSettings()
             end
         end
         if F.IsAddOnLoaded("EllesmereUIQoL") then
-            -- RollBars 已移除，掷点美化完全交给 EUI lootRolls；关闭时会退回暴雪弹窗
-            local prof = edb.profile
-            if type(prof) ~= "table" then prof = {}; edb.profile = prof end
-            if type(prof.lootRolls) ~= "table" then prof.lootRolls = {} end
-            if prof.lootRolls.enabled ~= true then
-                prof.lootRolls.enabled = true
+            -- RollBars 已移除，掷点美化完全交给 EUI lootRolls；关闭时会退回暴雪弹窗。
+            -- 只在真实存档表可解析时改写，绝不凭空创建 EllesmereUIDB.profile 这类垃圾层级。
+            local lrProf = EUILootRollsProfile()
+            if type(lrProf) == "table" and lrProf.enabled ~= true then
+                lrProf.enabled = true
                 changed = changed + 1
                 local applyRolls = _G._EUI_LootRolls_Apply
                 if type(applyRolls) == "function" then pcall(applyRolls) end

@@ -512,7 +512,8 @@ local function EUIHandlesCombatAlert()
     local EUI = _G.EllesmereUI
     if not EUI or type(EUI.QoLExtrasGet) ~= "function" then return false end
     local ok, val = pcall(EUI.QoLExtrasGet, "combatAlertEnabled")
-    return ok and val == true
+    -- 12.1 起任何外部 API 返回值都可能是 secret：先 IsSecret 再比较，避免 "attempt to compare secret value"
+    return ok and (not F.IsSecret(val)) and val == true
 end
 
 function mod:OnEnable()
