@@ -310,10 +310,10 @@ local function SyncEUIChatSidebar()
             changed = true
         end
         if not (_G.InCombatLockdown and _G.InCombatLockdown()) then
-            if d1 and d1.friendsBtn and not (d1.friendsBtn.IsForbidden and d1.friendsBtn:IsForbidden()) and d1.friendsBtn:IsShown() then
+            if d1 and d1.friendsBtn and not F.IsForbiddenFrame(d1.friendsBtn) and F.SafeIsShown(d1.friendsBtn) then
                 pcall(d1.friendsBtn.Hide, d1.friendsBtn)
             end
-            if d1 and d1.friendsCount and not (d1.friendsCount.IsForbidden and d1.friendsCount:IsForbidden()) and d1.friendsCount:IsShown() then
+            if d1 and d1.friendsCount and not F.IsForbiddenFrame(d1.friendsCount) and F.SafeIsShown(d1.friendsCount) then
                 pcall(d1.friendsCount.Hide, d1.friendsCount)
             end
         end

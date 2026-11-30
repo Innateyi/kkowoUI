@@ -459,6 +459,7 @@ do
         desiredAlpha[f] = nil
         if IsYieldedToCombatFade(f) or IsExternalHiddenOrGated(f) then
             animTargets[f] = nil
+            animCurves[f] = nil
             return
         end
         local shown = F.SafeIsShown(f)
@@ -480,6 +481,7 @@ do
         end
         if instant then
             for k in pairs(animTargets) do animTargets[k] = nil end
+            for k in pairs(animCurves) do animCurves[k] = nil end
             animFrame:Hide()
         end
         if hoverTicker then
@@ -1158,6 +1160,12 @@ do
         if cur == nil then return false end
         local want = tostring(value)
         if cur == want then return true end
+        if _G.InCombatLockdown and _G.InCombatLockdown() then
+            F.RunOutOfCombat("kkowoUI_PerfCVar_" .. tostring(name), function()
+                SafeSetCVar(name, want)
+            end)
+            return false
+        end
         local CV = _G.C_CVar
         if CV and CV.SetCVar then
             return pcall(CV.SetCVar, name, want)

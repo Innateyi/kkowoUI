@@ -366,19 +366,22 @@ local function BoostMenuBackdropOpacity(menu)
     if not (okR and type(regs) == "table") then return end
     for i = 1, #regs do
         local reg = regs[i]
-        if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" then
-            local okL, layer = pcall(reg.GetDrawLayer, reg)
-            if okL and layer == "BACKGROUND" then
-                local okT, tex = pcall(reg.GetTexture, reg)
-                local okA, a = pcall(reg.GetAlpha, reg)
-                a = okA and F.PlainNumber(a, 1) or 1
-                if a > 0.05 then
-                    local plainTex = okT and F.PlainString(tex, nil) or nil
-                    local isSolid = (tex == nil) or (plainTex and (plainTex:find("WHITE8", 1, true) or plainTex == "Color-00000000"))
-                    if isSolid and reg.SetColorTexture then
-                        pcall(reg.SetColorTexture, reg, 0.055, 0.062, 0.080, 0.96)
-                    elseif a < 0.95 and reg.SetAlpha then
-                        pcall(reg.SetAlpha, reg, 0.96)
+        if IsSafeFrame(reg) and reg.GetObjectType then
+            local okObj, objType = pcall(reg.GetObjectType, reg)
+            if okObj and not F.IsSecret(objType) and objType == "Texture" then
+                local okL, layer = pcall(reg.GetDrawLayer, reg)
+                if okL and not F.IsSecret(layer) and layer == "BACKGROUND" then
+                    local okT, tex = pcall(reg.GetTexture, reg)
+                    local okA, a = pcall(reg.GetAlpha, reg)
+                    a = okA and F.PlainNumber(a, 1) or 1
+                    if a > 0.05 then
+                        local plainTex = okT and F.PlainString(tex, nil) or nil
+                        local isSolid = (type(tex) == "nil") or (plainTex and (plainTex:find("WHITE8", 1, true) or plainTex == "Color-00000000"))
+                        if isSolid and reg.SetColorTexture then
+                            pcall(reg.SetColorTexture, reg, 0.055, 0.062, 0.080, 0.96)
+                        elseif a < 0.95 and reg.SetAlpha then
+                            pcall(reg.SetAlpha, reg, 0.96)
+                        end
                     end
                 end
             end
@@ -612,15 +615,15 @@ local function AttachCDMGreyGlowHints()
     ScanForDesaturatedButtons(main, 0)
 end
 
-mod.ClearStaleCDMTargetDebuffOverlays = ClearStaleCDMTargetDebuffOverlays
-
 function mod:OnEnable()
     InstallEUISetCVarHook()
     EnsureMenuOverlapHooks()
     self:RegisterEvent("PLAYER_TARGET_CHANGED", ClearStaleCDMTargetDebuffOverlays)
-    self:RegisterUnitEvent("UNIT_HEALTH", "target", function()
+    local function OnTargetStateChanged()
         if IsTargetMissingOrDead() then ClearStaleCDMTargetDebuffOverlays() end
-    end)
+    end
+    self:RegisterUnitEvent("UNIT_HEALTH", "target", OnTargetStateChanged)
+    self:RegisterUnitEvent("UNIT_FLAGS", "target", OnTargetStateChanged)
     local EUI = _G.EllesmereUI
     if EUI and type(EUI.RefreshPage) == "function" and not mod._cdmGlowPageHooked then
         mod._cdmGlowPageHooked = true

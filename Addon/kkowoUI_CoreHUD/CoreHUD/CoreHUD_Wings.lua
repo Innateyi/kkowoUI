@@ -466,14 +466,19 @@ end
 SetCombatBadge = function(on, animate)
     local badge = CH.coreFrame and CH.coreFrame._orb and CH.coreFrame._orb._combatIcon
     if not badge then return end
+    local quiet = M.IsUnlockQuiet()
     if on then
         F.Theme.FadeTo(badge, 1, 0) -- 中止可能仍在进行的淡出
         badge:Show()
-        if badge._glowAG and not badge._glowAG:IsPlaying() then badge._glowAG:Play() end
-        if animate then M.PlayScalePop(badge, 1.28, 0.22) end
+        if quiet then
+            if badge._glowAG and badge._glowAG:IsPlaying() then badge._glowAG:Stop() end
+        else
+            if badge._glowAG and not badge._glowAG:IsPlaying() then badge._glowAG:Play() end
+            if animate then M.PlayScalePop(badge, 1.28, 0.22) end
+        end
     elseif badge:IsShown() then
         if badge._glowAG then badge._glowAG:Stop() end
-        if animate then
+        if animate and not quiet then
             F.Theme.FadeTo(badge, 0, 0.28, true)
         else
             badge:Hide()
@@ -536,14 +541,19 @@ local function UpdateOrbAppearance(triggerBurst)
         pcall(orb._icon.SetTexture, orb._icon, nextIcon)
         SetOrbTexCoords(orb._icon, nextIcon)
 
-        if changed then
-            -- 丝滑双层交叉溶解：切入技能 0.20s 柔顺浮现，施法结束回默认图标 0.24s 平滑淡回，零跳切
-            M.PlayIconCrossfade(orb._icon, (prevIcon and orb._iconPrev) or nil, isSkillIcon and 0.20 or 0.24, not isSkillIcon)
-            if isSkillIcon then
-                M.PlayOrbBurst(orb._burstRing, orb._flash, 0.38)
+        if not M.IsUnlockQuiet() then
+            if changed then
+                -- 丝滑双层交叉溶解：切入技能 0.20s 柔顺浮现，施法结束回默认图标 0.24s 平滑淡回，零跳切
+                M.PlayIconCrossfade(orb._icon, (prevIcon and orb._iconPrev) or nil, isSkillIcon and 0.20 or 0.24, not isSkillIcon)
+                if isSkillIcon then
+                    M.PlayOrbBurst(orb._burstRing, orb._flash, 0.38)
+                end
+            elseif triggerBurst and isSkillIcon then
+                M.PlayOrbBurst(orb._burstRing, orb._flash, 0.34)
             end
-        elseif triggerBurst and isSkillIcon then
-            M.PlayOrbBurst(orb._burstRing, orb._flash, 0.34)
+        elseif orb._iconPrev then
+            orb._iconPrev:Hide()
+            orb._icon:SetAlpha(1)
         end
     end
     UpdateOrbAmbientGlow()
@@ -1178,14 +1188,17 @@ end
 
 -- 精致化 Cooldown 原生倒计时字体（彻底解决暴雪默认 16px 巨字糊满图标：9px 清爽描边沉底居中留在框内，12.x 保密值安全）
 local function StyleCooldownTimerFont(cd, slot)
-    if not (cd and cd.GetRegions) then return end
+    if not (cd and not F.IsForbiddenFrame(cd) and cd.GetRegions) then return end
     for _, reg in ipairs({ cd:GetRegions() }) do
-        if reg and reg.GetObjectType and reg:GetObjectType() == "FontString" then
-            ST.ApplyText(reg, 9, 0.96, 0.98, 1.00, 1)
-            reg:ClearAllPoints()
-            reg:SetPoint("BOTTOM", slot, "BOTTOM", 0, 2)
-            reg:SetJustifyH("CENTER")
-            reg:SetShadowOffset(1, -1)
+        if reg and not F.IsForbiddenFrame(reg) and reg.GetObjectType then
+            local okT, objType = pcall(reg.GetObjectType, reg)
+            if okT and not F.IsSecret(objType) and objType == "FontString" then
+                ST.ApplyText(reg, 9, 0.96, 0.98, 1.00, 1)
+                reg:ClearAllPoints()
+                reg:SetPoint("BOTTOM", slot, "BOTTOM", 0, 2)
+                reg:SetJustifyH("CENTER")
+                reg:SetShadowOffset(1, -1)
+            end
         end
     end
 end
@@ -1349,12 +1362,7 @@ local function ApplyAuraSlotData(slot, data, isDebuff, size, isPerm)
 end
 
 local function IsSafeBlizzFrame(f)
-    if not f then return false end
-    if f.IsForbidden then
-        local ok, forb = pcall(f.IsForbidden, f)
-        if not ok or forb then return false end
-    end
-    return true
+    return not F.IsForbiddenFrame(f)
 end
 
 local function SetAuraBtnMuted(btn, mute)
@@ -1582,7 +1590,7 @@ local function SetBlizzAuraBtnMouse(btn, off)
     if off then
         if not auraMouseOff[btn] then
             local okM, en = pcall(btn.IsMouseEnabled, btn)
-            if okM and en == true then
+            if okM and not F.IsSecret(en) and en == true then
                 auraMouseOff[btn] = true
                 pcall(btn.EnableMouse, btn, false)
             end
@@ -1606,7 +1614,7 @@ local function CanToggleBlizzFrameVisibility(f)
     if not (f and f.Hide and f.Show) then return false end
     if InCombatLockdown and InCombatLockdown() and f.IsProtected then
         local okP, prot = pcall(f.IsProtected, f)
-        if okP and prot then return false end
+        if not okP or F.IsSecret(prot) or prot == true then return false end
     end
     return true
 end
@@ -1629,7 +1637,7 @@ local function SyncTopRightFrameVisibility()
     local bf = _G.BuffFrame
     if IsSafeBlizzFrame(bf) and CanToggleBlizzFrameVisibility(bf) then
         if trState.buffFullMuted then
-            if bf:IsShown() then trState.buffHiddenByUs = true end
+            if F.SafeIsShown(bf) then trState.buffHiddenByUs = true end
             trState.showBusy = true
             pcall(bf.Hide, bf)
             trState.showBusy = false
@@ -1644,7 +1652,7 @@ local function SyncTopRightFrameVisibility()
     local df = _G.DebuffFrame
     if IsSafeBlizzFrame(df) and CanToggleBlizzFrameVisibility(df) then
         if trState.debuffMuted then
-            if df:IsShown() then trState.debuffHiddenByUs = true end
+            if F.SafeIsShown(df) then trState.debuffHiddenByUs = true end
             trState.showBusy = true
             pcall(df.Hide, df)
             trState.showBusy = false

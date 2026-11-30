@@ -55,7 +55,7 @@ const ALLOWED_GLOBAL_PREFIXES = [
 ];
 const ALLOWED_GLOBAL_CALLS = new Set([
   'assert', 'collectgarbage', 'error', 'getmetatable', 'ipairs', 'loadstring',
-  'next', 'pairs', 'pcall', 'print', 'rawequal', 'rawget', 'rawset', 'select',
+  'next', 'pairs', 'pcall', 'rawequal', 'rawget', 'rawset', 'select',
   'setmetatable', 'tonumber', 'tostring', 'type', 'unpack', 'xpcall',
   'CreateFrame',
 ]);
@@ -352,9 +352,24 @@ function checkFile(filePath) {
         return;
       }
 
+      case 'MemberExpression': {
+        if (node.base && node.base.type === 'Identifier' && !hasLocal(node.base.name)
+          && node.identifier && node.identifier.type === 'Identifier') {
+          if (node.base.name === 'table' && (node.identifier.name === 'unpack' || node.identifier.name === 'pack')) {
+            errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2+ 的 table.${node.identifier.name}（WoW 5.1 请改用 unpack）`);
+          } else if (node.base.name === 'bit32') {
+            errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2 的 bit32.${node.identifier.name}（WoW 5.1 请改用 bit 库）`);
+          }
+        }
+        visit(node.base);
+        return;
+      }
+
       case 'Identifier': {
         const name = node.name;
-        if (!hasLocal(name) && topLocals.has(name) && node.loc.start.line < topLocals.get(name)) {
+        if (!hasLocal(name) && name === 'bit32') {
+          errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2 的 bit32（WoW 5.1 请改用 bit 库）`);
+        } else if (!hasLocal(name) && topLocals.has(name) && node.loc.start.line < topLocals.get(name)) {
           errors.push(`${rel}:${node.loc.start.line}: 在 local ${name}（第 ${topLocals.get(name)} 行）声明之前使用了它`);
         } else if (!hasLocal(name) && LOCAL_STDLIB_ALIAS_RE.test(name)) {
           errors.push(`${rel}:${node.loc.start.line}: 读取了未声明的本地别名 ${name}`);
@@ -376,13 +391,17 @@ function checkFile(filePath) {
   return { errors, warnings };
 }
 
-const files = collectAddonFiles();
-let totalErrors = 0;
-let totalWarnings = 0;
-for (const f of files) {
-  const { errors, warnings } = checkFile(f);
-  for (const e of errors) { console.error('ERROR', e); totalErrors++; }
-  for (const w of warnings) { console.warn('WARN ', w); totalWarnings++; }
+if (require.main === module) {
+  const files = collectAddonFiles();
+  let totalErrors = 0;
+  let totalWarnings = 0;
+  for (const f of files) {
+    const { errors, warnings } = checkFile(f);
+    for (const e of errors) { console.error('ERROR', e); totalErrors++; }
+    for (const w of warnings) { console.warn('WARN ', w); totalWarnings++; }
+  }
+  console.log(`\n检查完成：${files.length} 个 Lua 文件，${totalErrors} 个错误，${totalWarnings} 个警告`);
+  process.exit(totalErrors > 0 ? 1 : 0);
 }
-console.log(`\n检查完成：${files.length} 个 Lua 文件，${totalErrors} 个错误，${totalWarnings} 个警告`);
-process.exit(totalErrors > 0 ? 1 : 0);
+
+module.exports = { checkFile, collectAddonFiles };

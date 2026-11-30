@@ -200,12 +200,7 @@ local swingFillVCBusy = false
 local swingSparkAlphaBusy = false
 
 local function IsSafeObj(obj)
-    if not obj then return false end
-    if obj.IsForbidden then
-        local ok, forb = pcall(obj.IsForbidden, obj)
-        if not ok or forb then return false end
-    end
-    return true
+    return not F.IsForbiddenFrame(obj)
 end
 
 local function GetERBSwingCfg()
@@ -317,6 +312,7 @@ local function PlayEUIRowSwingFlash()
 end
 
 local function TriggerSwingFlash()
+    if M.IsUnlockQuiet() then return end
     if mod:GetDB().flashOnSwing == false then return end
     if mod:GetDB().mode == "standalone" and flashAG then
         flashAG:Stop()
@@ -852,7 +848,7 @@ function mod:OnEnable()
             end)
         end
         TriggerSwingFlash()
-        if mod:GetDB().mode == "standalone" then
+        if mod:GetDB().mode == "standalone" and not M.IsUnlockQuiet() then
             BuildStandalone()
             -- 中止脱战淡出（其结束回调会 Hide 容器），否则淡出期间来的新一刀会被藏掉
             F.Theme.FadeTo(container, 1, 0)

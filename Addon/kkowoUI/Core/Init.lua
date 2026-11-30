@@ -19,7 +19,7 @@ do
         or ("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\")
 end
 F.PREFIX = "|cffdca77fkkowoUI:|r "
-local math_floor, math_abs = math.floor, math.abs
+local math_floor, math_abs, math_huge = math.floor, math.abs, math.huge
 local string_format = string.format
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
@@ -65,7 +65,7 @@ function F.SafeIsShown(obj)
 end
 
 function F.PlainNumber(v, fallback)
-    if type(v) ~= "number" or F.IsSecret(v) then
+    if type(v) ~= "number" or F.IsSecret(v) or v ~= v or v == math_huge or v == -math_huge then
         return fallback
     end
     return v
@@ -268,10 +268,13 @@ function F.MergeDefaults(target, defaults)
 end
 
 function F.RGBToHex(r, g, b)
-    r = math_floor((F.PlainNumber(r, 1)) * 255 + 0.5)
-    g = math_floor((F.PlainNumber(g, 1)) * 255 + 0.5)
-    b = math_floor((F.PlainNumber(b, 1)) * 255 + 0.5)
-    return string_format("%02x%02x%02x", r, g, b)
+    r = F.PlainNumber(r, 1)
+    g = F.PlainNumber(g, 1)
+    b = F.PlainNumber(b, 1)
+    if r < 0 then r = 0 elseif r > 1 then r = 1 end
+    if g < 0 then g = 0 elseif g > 1 then g = 1 end
+    if b < 0 then b = 0 elseif b > 1 then b = 1 end
+    return string_format("%02x%02x%02x", math_floor(r * 255 + 0.5), math_floor(g * 255 + 0.5), math_floor(b * 255 + 0.5))
 end
 
 ----------------------------------------------------------------------
@@ -526,7 +529,7 @@ do
             return false
         end
         -- 服务器聊天事件（带数字 chatTypeID 或 CHAT_MSG_* 事件）一律保留
-        if type(lineID) == "number" and lineID > 0 then
+        if (F.PlainNumber(lineID, 0) or 0) > 0 then
             return false
         end
         local evPlain = F.PlainString(event, nil)
@@ -577,9 +580,12 @@ do
         local children = { bg:GetChildren() }
         for i = 1, #children do
             local ch = children[i]
-            if ch and ch.GetObjectType and ch:GetObjectType() == "ScrollingMessageFrame"
-                and ch.RemoveMessagesByPredicate then
-                return ch
+            if ch and not F.IsForbiddenFrame(ch) and ch.GetObjectType then
+                local okT, objType = pcall(ch.GetObjectType, ch)
+                if okT and not F.IsSecret(objType) and objType == "ScrollingMessageFrame"
+                    and ch.RemoveMessagesByPredicate then
+                    return ch
+                end
             end
         end
         return nil

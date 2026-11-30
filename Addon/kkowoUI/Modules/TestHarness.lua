@@ -137,6 +137,10 @@ function TH.Reset(silent)
     end
     local lt = F.Modules and F.Modules.Get and F.Modules.Get("lootToast")
     if lt and lt.HidePreview then pcall(lt.HidePreview, lt) end
+    local rb = F.Modules and F.Modules.Get and F.Modules.Get("rollBars")
+    if rb and rb.HidePreview then pcall(rb.HidePreview, rb) end
+    local ss = F.Modules and F.Modules.Get and F.Modules.Get("soulstoneAlert")
+    if ss and ss.DismissPreview then pcall(ss.DismissPreview, ss) end
 
     local ch = F._CoreHUD
     if ch then
@@ -288,6 +292,9 @@ function TH.RunUnlock(arg)
         end
         if ch and ch.coreFrame then
             if ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow and ch.coreFrame._hpWing._flow._active == true then
+                wingsQuiet = false
+            end
+            if ch.coreFrame._lowHealthAG and ch.coreFrame._lowHealthAG.IsPlaying and ch.coreFrame._lowHealthAG:IsPlaying() then
                 wingsQuiet = false
             end
             if ch.swingTicker and ch.swingTicker.IsShown and ch.swingTicker:IsShown() then
@@ -535,7 +542,7 @@ function TH.RunEdge()
         end
     end
 
-    -- 1) 超长中英文名截断安全
+    -- 1) 超长中英文名截断安全（校验提示条 + 真实目标姓名 FontString 单行截断不报错）
     local longCN = "超长中文精英首领测试目标名称防溢出截断校验一二三四五六七八九十"
     local longEN = "SuperLongEnglishBossTargetNameTruncationGuard_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
     local b = EnsureEdgeBannerFrame()
@@ -543,20 +550,41 @@ function TH.RunEdge()
     local cnOK = (b._text:GetText() == longCN)
     b._text:SetText(longEN)
     local enOK = (b._text:GetText() == longEN)
-    Check("超长中英文名截断", cnOK and enOK)
+    local tgtNameOK = true
+    local ch0 = F._CoreHUD
+    local tfs = ch0 and ch0.topTargetFrame and ch0.topTargetFrame._nameText
+    if tfs and tfs.SetText then
+        local origTxt = tfs.GetText and tfs:GetText() or ""
+        local ok1 = pcall(tfs.SetText, tfs, longCN)
+        local ok2 = pcall(tfs.SetText, tfs, longEN)
+        pcall(tfs.SetText, tfs, origTxt)
+        tgtNameOK = ok1 and ok2
+    end
+    Check("超长中英文名截断", cnOK and enOK and tgtNameOK)
 
-    -- 2) 0 / 满值 / 溢出 / nil 数值安全
+    -- 2) 0 / 满值 / 溢出 / nil / NaN / inf 真实公共工具函数数值安全
     local zero = F.PlainNumber(0, -1)
     local nilFb = F.PlainNumber(nil, 42)
-    local fullV = math_max(0, math_min(1, 1.0))
-    local over = math_max(0, math_min(1, 1.5))
-    local under = math_max(0, math_min(1, -0.3))
-    Check("0/满/溢出数值边界", zero == 0 and nilFb == 42 and fullV == 1 and over == 1 and under == 0)
+    local nanFb = F.PlainNumber(0 / 0, 7)
+    local infFb = F.PlainNumber(math.huge, 9)
+    local fmtZero = F.FormatShortNumber and F.FormatShortNumber(0) or "0"
+    local fmtBig = F.FormatShortNumber and F.FormatShortNumber(999999999) or "999.9M"
+    local fmtNaN = F.FormatShortNumber and F.FormatShortNumber(0 / 0) or "0"
+    local hexClamp = F.RGBToHex and F.RGBToHex(1.5, -0.2, 0.5) or "ff0080"
+    Check("0/满/溢出数值边界",
+        zero == 0 and nilFb == 42 and nanFb == 7 and infFb == 9
+        and fmtZero == "0" and type(fmtBig) == "string" and fmtBig ~= ""
+        and fmtNaN == "0" and hexClamp == "ff0080")
 
     -- 3) 4 档极端 UI 缩放（0.5333 / 0.64 / 0.71 / 1.0）1px 吸附与跨缩放 Mover 1:1 换算
     local ST = F.StyleTokens
     local scales = { 0.5333, 0.64, 0.71, 1.0 }
     local scaleOK = true
+    local physH = 1080
+    if _G.GetPhysicalScreenSize then
+        local okPh, _, ph = pcall(_G.GetPhysicalScreenSize)
+        if okPh and F.PlainNumber(ph, 0) > 0 then physH = F.PlainNumber(ph, 1080) end
+    end
     for _, sc in ipairs(scales) do
         local childReg = {
             IsObjectType = function(_, t) return t == "Texture" end,
@@ -582,7 +610,9 @@ function TH.RunEdge()
         if ST and ST.GetPixelSize and ST.SnapPixel then
             local px = ST.GetPixelSize(fake)
             local snapped = ST.SnapPixel(12.3, fake)
-            if not (type(px) == "number" and px > 0 and type(snapped) == "number") then
+            local physPx = (type(px) == "number") and (px * sc * physH / 768) or 0
+            if not (type(px) == "number" and px > 0 and math_abs(physPx - 1.0) < 0.02
+                and type(snapped) == "number" and math_abs(snapped - 12.3) <= px + 0.001) then
                 scaleOK = false
             end
         end
@@ -633,11 +663,14 @@ function TH.RunEdge()
     end
     Check("满级经验条边界保护", xpCallOK)
 
-    -- 7) 模块总开关与 EUI 虚拟接管映射一致性校验
+    -- 7) 模块总开关与 EUI 虚拟接管映射一致性校验（含正向接管与反向禁禁用项校验）
     local takeoverOK = true
     if type(F.GetEUIVirtualTakeover) == "function" then
         local active, tip = F.GetEUIVirtualTakeover("Enable Pet Frame")
-        if type(active) ~= "boolean" or type(tip) ~= "string" or tip == "" then
+        local cbActive = F.GetEUIVirtualTakeover("Enable Player Cast Bar")
+        local lrActive = F.GetEUIVirtualTakeover("Enable Loot Rolls")
+        if type(active) ~= "boolean" or type(tip) ~= "string" or tip == ""
+            or cbActive == true or lrActive == true then
             takeoverOK = false
         end
     end

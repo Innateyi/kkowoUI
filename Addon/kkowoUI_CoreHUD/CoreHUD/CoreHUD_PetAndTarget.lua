@@ -141,7 +141,7 @@ local function GetEUIUnitPlate(unit)
     local np = nil
     if _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit then
         local ok, v = pcall(_G.C_NamePlate.GetNamePlateForUnit, unit)
-        if ok and v then
+        if ok and v and not F.IsForbiddenFrame(v) then
             np = v
             token = F.PlainString(v.namePlateUnitToken, unit) or unit
         end
@@ -149,16 +149,20 @@ local function GetEUIUnitPlate(unit)
     if ns then
         -- EUI 的敌方/友方表通常按 nameplate1..N 存，而不是 "target"
         local p = ns.plates and (ns.plates[unit] or ns.plates[token])
-        if p then return p end
+        if p and not F.IsForbiddenFrame(p) then return p end
         p = ns.friendlyPlates and (ns.friendlyPlates[unit] or ns.friendlyPlates[token])
-        if p then return p end
+        if p and not F.IsForbiddenFrame(p) then return p end
         -- 兜底按 token 反查：C_NamePlate 拿到 nameplateN，再找持有该 token 的 EUI 框
         if token and token ~= unit then
             for _, tbl in pairs({ ns.plates, ns.friendlyPlates }) do
-                if type(tbl) == "table" then
+                if type(tbl) == "table" and not F.IsSecret(tbl) then
                     for key, plate in pairs(tbl) do
-                        if key == token or plate.unit == token or plate.namePlateUnitToken == token then
-                            return plate
+                        if plate and not F.IsForbiddenFrame(plate) then
+                            local pu = F.PlainString(plate.unit, nil)
+                            local pt = F.PlainString(plate.namePlateUnitToken, nil)
+                            if key == token or pu == token or pt == token then
+                                return plate
+                            end
                         end
                     end
                 end
@@ -166,7 +170,11 @@ local function GetEUIUnitPlate(unit)
         end
     end
     -- EUI 未接管的 NPC/玩家：回退到暴雪姓名板容器（仅透明度，不碰受保护方法）
-    if np then return np.UnitFrame or np end
+    if np and not F.IsForbiddenFrame(np) then
+        local uf = np.UnitFrame
+        if uf and not F.IsForbiddenFrame(uf) then return uf end
+        return np
+    end
     return nil
 end
 
@@ -373,7 +381,7 @@ local function ScanPetEdibleFoods()
                 local itemID = F.PlainNumber(info.itemID, nil)
                 if itemID then
                     local okEat, edible = pcall(canEat, itemID)
-                    if okEat and edible == true then
+                    if okEat and not F.IsSecret(edible) and edible == true then
                         local cnt = F.PlainNumber(info.stackCount, 1) or 1
                         local existing = byID[itemID]
                         if existing then
@@ -434,8 +442,13 @@ local function EnsurePetFeedMenu()
         petFeedCloseFrame:SetScript("OnEvent", function(_, ev)
             if ev == "GLOBAL_MOUSE_DOWN" then
                 if petFeedMenu and petFeedMenu:IsShown() then
-                    local overMenu = petFeedMenu:IsMouseOver()
-                    local overBtn = CH.petFrame and CH.petFrame._iconBox and CH.petFrame._iconBox:IsMouseOver()
+                    local okOM, om = pcall(petFeedMenu.IsMouseOver, petFeedMenu)
+                    local overMenu = okOM and not F.IsSecret(om) and om == true
+                    local overBtn = false
+                    if CH.petFrame and CH.petFrame._iconBox and CH.petFrame._iconBox.IsMouseOver then
+                        local okOB, ob = pcall(CH.petFrame._iconBox.IsMouseOver, CH.petFrame._iconBox)
+                        overBtn = okOB and not F.IsSecret(ob) and ob == true
+                    end
                     if not overMenu and not overBtn then
                         HidePetFeedMenu()
                     end
@@ -1579,14 +1592,17 @@ local function PaintTargetFallbackSlot(slot, data, isDebuff, sz, rad)
         end
     end
     cd:SetShown(appliedCD)
-    if appliedCD and cd.GetRegions then
+    if appliedCD and not F.IsForbiddenFrame(cd) and cd.GetRegions then
         for _, reg in ipairs({ cd:GetRegions() }) do
-            if reg and reg.GetObjectType and reg:GetObjectType() == "FontString" then
-                ST.ApplyText(reg, 9, 0.96, 0.98, 1.00, 1)
-                reg:ClearAllPoints()
-                reg:SetPoint("BOTTOM", slot, "BOTTOM", 0, 2)
-                reg:SetJustifyH("CENTER")
-                reg:SetShadowOffset(1, -1)
+            if reg and not F.IsForbiddenFrame(reg) and reg.GetObjectType then
+                local okT, objType = pcall(reg.GetObjectType, reg)
+                if okT and not F.IsSecret(objType) and objType == "FontString" then
+                    ST.ApplyText(reg, 9, 0.96, 0.98, 1.00, 1)
+                    reg:ClearAllPoints()
+                    reg:SetPoint("BOTTOM", slot, "BOTTOM", 0, 2)
+                    reg:SetJustifyH("CENTER")
+                    reg:SetShadowOffset(1, -1)
+                end
             end
         end
     end

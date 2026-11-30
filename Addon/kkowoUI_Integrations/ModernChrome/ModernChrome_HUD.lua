@@ -233,36 +233,46 @@ do
         end)
     end
 
+    local function OnSwingUnlockChanged(active, closeAction)
+        if not mod._active then return end
+        if active then
+            local prof = GetERBProfileAndApply()
+            local st = type(prof) == "table" and prof.swingTimer
+            local h = type(st) == "table" and F.PlainNumber(st.height, 12) or nil
+            preUnlockSwingH = (h and h >= 8) and h or nil
+        else
+            local savedH = preUnlockSwingH
+            preUnlockSwingH = nil
+            -- 「保存」退出时的高度是用户在解锁模式里亲手调的，不能回滚；
+            -- EUI 的均分 bug 只出现在取消 / 放弃改动时
+            if savedH and closeAction ~= "save" then
+                C_Timer.After(0, function()
+                    if mod._active then swingGuard.Heal(savedH) end
+                end)
+            end
+        end
+    end
+
     function swingGuard.Install()
         if swingGuardRegistered then return end
+        if F.Mover and F.Mover.RegisterUnlockCallback then
+            swingGuardRegistered = true
+            F.Mover.RegisterUnlockCallback("kkowoUI_SwingHeightGuard", OnSwingUnlockChanged)
+            return
+        end
         local EUI = _G.EllesmereUI
         if not (EUI and EUI.RegisterUnlockModeListener) then return end
         swingGuardRegistered = true
-        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_SwingHeightGuard", function(active, closeAction)
-            if not mod._active then return end
-            if active then
-                local prof = GetERBProfileAndApply()
-                local st = type(prof) == "table" and prof.swingTimer
-                local h = type(st) == "table" and F.PlainNumber(st.height, 12) or nil
-                preUnlockSwingH = (h and h >= 8) and h or nil
-            else
-                local savedH = preUnlockSwingH
-                preUnlockSwingH = nil
-                -- 「保存」退出时的高度是用户在解锁模式里亲手调的，不能回滚；
-                -- EUI 的均分 bug 只出现在取消 / 放弃改动时
-                if savedH and closeAction ~= "save" then
-                    C_Timer.After(0, function()
-                        if mod._active then swingGuard.Heal(savedH) end
-                    end)
-                end
-            end
-        end)
+        pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_SwingHeightGuard", OnSwingUnlockChanged)
     end
 
     function swingGuard.Remove()
         if not swingGuardRegistered then return end
         swingGuardRegistered = false
         preUnlockSwingH = nil
+        if F.Mover and F.Mover.RegisterUnlockCallback then
+            F.Mover.RegisterUnlockCallback("kkowoUI_SwingHeightGuard", nil)
+        end
         local EUI = _G.EllesmereUI
         if EUI and EUI.UnregisterUnlockModeListener then
             pcall(EUI.UnregisterUnlockModeListener, EUI, "kkowoUI_SwingHeightGuard")
@@ -359,10 +369,21 @@ do
         return anchor, pos.relPoint or anchor, px, py
     end
 
+    local function IsUnlockActive(EUI)
+        if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return true end
+        return (EUI and EUI._unlockActive == true) == true
+    end
+
+    local function IsProtectedSafe(frame)
+        if not (frame and frame.IsProtected) then return false end
+        local ok, prot = pcall(frame.IsProtected, frame)
+        return ok and (not F.IsSecret(prot)) and prot == true
+    end
+
     function cdmPosGuard.VerifyBar(barKey)
         if not mod._active or verifying or type(barKey) ~= "string" or barKey == "focuskick" then return end
         local EUI = _G.EllesmereUI
-        if not EUI or EUI._unlockActive then return end
+        if not EUI or IsUnlockActive(EUI) then return end
         local cdmNS = GetCDMNS()
         local internals = cdmNS and cdmNS._internals
         local applyCentered = internals and internals.ApplyBarPositionCentered
@@ -379,7 +400,7 @@ do
         if not (frame and bd and type(pos) == "table" and type(pos.point) == "string" and pos.point ~= "") then
             return
         end
-        if frame.IsForbidden and frame:IsForbidden() then return end
+        if F.IsForbiddenFrame(frame) then return end
         if IsModuleAnchoredCDM(bd) then return end
         if EUI.IsUnlockAnchored and EUI.IsUnlockAnchored("CDM_" .. barKey) then return end
 
@@ -399,7 +420,7 @@ do
         end
         if not drifted then return end
 
-        if _G.InCombatLockdown and _G.InCombatLockdown() and frame.IsProtected and frame:IsProtected() then
+        if _G.InCombatLockdown and _G.InCombatLockdown() and IsProtectedSafe(frame) then
             F.RunOutOfCombat("FUI_CDMBarPos_" .. barKey, function()
                 if mod._active then cdmPosGuard.VerifyBar(barKey) end
             end)
@@ -413,7 +434,7 @@ do
     function cdmPosGuard.VerifyAll()
         if not mod._active or verifying then return end
         local EUI = _G.EllesmereUI
-        if not EUI or EUI._unlockActive then return end
+        if not EUI or IsUnlockActive(EUI) then return end
         local cdmNS = GetCDMNS()
         local internals = cdmNS and cdmNS._internals
         local barFrames = (cdmNS and cdmNS.cdmBarFrames) or (internals and internals.cdmBarFrames)
@@ -470,22 +491,20 @@ do
         for barKey, frame in pairs(barFrames) do
             if type(barKey) == "string" and frame then PaintCDMBarBg(frame) end
             if type(barKey) == "string" and barKey ~= "focuskick" and frame and not hookedBarFrames[frame]
-                and not (frame.IsForbidden and frame:IsForbidden()) then
+                and not F.IsForbiddenFrame(frame) then
                 hookedBarFrames[frame] = true
                 local key = barKey
                 if frame.SetPoint then
                     _G.hooksecurefunc(frame, "SetPoint", function()
                         if not mod._active or verifying then return end
-                        local EUI = _G.EllesmereUI
-                        if EUI and EUI._unlockActive then return end
+                        if IsUnlockActive(_G.EllesmereUI) then return end
                         QueueVerifyBar(key)
                     end)
                 end
                 if frame.HookScript and frame.HasScript and frame:HasScript("OnSizeChanged") then
                     frame:HookScript("OnSizeChanged", function()
                         if not mod._active or verifying then return end
-                        local EUI = _G.EllesmereUI
-                        if EUI and EUI._unlockActive then return end
+                        if IsUnlockActive(_G.EllesmereUI) then return end
                         QueueVerifyBar(key)
                     end)
                 end
@@ -496,7 +515,7 @@ do
     function cdmPosGuard.SyncTBBOnSave()
         if not mod._active then return end
         local EUI = _G.EllesmereUI
-        if not EUI or EUI._unlockActive then return end
+        if not EUI or IsUnlockActive(EUI) then return end
         local cdmNS = GetCDMNS()
         if not (cdmNS and type(cdmNS.BuildTrackedBuffBars) == "function") then return end
         if _G.InCombatLockdown and _G.InCombatLockdown() then
@@ -536,28 +555,35 @@ do
         end
     end
 
+    local function OnCDMUnlockChanged(active, closeAction)
+        if not mod._active or active then return end
+        C_Timer.After(0, function()
+            if not mod._active then return end
+            if closeAction == "save" then
+                cdmPosGuard.NormalizeCenteredOnSave()
+            end
+            HookCDMBarFrames()
+            cdmPosGuard.VerifyAll()
+            if closeAction == "save" then
+                cdmPosGuard.SyncTBBOnSave()
+            end
+        end)
+        C_Timer.After(0.12, function()
+            if mod._active then cdmPosGuard.VerifyAll() end
+        end)
+    end
+
     function cdmPosGuard.Install()
         local EUI = _G.EllesmereUI
         if not EUI then return end
-        if not unlockRegistered and EUI.RegisterUnlockModeListener then
-            unlockRegistered = true
-            pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_CDMPosGuard", function(active, closeAction)
-                if not mod._active or active then return end
-                C_Timer.After(0, function()
-                    if not mod._active then return end
-                    if closeAction == "save" then
-                        cdmPosGuard.NormalizeCenteredOnSave()
-                    end
-                    HookCDMBarFrames()
-                    cdmPosGuard.VerifyAll()
-                    if closeAction == "save" then
-                        cdmPosGuard.SyncTBBOnSave()
-                    end
-                end)
-                C_Timer.After(0.12, function()
-                    if mod._active then cdmPosGuard.VerifyAll() end
-                end)
-            end)
+        if not unlockRegistered then
+            if F.Mover and F.Mover.RegisterUnlockCallback then
+                unlockRegistered = true
+                F.Mover.RegisterUnlockCallback("kkowoUI_CDMPosGuard", OnCDMUnlockChanged)
+            elseif EUI.RegisterUnlockModeListener then
+                unlockRegistered = true
+                pcall(EUI.RegisterUnlockModeListener, EUI, "kkowoUI_CDMPosGuard", OnCDMUnlockChanged)
+            end
         end
         -- 严禁对 EUI._applySavedPositions 使用 hooksecurefunc：
         -- EUI_ActionBars_Setup.lua 会直接把 EllesmereUI._applySavedPositions 按引用传给 C_Timer.After(1.5, ...)，
@@ -608,6 +634,9 @@ do
     function cdmPosGuard.Remove()
         if not unlockRegistered then return end
         unlockRegistered = false
+        if F.Mover and F.Mover.RegisterUnlockCallback then
+            F.Mover.RegisterUnlockCallback("kkowoUI_CDMPosGuard", nil)
+        end
         local EUI = _G.EllesmereUI
         if EUI and EUI.UnregisterUnlockModeListener then
             pcall(EUI.UnregisterUnlockModeListener, EUI, "kkowoUI_CDMPosGuard")
@@ -658,7 +687,7 @@ local function FindAndHookEUIFlightBar(onChange)
     local ui = _G.UIParent
     if not (ui and ui.GetChildren) then return nil end
     for _, ch in ipairs({ ui:GetChildren() }) do
-        if ch and not (ch.IsForbidden and ch:IsForbidden())
+        if ch and not F.IsForbiddenFrame(ch)
             and ch.exit and ch.track and ch.clip and ch.you and ch.ends then
             euiFlightBarRef = ch
             if not hudHooked[ch] and ch.HookScript then
@@ -686,7 +715,7 @@ local function ShouldHideVehicleLeaveForFlight(onChange)
     -- EUI 实时飞行条是 UIParent 直接子框体（设置页预览条不是），且仅在飞行路线中显示；
     -- 起飞瞬间 UnitOnTaxi 尚未变 true 时飞行条已出现，直接以其 .exit 可见为准避免起飞闪现重复按钮
     local fb = FindAndHookEUIFlightBar(onChange)
-    return (fb and fb:IsShown() and fb.exit and fb.exit:IsShown()) == true
+    return (fb and F.SafeIsShown(fb) and fb.exit and F.SafeIsShown(fb.exit)) == true
 end
 
 local function RestoreVehicleLeaveVisibility(btn)
@@ -960,11 +989,11 @@ local function StripZoneAbilityStyle()
 end
 
 local function SetDurabilityMouseSafe(df, enable)
-    if not df or (df.IsForbidden and df:IsForbidden()) then return end
+    if not df or F.IsForbiddenFrame(df) then return end
     if _G.InCombatLockdown and _G.InCombatLockdown() then
         F.RunOutOfCombat("FUI_BlizzDurability", function()
             local cur = _G.DurabilityFrame
-            if not cur or (cur.IsForbidden and cur:IsForbidden()) then return end
+            if not cur or F.IsForbiddenFrame(cur) then return end
             local wantHideNow = mod._active and (mod:GetDB().hideBlizzDurability ~= false)
             if cur.EnableMouse then pcall(cur.EnableMouse, cur, not wantHideNow) end
             pcall(cur.SetAlpha, cur, wantHideNow and 0 or 1)
@@ -977,7 +1006,7 @@ end
 
 local function ApplyBlizzDurabilityVisibility()
     local df = _G.DurabilityFrame
-    if not df or (df.IsForbidden and df:IsForbidden()) then return end
+    if not df or F.IsForbiddenFrame(df) then return end
     local wantHide = mod._active and (mod:GetDB().hideBlizzDurability ~= false)
     if not hudHooked[df] then
         hudHooked[df] = true
@@ -1074,8 +1103,10 @@ local function SkinOneMirrorTimer(timerFrame, timerType)
     local h = F.PlainNumber(sb.GetHeight and sb:GetHeight(), 18) or 18
     if h < 14 then
         h = 16
-        local prot = sb.IsProtected and sb:IsProtected()
-        if not (prot and _G.InCombatLockdown and _G.InCombatLockdown()) then
+        local okPr, prot = false, false
+        if sb.IsProtected then okPr, prot = pcall(sb.IsProtected, sb) end
+        local isProt = okPr and (not F.IsSecret(prot)) and prot == true
+        if not (isProt and _G.InCombatLockdown and _G.InCombatLockdown()) then
             pcall(sb.SetHeight, sb, h)
         end
     end
@@ -1122,14 +1153,30 @@ local function SkinOneMirrorTimer(timerFrame, timerType)
     end
     ST.ApplyBarGradient(sb, r1, g1, b1, r2, g2, b2, 0.98, false)
 
+    rec.rad = rad
     if M and M.AttachBarLivingFlow then
         if not rec.flow then
             rec.flow = M.AttachBarLivingFlow(sb, sb, {
                 reverse = false, period = 2.8, peakAlpha = 0.26, softAlpha = 0.14, depthAlpha = 0.20,
             })
         end
+        if not rec.flowHooked and timerFrame.HookScript then
+            rec.flowHooked = true
+            timerFrame:HookScript("OnHide", function()
+                if rec.flow and rec.flow.SetEnabled then
+                    rec.flow:SetEnabled(false)
+                end
+            end)
+            timerFrame:HookScript("OnShow", function()
+                if rec.flow and rec.flow.SetEnabled then
+                    local want = mod._active and mod:GetDB().modernBlizzHUD ~= false
+                    rec.flow:SetEnabled(want == true, rec.rad)
+                end
+            end)
+        end
         if rec.flow and rec.flow.SetEnabled then
-            rec.flow:SetEnabled(true, rad)
+            local shownNow = (not timerFrame.IsShown) or F.SafeIsShown(timerFrame)
+            rec.flow:SetEnabled(shownNow == true, rad)
         end
     end
 
@@ -1532,12 +1579,15 @@ local function ApplyPopupGlass(frame, active, btns)
     if frame.BG and frame.BG.SetAlpha then pcall(frame.BG.SetAlpha, frame.BG, 0) end
     if frame.NineSlice and frame.NineSlice.SetAlpha then pcall(frame.NineSlice.SetAlpha, frame.NineSlice, 0) end
     for _, reg in ipairs({ frame:GetRegions() }) do
-        if reg and not F.IsForbiddenFrame(reg) and reg.IsObjectType and reg:IsObjectType("Texture") and reg.SetAlpha then
-            local nm = reg.GetName and F.PlainString(reg:GetName(), "") or ""
-            local isIcon = nm:find("AlertIcon", 1, true) or nm:find("Portrait", 1, true)
-            if not isIcon then
-                popupMutedRegs[reg] = true
-                pcall(reg.SetAlpha, reg, 0)
+        if reg and not F.IsForbiddenFrame(reg) and reg.IsObjectType and reg.SetAlpha then
+            local okOT, isTex = pcall(reg.IsObjectType, reg, "Texture")
+            if okOT and (not F.IsSecret(isTex)) and isTex == true then
+                local nm = reg.GetName and F.PlainString(reg:GetName(), "") or ""
+                local isIcon = nm:find("AlertIcon", 1, true) or nm:find("Portrait", 1, true)
+                if not isIcon then
+                    popupMutedRegs[reg] = true
+                    pcall(reg.SetAlpha, reg, 0)
+                end
             end
         end
     end

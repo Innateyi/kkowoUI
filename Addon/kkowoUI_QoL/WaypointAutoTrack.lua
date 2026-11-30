@@ -156,7 +156,12 @@ local function IsCurrentPinPolestarOwned()
 end
 
 local function EnsureNavigationCVar()
-    if InCombatLockdown and InCombatLockdown() then return end
+    if InCombatLockdown and InCombatLockdown() then
+        if F.RunOutOfCombat then
+            F.RunOutOfCombat("kkowoUI_NavCVar", EnsureNavigationCVar)
+        end
+        return
+    end
     local CCV = _G.C_CVar
     if CCV and type(CCV.GetCVar) == "function" and type(CCV.SetCVar) == "function" then
         local ok, cur = pcall(CCV.GetCVar, "showInGameNavigation")

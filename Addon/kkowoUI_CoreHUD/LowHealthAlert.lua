@@ -42,6 +42,8 @@ local previewing = false
 local lastSoundAt = 0
 local cachedCurve = nil
 local cachedCurveThr = nil
+local inSecretMode = false
+local previewGen = 0
 
 local function BuildVignette()
     if vignetteFrame then return end
@@ -84,6 +86,12 @@ local function BuildVignette()
 
     f._edges = { topE, botE, leftE, rightE }
     pulseAG = M.EnsurePulseAlpha(f, 0.32, 0.90, 1.15)
+    if pulseAG and M.RegisterLoopAnim then
+        M.RegisterLoopAnim(pulseAG, function()
+            return mod._active == true and (isLowNow or inSecretMode or previewing)
+                and not M.IsUnlockQuiet() and vignetteFrame ~= nil and vignetteFrame:IsShown()
+        end)
+    end
     vignetteFrame = f
 end
 
@@ -141,14 +149,11 @@ local function EnsureSecretCurve(thrFrac)
     return curve
 end
 
-local inSecretMode = false
-local previewGen = 0
-
 local function SetVignetteActive(on)
     if not vignetteFrame then return end
     local core = F.Modules.Get("coreHUD")
     local maxA = math_max(0.25, math_min(1.0, F.PlainNumber(mod:GetDB().maxAlpha, 0.78) or 0.78))
-    if on then
+    if on and not M.IsUnlockQuiet() then
         local c = ST.COLORS.vignette
         PaintEdgesColor(c[1], c[2], c[3], 1)
         -- 先中止可能仍在进行的淡出，并保持可读基础透明度，确保之后关闭时 0.35s 淡出动画能平滑过渡
@@ -163,9 +168,14 @@ local function SetVignetteActive(on)
     else
         if pulseAG and pulseAG:IsPlaying() then pulseAG:Stop() end
         if vignetteFrame:IsShown() then
-            local curA = F.PlainNumber(vignetteFrame:GetAlpha(), 0) or 0
-            if curA < 0.05 then vignetteFrame:SetAlpha(maxA * 0.55) end
-            F.Theme.FadeTo(vignetteFrame, 0, 0.35, true)
+            if M.IsUnlockQuiet() then
+                vignetteFrame:SetAlpha(0)
+                vignetteFrame:Hide()
+            else
+                local curA = F.PlainNumber(vignetteFrame:GetAlpha(), 0) or 0
+                if curA < 0.05 then vignetteFrame:SetAlpha(maxA * 0.55) end
+                F.Theme.FadeTo(vignetteFrame, 0, 0.35, true)
+            end
         end
         if core and core.SetLowHealthPulse then
             core:SetLowHealthPulse(false)
@@ -223,10 +233,15 @@ local function EvaluateHealth()
                     PaintEdgesColor(r, g, b, 1)
                     local maxA = math_max(0.25, math_min(1.0, F.PlainNumber(db.maxAlpha, 0.78) or 0.78))
                     if not inSecretMode then F.Theme.FadeTo(vignetteFrame, maxA * 0.70, 0) end
-                    if not vignetteFrame:IsShown() then
-                        vignetteFrame:Show()
+                    if not M.IsUnlockQuiet() then
+                        if not vignetteFrame:IsShown() then
+                            vignetteFrame:Show()
+                        end
+                        if pulseAG and not pulseAG:IsPlaying() then pulseAG:Play() end
+                    else
+                        if pulseAG and pulseAG:IsPlaying() then pulseAG:Stop() end
+                        vignetteFrame:Hide()
                     end
-                    if pulseAG and not pulseAG:IsPlaying() then pulseAG:Play() end
                     inSecretMode = true
                 end
             end
@@ -277,10 +292,30 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_DEAD", EvaluateHealth)
     self:RegisterEvent("PLAYER_ALIVE", EvaluateHealth)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", EvaluateHealth)
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_LowHealthAlert", function(active)
+            if active then
+                previewGen = previewGen + 1
+                previewing = false
+                if pulseAG and pulseAG:IsPlaying() then pulseAG:Stop() end
+                if vignetteFrame then
+                    vignetteFrame:SetAlpha(0)
+                    vignetteFrame:Hide()
+                end
+                local core = F.Modules.Get("coreHUD")
+                if core and core.SetLowHealthPulse then core:SetLowHealthPulse(false) end
+            elseif mod._active then
+                EvaluateHealth()
+            end
+        end)
+    end
     EvaluateHealth()
 end
 
 function mod:OnDisable()
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_LowHealthAlert", nil)
+    end
     previewGen = previewGen + 1
     previewing = false
     isLowNow = false

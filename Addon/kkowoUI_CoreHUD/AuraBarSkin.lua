@@ -79,12 +79,7 @@ local function SetSquareBorder(ov, show, r, g, b, a)
 end
 
 local function IsSafe(f)
-    if not f then return false end
-    if f.IsForbidden then
-        local ok, forb = pcall(f.IsForbidden, f)
-        if not ok or forb then return false end
-    end
-    return true
+    return not F.IsForbiddenFrame(f)
 end
 
 local function ResolveBorderColor(btn, isDebuff)
@@ -184,7 +179,7 @@ local function EnsureAuraFeelAnims(btn, ov, rad)
         if instID and ov.lastAuraID ~= instID then
             local hadPrev = (ov.lastAuraID ~= nil)
             ov.lastAuraID = instID
-            if hadPrev or btn:IsShown() then
+            if (hadPrev or F.SafeIsShown(btn)) and not (M and M.IsUnlockQuiet and M.IsUnlockQuiet()) then
                 ov.slideAG:Stop()
                 ov.slideAG:Play()
             end
@@ -210,6 +205,11 @@ local function EnsureAuraFeelAnims(btn, ov, rad)
     local minA = 0.20 * scale
     local maxA = 0.34 * scale
     ov.expPulseAG = M and M.EnsurePulseAlpha and M.EnsurePulseAlpha(ov.expGlow, minA, maxA, 1.2) or ov.expPulseAG
+    if ov.expPulseAG and M and M.RegisterLoopAnim then
+        M.RegisterLoopAnim(ov.expPulseAG, function()
+            return mod._active == true and ov.expiring == true and not M.IsUnlockQuiet() and F.SafeIsShown(btn)
+        end)
+    end
 end
 
 local function ReadAuraRemainingSeconds(btn, now)
@@ -250,15 +250,17 @@ local function TickExpiringAuras(now)
     end
     local thresh = F.PlainNumber(mod:GetDB().expireThreshold, 5) or 5
     local anyTimed = false
+    local quietNow = M and M.IsUnlockQuiet and M.IsUnlockQuiet()
     for _, btn in ipairs(buttonList) do
-        if IsSafe(btn) and btn:IsShown() then
+        if IsSafe(btn) and F.SafeIsShown(btn) then
             local ov = skinned[btn]
             if ov and ov.expGlow then
                 local rem, hasDur = ReadAuraRemainingSeconds(btn, now)
                 if hasDur then
                     anyTimed = true
                 end
-                local wantPulse = (rem ~= nil and rem > 0 and rem <= thresh)
+                local wantPulse = (not quietNow) and (rem ~= nil and rem > 0 and rem <= thresh)
+                ov.expiring = wantPulse
                 if wantPulse then
                     ov.expGlow:Show()
                     if ov.expPulseAG and not ov.expPulseAG:IsPlaying() then
@@ -380,7 +382,7 @@ local function ApplyWholeIconMaskOnParent(btn, icon, ov, rad)
                 stOv.texResyncArmed = true
                 C_Timer.After(0, function()
                     stOv.texResyncArmed = false
-                    if mod._active and IsSafe(par) and par:IsShown() then
+                    if mod._active and IsSafe(par) and F.SafeIsShown(par) then
                         local okRe = pcall(selfTex.AddMaskTexture, selfTex, stOv.iconMask)
                         if okRe then stOv.maskAttached = true end
                     end

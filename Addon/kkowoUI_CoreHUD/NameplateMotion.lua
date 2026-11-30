@@ -102,7 +102,7 @@ local function GetUnitQuestProgress(unit)
         return nil
     end
     local ok, info = pcall(tipInfo, unit)
-    if not (ok and type(info) == "table" and type(info.lines) == "table") then
+    if not (ok and not F.IsSecret(info) and type(info) == "table" and not F.IsSecret(info.lines) and type(info.lines) == "table") then
         questTextCache[unit] = false
         return nil
     end
@@ -529,6 +529,15 @@ local function EnsurePlateFX(plate)
     }
     plateFX[plate] = fx
     knownPlates[#knownPlates + 1] = plate
+    if M.RegisterLoopAnim then
+        local function CanBreatheArrows()
+            return mod._active == true and not M.IsUnlockQuiet() and F.SafeIsShown(fx.arrowHost) and F.SafeIsShown(fx.leftBox)
+        end
+        if leftAG then M.RegisterLoopAnim(leftAG, CanBreatheArrows) end
+        if rightAG then M.RegisterLoopAnim(rightAG, CanBreatheArrows) end
+        if leftGlowAG then M.RegisterLoopAnim(leftGlowAG, CanBreatheArrows) end
+        if rightGlowAG then M.RegisterLoopAnim(rightGlowAG, CanBreatheArrows) end
+    end
 
     -- 静音 EUI 粗糙宽大的 6px 方形目标外发光框（plate.glowFrame），并挂钩防止点击目标时被 EUI 强行拉回显示
     local function EnforceCrudeGlowMute(p)
@@ -1174,7 +1183,7 @@ local function PaintSinglePlate(plate, instantTrail)
     local fx = EnsurePlateFX(plate)
     if not fx then return end
 
-    local unit = plate.unit
+    local unit = F.PlainString(plate.unit, nil)
     local db = mod:GetDB()
     local active = mod._active == true and unit ~= nil and F.SafeIsShown(plate)
     local hasTarget = false
@@ -1190,12 +1199,15 @@ local function PaintSinglePlate(plate, instantTrail)
 
     -- 1) 呼吸箭头与任务击杀进度（若 EUI / Questie 本身已在姓名板左侧显示 1/8 进度，则自动让位，绝不重复显示两份）
     local function PlateAlreadyHasQuestText(p)
-        if IsSafe(p.questTextFrame) and p.questTextFrame.IsShown and p.questTextFrame:IsShown() then
+        if IsSafe(p.questTextFrame) and F.SafeIsShown(p.questTextFrame) then
             if p.questTextFrame.GetRegions then
                 for _, reg in ipairs({ p.questTextFrame:GetRegions() }) do
-                    if IsSafe(reg) and reg.GetObjectType and reg:GetObjectType() == "FontString" and reg:IsShown() then
-                        local t = reg.GetText and F.PlainString(reg:GetText(), "") or ""
-                        if t ~= "" then return true end
+                    if IsSafe(reg) and reg.GetObjectType and F.SafeIsShown(reg) then
+                        local okT, objType = pcall(reg.GetObjectType, reg)
+                        if okT and not F.IsSecret(objType) and objType == "FontString" then
+                            local t = reg.GetText and F.PlainString(reg:GetText(), "") or ""
+                            if t ~= "" then return true end
+                        end
                     end
                 end
             end
@@ -1204,7 +1216,7 @@ local function PaintSinglePlate(plate, instantTrail)
                 if t ~= "" then return true end
             end
         end
-        if IsSafe(p.questText) and p.questText.IsShown and p.questText:IsShown() and p.questText.GetText then
+        if IsSafe(p.questText) and F.SafeIsShown(p.questText) and p.questText.GetText then
             local t = F.PlainString(p.questText:GetText(), "") or ""
             if t ~= "" then return true end
         end
@@ -1244,10 +1256,17 @@ local function PaintSinglePlate(plate, instantTrail)
         fx.leftBox:Show()
         fx.rightBox:Show()
         fx.arrowHost:Show()
-        if fx.leftAG and not fx.leftAG:IsPlaying() then fx.leftAG:Play() end
-        if fx.rightAG and not fx.rightAG:IsPlaying() then fx.rightAG:Play() end
-        if fx.leftGlowAG and not fx.leftGlowAG:IsPlaying() then fx.leftGlowAG:Play() end
-        if fx.rightGlowAG and not fx.rightGlowAG:IsPlaying() then fx.rightGlowAG:Play() end
+        if not M.IsUnlockQuiet() then
+            if fx.leftAG and not fx.leftAG:IsPlaying() then fx.leftAG:Play() end
+            if fx.rightAG and not fx.rightAG:IsPlaying() then fx.rightAG:Play() end
+            if fx.leftGlowAG and not fx.leftGlowAG:IsPlaying() then fx.leftGlowAG:Play() end
+            if fx.rightGlowAG and not fx.rightGlowAG:IsPlaying() then fx.rightGlowAG:Play() end
+        else
+            if fx.leftAG and fx.leftAG:IsPlaying() then fx.leftAG:Stop() end
+            if fx.rightAG and fx.rightAG:IsPlaying() then fx.rightAG:Stop() end
+            if fx.leftGlowAG and fx.leftGlowAG:IsPlaying() then fx.leftGlowAG:Stop() end
+            if fx.rightGlowAG and fx.rightGlowAG:IsPlaying() then fx.rightGlowAG:Stop() end
+        end
         -- 避免与 EUI 静态箭头重叠，临时静音原生箭头（停用时还原）
         if plate.leftArrow and plate.leftArrow.SetAlpha then pcall(plate.leftArrow.SetAlpha, plate.leftArrow, 0) end
         if plate.rightArrow and plate.rightArrow.SetAlpha then pcall(plate.rightArrow.SetAlpha, plate.rightArrow, 0) end
@@ -1378,13 +1397,13 @@ end
 
 local function FindPlateByUnit(unit)
     local plates = GetEUIPlates()
-    if type(plates) ~= "table" or not unit then return nil end
+    if type(plates) ~= "table" or F.IsSecret(plates) or not unit then return nil end
     local direct = plates[unit]
-    if direct and direct.unit == unit then
+    if direct and IsSafe(direct) and F.PlainString(direct.unit, nil) == unit then
         return direct
     end
     for _, plate in pairs(plates) do
-        if plate and plate.unit == unit then
+        if plate and IsSafe(plate) and F.PlainString(plate.unit, nil) == unit then
             return plate
         end
     end
@@ -1452,7 +1471,7 @@ function mod:OnEnable()
             local fx = EnsurePlateFX(p)
             if fx then
                 C_Timer.After(0, function()
-                    if mod._active and p and p.unit == u then
+                    if mod._active and p and IsSafe(p) and F.PlainString(p.unit, nil) == u then
                         UpdatePlateCastContrast(p, fx, u)
                     end
                 end)
@@ -1490,6 +1509,8 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+    activeOutlinePlate = nil
+    M.UnregisterTask(outlineAnimTask)
     SyncEUINPRoundProfile(false)
     SyncFriendlyPlateGlows()
     SyncEUINonTargetDim()

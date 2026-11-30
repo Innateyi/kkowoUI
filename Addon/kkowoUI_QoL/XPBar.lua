@@ -734,7 +734,7 @@ local function ApplyVisuals()
         ApplyHorizBarColor(questBar,  questStart, questEnd,  0.86)
         ApplyHorizBarColor(xpBar,     fillStart,  fillEnd,   1.00)
         if xpFrame._flow and xpFrame._flow.SetEnabled then
-            xpFrame._flow:SetEnabled(mod._active == true)
+            xpFrame._flow:SetEnabled(mod._active == true and F.SafeIsShown(xpFrame))
         end
 
         -- 刻度线默认关闭（可在设置中开启）
@@ -870,7 +870,7 @@ local function ApplyVisuals()
         local repH = math_max(6, h)
         repFrame:SetSize(w, repH)
         if repFrame._flow and repFrame._flow.SetEnabled then
-            repFrame._flow:SetEnabled(mod._active == true)
+            repFrame._flow:SetEnabled(mod._active == true and F.SafeIsShown(repFrame))
         end
         repLeft:ClearAllPoints()
         repLeft:SetPoint("BOTTOMLEFT", repFrame, "TOPLEFT", 1, 5)
@@ -883,6 +883,7 @@ end
 
 local function PlayGainPulse()
     if not (xpPulseAG and xpPulse) then return end
+    if F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet() then return end
     local db = mod:GetDB()
     if db.showGlow == false then return end
     if xpPulseAG:IsPlaying() then
@@ -937,9 +938,11 @@ local function UpdateXP()
     end
     local db = mod:GetDB()
     local level = _G.UnitLevel and F.PlainNumber(_G.UnitLevel("player"), 1) or 1
-    local maxLevel = (_G.GetMaxLevelForPlayerExpansion and _G.GetMaxLevelForPlayerExpansion())
+    local rawMaxLv = (_G.GetMaxLevelForPlayerExpansion and _G.GetMaxLevelForPlayerExpansion())
         or _G.MAX_PLAYER_LEVEL or 60
+    local maxLevel = F.PlainNumber(rawMaxLv, 60) or 60
     if db.hideAtMaxLevel and level >= maxLevel then
+        if xpFrame._flow and xpFrame._flow.SetEnabled then xpFrame._flow:SetEnabled(false) end
         xpFrame:Hide()
         return
     end
@@ -1137,6 +1140,9 @@ local function UpdateXP()
     end
 
     xpFrame:Show()
+    if xpFrame._flow and xpFrame._flow.SetEnabled then
+        xpFrame._flow:SetEnabled(mod._active == true)
+    end
     UpdateBarGlow(cur, max, questXP, rested)
     UpdateEmblemStats()
 end
@@ -1147,6 +1153,7 @@ local function UpdateRep()
     end
     local db = mod:GetDB()
     if not db.showRepBar then
+        if repFrame._flow and repFrame._flow.SetEnabled then repFrame._flow:SetEnabled(false) end
         repFrame:Hide()
         return
     end
@@ -1164,6 +1171,7 @@ local function UpdateRep()
         name, reaction, minV, maxV, val = _G.GetWatchedFactionInfo()
     end
     if not name then
+        if repFrame._flow and repFrame._flow.SetEnabled then repFrame._flow:SetEnabled(false) end
         repFrame:Hide()
         return
     end
@@ -1208,6 +1216,9 @@ local function UpdateRep()
         repRight:SetText(string_format("%s / %s |cff9aa6b8(%.1f%%)|r", FormatComma(cur), FormatComma(span), cur / span * 100))
     end
     repFrame:Show()
+    if repFrame._flow and repFrame._flow.SetEnabled then
+        repFrame._flow:SetEnabled(mod._active == true)
+    end
 end
 
 local function MakeBarFS(parent, justify)
@@ -1629,7 +1640,8 @@ function mod:OnEnable()
     end)
     if liveTicker then liveTicker:Cancel() end
     liveTicker = C_Timer.NewTicker(10, function()
-        if mod._active and xpFrame and xpFrame:IsShown() then
+        if mod._active and xpFrame and F.SafeIsShown(xpFrame)
+            and not (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) then
             UpdateXP()
         end
     end)

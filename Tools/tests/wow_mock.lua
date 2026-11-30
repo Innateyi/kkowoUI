@@ -31,6 +31,7 @@ local _timers = {}
 local _tickers = {}
 local _activeAnimGroups = {}
 local _mockHealPred = {}
+local _combatCVarCalls = {}
 local _cvars = {
     UnitNameFriendlyPlayerName = "0",
     nameplateShowFriends = "0",
@@ -494,12 +495,25 @@ function RegionProto:HookScript(name, fn)
 end
 function RegionProto:RegisterEvent(ev)
     self._events[ev] = true
+    if self._unitEvents then self._unitEvents[ev] = nil end
     _eventListeners[ev] = _eventListeners[ev] or {}
     _eventListeners[ev][self] = true
 end
-function RegionProto:RegisterUnitEvent(ev) self:RegisterEvent(ev) end
+function RegionProto:RegisterUnitEvent(ev, u1, u2)
+    self:RegisterEvent(ev)
+    self._unitEvents = self._unitEvents or {}
+    if u1 ~= nil or u2 ~= nil then
+        local set = {}
+        if u1 ~= nil then set[u1] = true end
+        if u2 ~= nil then set[u2] = true end
+        self._unitEvents[ev] = set
+    else
+        self._unitEvents[ev] = nil
+    end
+end
 function RegionProto:UnregisterEvent(ev)
     self._events[ev] = nil
+    if self._unitEvents then self._unitEvents[ev] = nil end
     if _eventListeners[ev] then _eventListeners[ev][self] = nil end
 end
 function RegionProto:UnregisterAllEvents()
@@ -507,6 +521,7 @@ function RegionProto:UnregisterAllEvents()
         if _eventListeners[ev] then _eventListeners[ev][self] = nil end
     end
     self._events = {}
+    self._unitEvents = nil
 end
 function RegionProto:IsEventRegistered(ev) return self._events[ev] == true end
 
@@ -713,8 +728,14 @@ function RegionProto:SetText(t)
 end
 function RegionProto:GetText() return self._text or "" end
 function RegionProto:SetFormattedText(fmt, ...) self._text = string.format(fmt, ...) end
-function RegionProto:SetTextColor() end
-function RegionProto:GetTextColor() return 1, 1, 1, 1 end
+function RegionProto:SetTextColor(r, g, b, a)
+    self._textColor = { r or 1, g or 1, b or 1, a or 1 }
+end
+function RegionProto:GetTextColor()
+    local c = self._textColor
+    if c then return c[1], c[2], c[3], c[4] end
+    return 1, 1, 1, 1
+end
 function RegionProto:SetShadowColor() end
 function RegionProto:SetShadowOffset() end
 function RegionProto:SetJustifyH() end
@@ -1423,6 +1444,9 @@ function PlaySoundFile() return true end
 function PlaySound() return true end
 function GetCVar(k) return _cvars[k] end
 function SetCVar(k, v)
+    if _inCombat then
+        _combatCVarCalls[#_combatCVarCalls + 1] = { key = k, value = tostring(v) }
+    end
     local old = _cvars[k]
     _cvars[k] = tostring(v)
     if _cvarEvents and old ~= _cvars[k] then
@@ -1731,6 +1755,13 @@ EllesmereUI = {
     _unlockRegisteredElements = {},
     _unlockModeListeners = {},
     _unlockSnapshots = {},
+    _numberFormatCallbacks = {},
+    _toggleCallsInCombat = 0,
+    RegisterNumberFormatCallback = function(fn)
+        if type(fn) == "function" then
+            EllesmereUI._numberFormatCallbacks[#EllesmereUI._numberFormatCallbacks + 1] = fn
+        end
+    end,
     MakeUnlockElement = function(spec)
         if type(spec) ~= "table" then return nil end
         local el = {}
@@ -1824,6 +1855,10 @@ EllesmereUI = {
         return true
     end,
     ToggleUnlockMode = function(self)
+        if InCombatLockdown() then
+            EllesmereUI._toggleCallsInCombat = (EllesmereUI._toggleCallsInCombat or 0) + 1
+            return false, "combat"
+        end
         if EllesmereUI._unlockActive then
             return EllesmereUI:ExitUnlockMode("save")
         else
@@ -1991,9 +2026,13 @@ function M.ResetScenario()
     _activeRolls = {}
     _mockHealPred = {}
     _protectedViolations = {}
+    _combatCVarCalls = {}
+    if EllesmereUI then EllesmereUI._toggleCallsInCombat = 0 end
 end
 function M.GetProtectedViolations() return _protectedViolations end
 function M.ClearProtectedViolations() _protectedViolations = {} end
+function M.GetCombatCVarCalls() return _combatCVarCalls end
+function M.ClearCombatCVarCalls() _combatCVarCalls = {} end
 function M.GetPrints() return _prints end
 function M.ClearPrints() _prints = {} end
 function M.GetWidgetsCalled() return _euiWidgetsCalled end
@@ -2057,11 +2096,15 @@ end
 function M.FireEvent(ev, ...)
     local listeners = _eventListeners[ev]
     if not listeners then return end
+    local arg1 = select(1, ...)
     local snap = {}
     for frame in pairs(listeners) do snap[#snap + 1] = frame end
     for _, frame in ipairs(snap) do
         if frame._events[ev] and frame._scripts.OnEvent then
-            frame._scripts.OnEvent(frame, ev, ...)
+            local uf = frame._unitEvents and frame._unitEvents[ev]
+            if (not uf) or (arg1 ~= nil and uf[arg1]) then
+                frame._scripts.OnEvent(frame, ev, ...)
+            end
         end
     end
 end

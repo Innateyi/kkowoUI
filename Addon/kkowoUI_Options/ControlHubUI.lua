@@ -337,6 +337,10 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         width = 110,
         tooltip = "切换 EUI 与本插件的布局拖动解锁（/kk unlock）。",
         onClick = function()
+            if _G.InCombatLockdown and _G.InCombatLockdown() then
+                F.Print("|cffe0a24b[kkowoUI]|r 战斗中无法切换界面自由拖动，请脱战后再试。")
+                return
+            end
             local EUI = _G.EllesmereUI
             if EUI and type(EUI.ToggleUnlockMode) == "function" then
                 pcall(EUI.ToggleUnlockMode, EUI)

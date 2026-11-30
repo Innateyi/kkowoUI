@@ -58,7 +58,7 @@ end)
 
 local function WakeTask(task)
     activeTasks[task] = true
-    if not driver:IsShown() then
+    if (not M.IsUnlockQuiet()) and not driver:IsShown() then
         driver:Show()
     end
 end
@@ -97,6 +97,7 @@ local function StopTextTickerIfIdle()
 end
 
 local function RunTextTicks()
+    if M.IsUnlockQuiet() then return end
     local now = GetTime()
     for key, task in pairs(textTickTasks) do
         local iv = task.interval or 0.10
@@ -189,6 +190,7 @@ function M.SetUnlockQuiet(active)
     if unlockQuiet == want then return end
     unlockQuiet = want
     if want then
+        if driver:IsShown() then driver:Hide() end
         for ag in pairs(loopAnimRegistry) do
             if ag and ag.Stop then pcall(ag.Stop, ag) end
         end
@@ -199,6 +201,9 @@ function M.SetUnlockQuiet(active)
             if flow then flow._active = false end
         end
     else
+        if next(activeTasks) ~= nil and not driver:IsShown() then
+            driver:Show()
+        end
         for flow in pairs(livingFlowRegistry) do
             if flow and type(flow.Refresh) == "function" then
                 pcall(flow.Refresh, flow, (flow._maskedRad and flow._maskedRad >= 0) and flow._maskedRad or nil)
@@ -401,7 +406,7 @@ local function ReanchorTrailClip(ctrl)
     local rev = ctrl._reverse
     if rev == nil and host.GetReverseFill then
         local ok, r = pcall(host.GetReverseFill, host)
-        rev = ok and r == true or false
+        rev = (ok and not F.IsSecret(r) and r == true) or false
     end
     clip:ClearAllPoints()
     if rev then
@@ -422,10 +427,7 @@ end
 
 function M.AttachHealthTrail(healthBar, opts)
     if not (healthBar and healthBar.GetStatusBarTexture) then return nil end
-    if healthBar.IsForbidden then
-        local okF, forb = pcall(healthBar.IsForbidden, healthBar)
-        if not okF or forb then return nil end
-    end
+    if F.IsForbiddenFrame(healthBar) then return nil end
     opts = opts or {}
     local existing = trailRegistry[healthBar]
     if existing then
@@ -792,7 +794,8 @@ function M.AttachEdgeSpark(statusBar, opts)
     end
 
     function ctrl:Pulse(strength)
-        if not (self._bloom and self._pulseAG and self._host:IsShown()) then return end
+        if M.IsUnlockQuiet() then return end
+        if not (self._bloom and self._pulseAG and F.SafeIsShown(self._host)) then return end
         local ba = self._bloomBaseA or 0
         if ba <= 0.01 then return end
         local peak = math_min(1.0, ba + 0.34 * (strength or 1.0))
@@ -1387,6 +1390,7 @@ end
 
 -- 5d2) 技能切换外圈柔和丝滑光波（克制高级质感：柔光缓扩 + 平滑淡出至 0，绝对零硬闪）
 function M.PlayOrbBurst(ringTex, flashTex, duration)
+    if M.IsUnlockQuiet() then return end
     local dur = duration or 0.38
     if ringTex and ringTex.CreateAnimationGroup then
         local ag, cache = GetSlot(ringTex, "orbBurst")
@@ -1553,6 +1557,7 @@ function M.SyncBarHitFlashMask(statusBar, maskHost, radius)
 end
 
 function M.TriggerBarHitFlash(statusBar, kind, opts)
+    if M.IsUnlockQuiet() then return false end
     if not (statusBar and statusBar.CreateTexture and statusBar.GetStatusBarTexture) then return false end
     local override = opts and opts.override
     if not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_hitFlash", override)) then
@@ -1696,7 +1701,7 @@ function M.TriggerBarHitFlash(statusBar, kind, opts)
             local rev = opts and opts.reverse
             if rev == nil and statusBar.GetReverseFill then
                 local okR, rVal = pcall(statusBar.GetReverseFill, statusBar)
-                rev = okR and rVal == true
+                rev = okR and (not F.IsSecret(rVal)) and rVal == true
             end
             local bandW = math_max(54, math_floor(w * 0.50))
             state.sweepTex:SetSize(bandW, h + 6)
@@ -2093,6 +2098,7 @@ function M.CancelBarArriveGlide(bar)
 end
 
 function M.PlayFrameArriveSlide(frame, opts)
+    if M.IsUnlockQuiet() then return false end
     if not (frame and frame.CreateAnimationGroup) then return false end
     local override = opts and opts.override
     if not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_targetArrive", override)) then
@@ -2135,6 +2141,7 @@ function M.PlayFrameArriveSlide(frame, opts)
 end
 
 function M.PlayBarArriveGlide(bar, cur, maxVal, trailCtrl, opts)
+    if M.IsUnlockQuiet() then return false end
     if not bar then return false end
     local override = opts and opts.override
     if not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_targetArrive", override)) then
@@ -2184,7 +2191,8 @@ function M.PlayBarArriveGlide(bar, cur, maxVal, trailCtrl, opts)
         st.timerCb = function()
             st.pending = false
             if st.gen ~= st.armedGen then return end
-            if not bar:IsVisible() then return end
+            local okV, vis = pcall(bar.IsVisible, bar)
+            if not (okV and not F.IsSecret(vis) and vis == true) then return end
             local snapGen = st.gen
             M.SetBarValue(bar, st.targetVal, {
                 fxKey = "fx_smoothMain",
@@ -2265,6 +2273,7 @@ end
 local auraSlotFeel = setmetatable({}, { __mode = "k" })
 
 function M.PlayAuraSlotSlideIn(slot, dx, dy, override)
+    if M.IsUnlockQuiet() then return false end
     if not (slot and slot.CreateAnimationGroup) then return false end
     if not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_auraFeel", override)) then
         return false
@@ -2336,7 +2345,8 @@ function M.SyncAuraSlotExpireGlow(slot, expiring, radius, override)
     st.active = true
     if st.pulseAG then
         M.RegisterLoopAnim(st.pulseAG, function()
-            return st.active == true and (not M.IsUnlockQuiet()) and slot:IsVisible() and ST.IsFXEnabled("fx_auraFeel", override)
+            local okV, vis = pcall(slot.IsVisible, slot)
+            return st.active == true and (not M.IsUnlockQuiet()) and okV and (not F.IsSecret(vis)) and vis == true and ST.IsFXEnabled("fx_auraFeel", override)
         end)
         if not st.pulseAG:IsPlaying() then st.pulseAG:Play() end
     end

@@ -330,8 +330,12 @@ local function ArmManaRegenOverlay()
     local wantDraw = mrState.active and mrState.isMana and mrState.sweepEnd ~= nil
         and (mrState.inWindow or mrState.mode == "ticks")
         and wing:IsVisible()
+        and not M.IsUnlockQuiet()
     if not wantDraw then
         ov:Hide()
+        if CH.coreFrame and CH.coreFrame._manaTopWing then
+            CH.coreFrame._manaTopWing:Hide()
+        end
         return
     end
     ApplyManaRegenSparkTint()
@@ -694,10 +698,16 @@ local function UpdateTargetOfTarget(instant)
     local tot = CH.topTargetFrame._totBar
     if not UnitExistsSafe("targettarget") then
         local wasShown = tot:IsShown()
+        local wasTargetingMe = tot._targetingMe == true
+        tot._targetingMe = false
+        tot._lastLockMe = nil
         tot._nameText:SetText("")
         tot:Hide()
         if wasShown and CH.UpdateTargetAuraWidth then
             CH.UpdateTargetAuraWidth(false)
+        end
+        if wasTargetingMe and CH.UpdateThreatAndManaGlow then
+            CH.UpdateThreatAndManaGlow()
         end
         return
     end
@@ -862,7 +872,7 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
 
     -- 「仅目标条」模式：目标姓名板临时压透明；其它模式/关闭目标条时立刻还原
     if CH.SyncTargetPlateVisibility then
-        local hidePlate = mod._active and CH.GetTargetBarVisible and CH.GetTargetBarVisible("target")
+        local hidePlate = mod._active and UnitExistsSafe("target") and CH.GetTargetBarVisible and CH.GetTargetBarVisible("target")
             and CH.IsTargetPlateHidden and CH.IsTargetPlateHidden("target")
         CH.SyncTargetPlateVisibility("target", hidePlate == true)
     end
@@ -1117,7 +1127,7 @@ SyncHiddenEUIFrames = function()
                 local mouseStillOn = false
                 if combatNow and not euiHiddenByUs[key] and fr.IsMouseEnabled then
                     local okM, en = pcall(fr.IsMouseEnabled, fr)
-                    if okM and en == true then mouseStillOn = true end
+                    if okM and not F.IsSecret(en) and en == true then mouseStillOn = true end
                 end
                 if not mouseStillOn then
                     EnsureEUIAlphaGuard(fr, key)
@@ -1150,7 +1160,7 @@ SyncHiddenEUIFrames = function()
                             local wasWatched = true
                             if _G.UnitWatchRegistered then
                                 local okW, reg = pcall(_G.UnitWatchRegistered, fr)
-                                if okW then wasWatched = (reg == true) end
+                                if okW and not F.IsSecret(reg) then wasWatched = (reg == true) end
                             end
                             if wasWatched then
                                 pcall(_G.UnregisterUnitWatch, fr)
@@ -1176,7 +1186,7 @@ SyncHiddenEUIFrames = function()
                     elseif key == "player" and not fr._euiVisDriver and fr.GetAttribute then
                         -- EUI 里停用玩家框时它没有 unit：这种情况绝不把空框体重新显示出来
                         local okU, u = pcall(fr.GetAttribute, fr, "unit")
-                        if okU and u ~= nil and fr.Show then pcall(fr.Show, fr) end
+                        if okU and type(u) ~= "nil" and not F.IsSecret(u) and fr.Show then pcall(fr.Show, fr) end
                     end
                 end
             end
@@ -2004,13 +2014,20 @@ function mod:OnEnable()
         if mod._active then
             if active then
                 if CH.swingTicker then CH.swingTicker:Hide() end
+                if mrState.timerAG and mrState.timerAG.Stop then pcall(mrState.timerAG.Stop, mrState.timerAG) end
+                ArmManaRegenOverlay()
+                mod:SetLowHealthPulse(false, true)
             else
                 local now = GetTime()
                 if CH.swingTicker and (swingState.mhEnd > now or swingState.ohEnd > now or swingState.rEnd > now or swingState.autoRepeat) then
                     CH.swingTicker:Show()
                 end
+                SyncManaRegenSpark()
+                if mod._wantLowHealthPulse then
+                    mod:SetLowHealthPulse(true)
+                end
             end
-            UpdateIdleFade(false)
+            UpdateIdleFade(active == true)
             UpdateOrbAmbientGlow()
             if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(true) end
             if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
@@ -2083,6 +2100,7 @@ function mod:OnEnable()
     self:RegisterUnitEvent("UNIT_HEAL_PREDICTION", "player", "target", OnHealPredEvent)
     self:RegisterUnitEvent("UNIT_ABSORB_AMOUNT_CHANGED", "player", "target", OnHealPredEvent)
     self:RegisterUnitEvent("UNIT_HEAL_ABSORB_AMOUNT_CHANGED", "player", "target", OnHealPredEvent)
+    local EUI = _G.EllesmereUI
     if not mod._numFmtHooked and EUI and type(EUI.RegisterNumberFormatCallback) == "function" then
         mod._numFmtHooked = true
         pcall(EUI.RegisterNumberFormatCallback, function()
@@ -2275,7 +2293,7 @@ function mod:OnEnable()
             swingState.mhStart, swingState.mhEnd, swingState.mhDur = now, now + dur, dur
             swingState.activeKind = "mh"
         end
-        if mod:GetDB().showUpperSwing ~= false and CH.coreFrame and CH.coreFrame:IsShown() then
+        if mod:GetDB().showUpperSwing ~= false and CH.coreFrame and CH.coreFrame:IsShown() and not M.IsUnlockQuiet() then
             CH.swingTicker:Show()
             SyncUpperSwingVisual()
         end
@@ -2410,11 +2428,20 @@ function mod:OnThemeChanged()
 end
 
 -- 供低血量预警模块触发血条微频警报脉冲
-function mod:SetLowHealthPulse(active)
+function mod:SetLowHealthPulse(active, suppressSave)
+    if not suppressSave then
+        self._wantLowHealthPulse = active == true
+    end
     if not (CH.coreFrame and CH.coreFrame._hpWing) then return end
     local ag = M.EnsurePulseAlpha(CH.coreFrame._hpWing._bar, 0.55, 1.0, 0.72)
     if not ag then return end
-    if active then
+    if not ag._kkLoopReg then
+        ag._kkLoopReg = true
+        M.RegisterLoopAnim(ag, function()
+            return mod._active == true and mod._wantLowHealthPulse == true and not M.IsUnlockQuiet()
+        end)
+    end
+    if active and not M.IsUnlockQuiet() then
         if not ag:IsPlaying() then ag:Play() end
     else
         if ag:IsPlaying() then ag:Stop() end

@@ -884,6 +884,7 @@ PaintCastFillColor = function()
 end
 
 local function SpawnGhostFeedback(kind)
+    if M.IsUnlockQuiet() then return end
     if not (overlay and ghostFrame) then return end
     local db = mod:GetDB()
     if (kind == "success" or kind == "channel_end") and db.finishFlash == false then return end
@@ -975,6 +976,8 @@ local function OnCastUpdate(self)
             if not F.UnitIsCasting("player", castState.isChannel) then
                 castState.active = false
                 self:SetScript("OnUpdate", nil)
+                M.UnregisterTextTick(CAST_TICK_KEY)
+                if overlay and overlay._flow then overlay._flow:SetEnabled(false) end
                 self:Hide()
                 return
             end
@@ -1361,6 +1364,12 @@ function mod:OnEnable()
             if not mod._active then return end
             if active then
                 ApplyHostMute(false)
+                M.UnregisterTextTick(CAST_TICK_KEY)
+                if ghostFrame then
+                    M.StopFrameAnims(ghostFrame)
+                    ghostFrame:Hide()
+                end
+                if overlay and overlay._flow then overlay._flow:SetEnabled(false) end
                 if overlay and castHostKind == "blizz" and not castState.active then
                     -- 解锁预览：显示一条静态示意条，方便在 EUI 解锁模式里拖动摆放
                     overlay:SetScript("OnUpdate", nil)
@@ -1378,7 +1387,12 @@ function mod:OnEnable()
                 ApplyHostMute(true)
                 if overlay and not castState.active then overlay:Hide() end
                 if castState.active and overlay then
-                    overlay:Show()
+                    if F.UnitIsCasting("player", castState.isChannel) then
+                        StartCast(castState.isChannel == true, castState.isEmpower == true)
+                    else
+                        castState.active = false
+                        overlay:Hide()
+                    end
                 end
             end
         end)
@@ -1459,8 +1473,10 @@ function mod:OnEnable()
             local stillCasting = F.UnitIsCasting("player") or F.UnitIsCasting("player", true)
             if not stillCasting then
                 castState.active = false
+                M.UnregisterTextTick(CAST_TICK_KEY)
                 if overlay then
                     overlay:SetScript("OnUpdate", nil)
+                    if overlay._flow then overlay._flow:SetEnabled(false) end
                     overlay:Hide()
                 end
             end
@@ -1525,6 +1541,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         type = "toggle",
         text = "去重施法图标",
         tooltip = "完整横条模式下，开启中球时隐藏左侧重复技能图标。",
+        disabled = function() return db.compactWithOrb == true end,
         getValue = function() return db.hideIconWhenOrb ~= false end,
         setValue = function(v) db.hideIconWhenOrb = v == true; RefreshOverlayChrome() end,
     }, {

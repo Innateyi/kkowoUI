@@ -1423,6 +1423,9 @@ local function CreateCard()
     card._pulseHost = pulseHost
     card._pulseEdges = pulseEdges
     card._pulseAG = pulseAG
+    if F.Motion and F.Motion.RegisterLoopAnim then
+        F.Motion.RegisterLoopAnim(pulseAG)
+    end
 
     -- 图标框（28×28 + 1px 暗框裁边）
     local iconBg = card:CreateTexture(nil, "ARTWORK", nil, 0)
@@ -1588,10 +1591,11 @@ local function PaintCardTone(card, tone, r, g, b, pulsing)
     else
         card._bar:SetStatusBarColor(r, g, b, 0.92)
     end
-    if prevTone and prevTone ~= tone and pulsing and F.Theme.PlayLuminousShimmer then
+    local quiet = (F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet()) == true
+    if prevTone and prevTone ~= tone and pulsing and not quiet and F.Theme.PlayLuminousShimmer then
         F.Theme.PlayLuminousShimmer(card)
     end
-    if pulsing then
+    if pulsing and not quiet then
         for _, ln in ipairs(card._pulseEdges) do
             ln:SetColorTexture(r, g, b, 0.95)
         end
@@ -1833,10 +1837,15 @@ RenderAll = function()
         end
 
         if wasHidden then
-            card:SetAlpha(0)
-            card:Show()
             card._fadeIn:Stop()
-            card._fadeIn:Play()
+            if F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet() then
+                card:SetAlpha(1)
+                card:Show()
+            else
+                card:SetAlpha(0)
+                card:Show()
+                card._fadeIn:Play()
+            end
         end
     end
 end
@@ -1953,6 +1962,7 @@ end
 
 function mod:ShowPreview(mode)
     if not self._active then return end
+    if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
     mode = mode or "expiring"
     DismissPreview()
     EnsureContainer()
@@ -2125,10 +2135,30 @@ function mod:OnEnable()
     scanGeneration = scanGeneration + 1
     EnsureContainer()
     SyncEventRegistration()
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_SoulstoneAlert", function(active)
+            if active then
+                DismissPreview()
+                StopTicker()
+                for _, c in ipairs(activeCards) do
+                    if c._pulseAG and c._pulseAG:IsPlaying() then c._pulseAG:Stop() end
+                    if c._fadeIn and c._fadeIn:IsPlaying() then c._fadeIn:Stop() end
+                    if c._pulseHost then c._pulseHost:SetAlpha(0); c._pulseHost:Hide() end
+                    c:SetAlpha(1)
+                end
+            elseif mod._active then
+                RenderAll()
+                if next(tracked) ~= nil then EnsureTicker() end
+            end
+        end)
+    end
     RenderAll()
 end
 
 function mod:OnDisable()
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_SoulstoneAlert", nil)
+    end
     scanGeneration = scanGeneration + 1
     SaveTrackedToCharDB()
     eventsBound = false

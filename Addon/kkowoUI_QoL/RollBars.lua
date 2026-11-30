@@ -47,12 +47,7 @@ local function SafeBool(v, fallback)
 end
 
 local function IsObjForbidden(obj)
-    if not obj then return true end
-    if obj.IsForbidden then
-        local ok, forb = pcall(obj.IsForbidden, obj)
-        if not ok or forb then return true end
-    end
-    return false
+    return F.IsForbiddenFrame(obj)
 end
 
 DisableContainerMouse = function(frame)
@@ -281,9 +276,12 @@ local function SkinOneEUILootRow(row, active)
         local iconTex = iconBtn.tex or iconBtn.icon or iconBtn.Icon
         if not iconTex and iconBtn.GetRegions then
             for _, reg in ipairs({ iconBtn:GetRegions() }) do
-                if reg and reg.GetObjectType and reg:GetObjectType() == "Texture" then
-                    iconTex = reg
-                    break
+                if reg and not IsObjForbidden(reg) and reg.GetObjectType then
+                    local okOT, ot = pcall(reg.GetObjectType, reg)
+                    if okOT and (not F.IsSecret(ot)) and ot == "Texture" then
+                        iconTex = reg
+                        break
+                    end
                 end
             end
         end
@@ -379,12 +377,9 @@ end
 
 local function HideOneNativeFrame(f)
     if IsObjForbidden(f) then return end
-    if f.IsShown then
-        local okS, shown = pcall(f.IsShown, f)
-        if okS and shown then
-            if pcall(f.Hide, f) then
-                hiddenNativeFrames[f] = true
-            end
+    if F.SafeIsShown(f) then
+        if pcall(f.Hide, f) then
+            hiddenNativeFrames[f] = true
         end
     end
 end
@@ -395,7 +390,7 @@ RestoreNativeRollFrames = function()
         if not IsObjForbidden(f) then
             if _G.InCombatLockdown and _G.InCombatLockdown() and f.IsProtected then
                 local okP, prot = pcall(f.IsProtected, f)
-                if okP and prot then
+                if okP and (not F.IsSecret(prot)) and prot == true then
                     pendingCombat = true
                 else
                     hiddenNativeFrames[f] = nil
@@ -438,11 +433,7 @@ HideNativeRollFrames = function()
             HideOneNativeFrame(f)
         end
     end
-    local hasOtherVisible = false
-    if bonus and bonus.IsShown then
-        local okB, bShown = pcall(bonus.IsShown, bonus)
-        hasOtherVisible = okB and bShown == true
-    end
+    local hasOtherVisible = bonus ~= nil and F.SafeIsShown(bonus)
     if c and type(c.rollFrames) == "table" then
         for _, rf in pairs(c.rollFrames) do
             if rf and rf ~= bonus and not IsObjForbidden(rf) then
@@ -457,9 +448,8 @@ HideNativeRollFrames = function()
                         end)
                     end
                     HideOneNativeFrame(rf)
-                elseif rf.IsShown then
-                    local okR, rShown = pcall(rf.IsShown, rf)
-                    if okR and rShown then hasOtherVisible = true end
+                elseif F.SafeIsShown(rf) then
+                    hasOtherVisible = true
                 end
             end
         end
@@ -497,6 +487,7 @@ end
 local function CloseBar(bar)
     if not bar then return end
     if bar._animIn then bar._animIn:Stop() end
+    if bar._flow and bar._flow.SetEnabled then bar._flow:SetEnabled(false) end
     bar:SetAlpha(1)
     SetBarMouseHoverOnly(bar, false)
     if GameTooltip and GameTooltip.IsOwned then
@@ -1127,7 +1118,8 @@ function mod:OnStartRoll(_, rollID, rollTime)
     LayoutRollButtons(bar, showDis)
     bar._checkAccum = 0
     SetBarMouseHoverOnly(bar, true)
-    if not existed and bar._animIn then
+    local quiet = (F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet()) == true
+    if not existed and bar._animIn and not quiet then
         bar._animIn:Stop()
         bar:SetAlpha(0)
         bar:Show()
@@ -1136,6 +1128,7 @@ function mod:OnStartRoll(_, rollID, rollTime)
         bar._animIn:Play()
         if F.Theme and F.Theme.PlayLuminousShimmer then F.Theme.PlayLuminousShimmer(bar) end
     else
+        if bar._animIn then bar._animIn:Stop() end
         bar:SetAlpha(1)
         bar:Show()
         LayoutBars()
@@ -1199,10 +1192,21 @@ function mod:ShowPreview()
     end
 end
 
+function mod:HidePreview()
+    CloseRollID(-1)
+end
+
 function mod:OnEnable()
     EnableEUILootRollsBridge()
     EnsureContainer()
     EnsureNativeHooks()
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_RollBars", function(active)
+            if active then
+                CloseRollID(-1)
+            end
+        end)
+    end
     self:RegisterEvent("START_LOOT_ROLL", self.OnStartRoll)
     self:RegisterEvent("CANCEL_LOOT_ROLL", self.OnCancelRoll)
     self:RegisterEvent("CANCEL_ALL_LOOT_ROLLS", function() self:OnCancelRoll(nil, nil) end)
@@ -1217,6 +1221,9 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_RollBars", nil)
+    end
     RestoreEUILootRollsBridge()
     self:OnCancelRoll(nil, nil)
     if F.Motion and F.Motion.UnregisterTextTick then

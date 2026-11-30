@@ -1141,6 +1141,13 @@ local function EnsurePanel()
             end
         end)
     end
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_MotionDemo", function(active)
+            if active and panel and panel:IsShown() then
+                CloseDemo()
+            end
+        end)
+    end
 
     panel = f
     SetDemoIntensity(demoIntensity)

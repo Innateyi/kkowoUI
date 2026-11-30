@@ -1173,9 +1173,20 @@ local function ResolveProcSchoolRGB(entry)
             return r, g, b
         end
     end
-    local col = entry and GetColor(entry.key)
-    if type(col) == "table" then return col[1], col[2], col[3] end
+    if entry and entry.key then
+        local r, g, b = GetColor(entry.key)
+        if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            return r, g, b
+        end
+    end
     return 1.00, 0.72, 0.28
+end
+
+local function StopFloatPool()
+    for _, slot in pairs(floatPool) do
+        if slot.ag then pcall(slot.ag.Stop, slot.ag) end
+        if slot.frame then pcall(slot.frame.Hide, slot.frame) end
+    end
 end
 
 local FLOAT_SCHOOL_RGB = {
@@ -1228,7 +1239,7 @@ local function PopProcFloatText(label, r, g, b, fmt, secretArg)
     slot.frame:ClearAllPoints()
     slot.frame:SetPoint("CENTER", _G.UIParent, "CENTER", anchorX, anchorY)
     slot.text:SetTextColor(r or 1, g or 0.72, b or 0.28, 1)
-    if fmt and secretArg ~= nil then
+    if fmt and type(secretArg) ~= "nil" then
         pcall(slot.text.SetFormattedText, slot.text, fmt, secretArg)
     else
         slot.text:SetText("✦ " .. tostring(label or ""))
@@ -2118,6 +2129,13 @@ function mod:OnEnable()
 
     self:RegisterUnitEvent("UNIT_AURA", "player", "target", QueueAuraScan)
     self:RegisterEvent("PLAYER_TARGET_CHANGED", QueueAuraScan)
+    local function OnTargetLifeChanged()
+        if not IsTargetAliveSafe() then
+            QueueAuraScan()
+        end
+    end
+    self:RegisterUnitEvent("UNIT_FLAGS", "target", OnTargetLifeChanged)
+    self:RegisterUnitEvent("UNIT_HEALTH", "target", OnTargetLifeChanged)
     self:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", function(_, _, spellID)
         local sid = F.PlainNumber(spellID, nil)
         if not sid then return end
@@ -2130,7 +2148,7 @@ function mod:OnEnable()
         if not (mod._active and mod:GetDB().fierySoloApprox == true) then return end
         local act = F.PlainString(action, nil)
         local sch = F.PlainNumber(school, nil)
-        if act == "WOUND" and sch == 4 and amount ~= nil and IsSoloNonFireWithFieryEnchant() then
+        if act == "WOUND" and sch == 4 and type(amount) ~= "nil" and IsSoloNonFireWithFieryEnchant() then
             PopProcFloatText("灼热武器", 1.00, 0.42, 0.16, "✦ 灼热武器 %s", amount)
         end
     end)
@@ -2202,6 +2220,7 @@ function mod:OnEnable()
                 if F.Motion and F.Motion.UnregisterTextTick then
                     F.Motion.UnregisterTextTick(WP_TICK_KEY)
                 end
+                StopFloatPool()
                 HideRows(procRows)
                 HideRows(enchRows)
                 if procAnchor then procAnchor:Show() end
@@ -2220,6 +2239,7 @@ function mod:OnDisable()
     if F.Mover and F.Mover.RegisterUnlockCallback then
         F.Mover.RegisterUnlockCallback("kkowoUI_WeaponProcs", nil)
     end
+    StopFloatPool()
     engineBuildToken = engineBuildToken + 1
     structuralToken = structuralToken + 1
     auraScanPending = false

@@ -78,18 +78,11 @@ end
 -- 2) 从 EUI 总控台启动子窗口，关闭（按 ESC 或点 X）后自动返回打开前的 EUI 页面
 -- ---------------------------------------------------------------------------
 local function IsSafeFrame(f)
-    if not f then return false end
-    if f.IsForbidden then
-        local ok, forb = pcall(f.IsForbidden, f)
-        if not ok or forb then return false end
-    end
-    return true
+    return not F.IsForbiddenFrame(f)
 end
 
 local function IsFrameShown(f)
-    if not (IsSafeFrame(f) and type(f.IsShown) == "function") then return false end
-    local ok, shown = pcall(f.IsShown, f)
-    return ok and shown == true
+    return F.SafeIsShown(f)
 end
 
 local function IsEUIMainShown()
@@ -100,7 +93,7 @@ local function IsEUIMainShown()
     end
     if type(EUI.IsShown) == "function" then
         local ok, shown = pcall(EUI.IsShown, EUI)
-        if ok then return shown == true end
+        if ok and not F.IsSecret(shown) then return shown == true end
     end
     return false
 end

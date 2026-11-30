@@ -45,12 +45,7 @@ local cachedTT = nil
 local dmHooked = false
 
 local function IsSafe(f)
-    if not f then return false end
-    if f.IsForbidden then
-        local ok, forb = pcall(f.IsForbidden, f)
-        if not ok or forb then return false end
-    end
-    return true
+    return not F.IsForbiddenFrame(f)
 end
 
 local function GetDMInternals()
@@ -366,7 +361,7 @@ local function HookBreakdownTooltip(tt)
             SkinBreakdownTooltip(self)
         end)
         tt:HookScript("OnSizeChanged", function(self)
-            if self:IsShown() then
+            if F.SafeIsShown(self) then
                 SkinBreakdownTooltip(self)
             end
         end)
@@ -382,7 +377,7 @@ local function FindDMTooltipFrame()
     for _, child in ipairs(children) do
         if IsSafe(child) and child._hdr and child._hdrText and child._combatMsg and child._bg then
             local okS, strata = pcall(child.GetFrameStrata, child)
-            if okS and strata == "TOOLTIP" then
+            if okS and (not F.IsSecret(strata)) and strata == "TOOLTIP" then
                 cachedTT = child
                 return child
             end
@@ -397,12 +392,22 @@ end
 -- 面板外壳圆角：行内圆角之外，窗口底/标题也会保留直角，实机看就是「没有圆角」。
 -- 对 surface.bg / header.bg 加同一套遮罩，并补细边。
 local shellSkinned = setmetatable({}, { __mode = "k" })
+local function UnskinWindowShell(f)
+    if not f then return end
+    if ST and ST.ApplyRoundedBorder then ST.ApplyRoundedBorder(f, 0) end
+    if ST and ST.ClearRoundedMask then ST.ClearRoundedMask(f) end
+    shellSkinned[f] = nil
+end
+
 local function SkinWindowShell(w)
     if type(w) ~= "table" then return end
     local surf = w.surface
     local f = w.frame or (surf and surf.bg and w) or (w.bg and w) or nil
-    if not f then return end
-    if not mod._active or mod:GetDB().roundMainBars == false then return end
+    if not (f and IsSafe(f)) then return end
+    if not mod._active or mod:GetDB().roundMainBars == false then
+        if shellSkinned[f] then UnskinWindowShell(f) end
+        return
+    end
     local rad = GetBarRadius()
     local bodyBg = (surf and surf.bg) or f._bg or f.bg or w._bg
     local headerBg = (surf and surf.header and surf.header.bg)
@@ -535,7 +540,7 @@ local function UpdateThreatDynamicGlass(f)
     local visCount = 0
     if type(f.rows) == "table" then
         for _, row in ipairs(f.rows) do
-            if type(row) == "table" and row.IsShown and row:IsShown() then
+            if type(row) == "table" and F.SafeIsShown(row) then
                 visCount = visCount + 1
                 if not firstRow then firstRow = row end
                 lastRow = row
@@ -546,7 +551,7 @@ local function UpdateThreatDynamicGlass(f)
         glass:Hide()
         return
     end
-    local topAnchor = (f.header and f.header.IsShown and f.header:IsShown()) and f.header or firstRow
+    local topAnchor = (f.header and F.SafeIsShown(f.header)) and f.header or firstRow
     glass:ClearAllPoints()
     glass:SetPoint("TOPLEFT", topAnchor, "TOPLEFT", -4, 4)
     glass:SetPoint("TOPRIGHT", topAnchor, "TOPRIGHT", 4, 4)
@@ -594,7 +599,7 @@ local function SkinThreatRow(f, row, rad, rec)
             row._kkSelfGlow = gl
         end
         if row._kkSelfGlow then
-            local own = (row._own == true) or (row.self.IsShown and row.self:IsShown() == true)
+            local own = (row._own == true) or F.SafeIsShown(row.self)
             row._kkSelfGlow:SetShown(own)
             if ST and ST.MaskTexture then ST.MaskTexture(row.fill, row._kkSelfGlow, rad) end
         end
@@ -605,7 +610,7 @@ local function SkinThreatRow(f, row, rad, rec)
             if mod._active then
                 UpdateThreatDynamicGlass(f)
                 if row._kkSelfGlow and row.self then
-                    row._kkSelfGlow:SetShown((row._own == true) or (row.self.IsShown and row.self:IsShown() == true))
+                    row._kkSelfGlow:SetShown((row._own == true) or F.SafeIsShown(row.self))
                 end
             end
         end)
@@ -692,7 +697,7 @@ function mod:OnEnable()
     local QueueThreatReskin = F.Debounce(0.08, function()
         if not mod._active then return end
         local threat = _G.EllesmereUIThreatMeterFrame
-        if threat and threat:IsShown() then SkinThreatWindow(threat) end
+        if threat and F.SafeIsShown(threat) then SkinThreatWindow(threat) end
     end)
     self:RegisterEvent("UNIT_THREAT_LIST_UPDATE", QueueThreatReskin)
     self:RegisterEvent("PLAYER_TARGET_CHANGED", QueueThreatReskin)
@@ -707,6 +712,9 @@ end
 
 function mod:OnDisable()
     UnskinThreatWindows()
+    for f in pairs(shellSkinned) do
+        UnskinWindowShell(f)
+    end
     for fillBar in pairs(allTrackedBars) do
         ApplyRoundedStatusBar(fillBar, false, 4, false)
     end

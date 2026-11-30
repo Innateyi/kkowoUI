@@ -173,14 +173,6 @@ local function ShowMountSwapToast(itemIDs, label)
         f._text = txt
         f:Hide()
         mountToastFrame = f
-        if F.Mover and F.Mover.RegisterUnlockCallback then
-            F.Mover.RegisterUnlockCallback("kkowoUI_MountToast", function(active)
-                if active and mountToastFrame then
-                    mountToastGen = mountToastGen + 1
-                    mountToastFrame:Hide()
-                end
-            end)
-        end
     end
     local shownIcons = 0
     for i = 1, 3 do
@@ -349,6 +341,14 @@ function mountMod:OnEnable()
         lastMountedState = nil
         if mountMod._active then mountMod:SyncMountGear() end
     end)
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_MountToast", function(active)
+            if active and mountToastFrame then
+                mountToastGen = mountToastGen + 1
+                mountToastFrame:Hide()
+            end
+        end)
+    end
     self:SyncMountGear()
 end
 
@@ -442,9 +442,9 @@ local function CountPlayerAmmo()
             numSlots = okN and F.PlainNumber(numSlots, 0) or 0
             for slot = 1, numSlots do
                 local okI, info = pcall(getInfo, bag, slot)
-                if okI and type(info) == "table" and info.itemID then
+                if okI and type(info) == "table" and not F.IsSecret(info) and F.PlainNumber(info.itemID, nil) then
                     local okC, _, _, _, _, _, classID = pcall(getItemInfoInstant, info.itemID)
-                    if okC and classID == 6 then
+                    if okC and F.PlainNumber(classID, nil) == 6 then
                         local cnt = F.PlainNumber(info.stackCount, 0) or 0
                         if cnt > 0 then total = total + cnt end
                     end
@@ -464,7 +464,7 @@ function ammoMod:CheckAmmo(force)
     -- 仅在装备了弓/枪时提示（避免 1 级无远程武器误报）
     if _G.GetInventoryItemID then
         local okR, rangedID = pcall(_G.GetInventoryItemID, "player", 18)
-        if not (okR and rangedID) then return total end
+        if not (okR and F.PlainNumber(rangedID, nil)) then return total end
     end
     local now = GetTime()
     local cd = F.PlainNumber(db.cooldownSec, 90) or 90

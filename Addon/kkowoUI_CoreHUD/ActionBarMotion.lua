@@ -101,12 +101,7 @@ local CDM_ROOT_NAMES = {
 }
 
 local function IsSafe(f)
-    if not f then return false end
-    if f.IsForbidden then
-        local ok, forb = pcall(f.IsForbidden, f)
-        if not ok or forb then return false end
-    end
-    return true
+    return not F.IsForbiddenFrame(f)
 end
 
 -- 记录我们隐藏过的 EUI 方形边框（PP 像素边框 / _bdBorderData 背板边框），停用时逐个还原，
@@ -124,7 +119,7 @@ local function HideEUIBorder(frame)
             local wasShown = true
             if b and b.IsShown then
                 local okS, s = pcall(b.IsShown, b)
-                wasShown = not okS or s == true
+                wasShown = (not okS) or F.IsSecret(s) or s == true
             end
             if wasShown then ppHiddenBorders[frame] = true end
         end
@@ -136,7 +131,7 @@ local function HideEUIBorder(frame)
             local wasShown = true
             if bd.IsShown then
                 local okS, s = pcall(bd.IsShown, bd)
-                wasShown = not okS or s == true
+                wasShown = (not okS) or F.IsSecret(s) or s == true
             end
             if wasShown then bdHiddenBorders[frame] = true end
         end
@@ -181,7 +176,9 @@ local function GetCDMFrameContext(btn)
 end
 
 local function IsTextureObj(obj)
-    return IsSafe(obj) and obj.GetObjectType ~= nil and obj:GetObjectType() == "Texture"
+    if not (IsSafe(obj) and obj.GetObjectType ~= nil) then return false end
+    local ok, t = pcall(obj.GetObjectType, obj)
+    return ok and not F.IsSecret(t) and t == "Texture"
 end
 
 local function FindButtonIcon(btn)
@@ -315,9 +312,9 @@ local function ButtonHasVisibleAction(btn)
         if ok and not F.IsSecret(has) then return has == true end
     end
     local icon = FindButtonIcon(btn)
-    if not (icon and icon:IsShown()) then return false end
+    if not (icon and F.SafeIsShown(icon)) then return false end
     local okT, tex = pcall(icon.GetTexture, icon)
-    return okT and tex ~= nil
+    return okT and type(tex) ~= "nil"
 end
 
 local function EnsureFlashOverlay(btn)

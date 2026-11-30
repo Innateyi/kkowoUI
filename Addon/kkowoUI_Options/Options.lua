@@ -73,14 +73,10 @@ local function WrapChildSlot(cfg, mod, enableSlot, modOffTip)
         if type(origDisabled) == "function" then return origDisabled() == true end
         return origDisabled == true
     end
-    if origDisabledTip ~= nil then
-        copy.disabledTooltip = function()
-            if not mod:IsEnabled() then return modOffTip end
-            if type(origDisabledTip) == "function" then return origDisabledTip() end
-            return origDisabledTip
-        end
-    else
-        copy.disabledTooltip = modOffTip
+    copy.disabledTooltip = function()
+        if not mod:IsEnabled() then return modOffTip end
+        if type(origDisabledTip) == "function" then return origDisabledTip() end
+        return origDisabledTip
     end
     copy.rawTooltip = true
     return copy
@@ -551,6 +547,10 @@ function UI.HandleSlash(msg)
         local kb = F.EnsureKeybindBoardLoaded and F.EnsureKeybindBoardLoaded() or F.Modules.Get("keybindBoard")
         if kb and kb.ToggleBoard then kb:ToggleBoard() end
     elseif cmd == "unlock" then
+        if _G.InCombatLockdown and _G.InCombatLockdown() then
+            F.Print("|cffe0a24b[kkowoUI]|r 战斗中无法切换界面自由拖动，请脱战后再试。")
+            return
+        end
         local EUI = _G.EllesmereUI
         if EUI and EUI.ToggleUnlockMode then
             pcall(EUI.ToggleUnlockMode, EUI)
