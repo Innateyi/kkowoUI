@@ -788,10 +788,51 @@ do
     local mutedSoundIDs = {}
     local staleMuteSwept = false
 
+    -- 客户端的静音是「计数式」的：Mute 加 1、Unmute 减 1，而且计数跨 /reload 保留。
+    -- 之前每次登录/重载都会再 Mute 一遍（或残留上一层计数），只解一次静音根本压不回 0，
+    -- 表现就是「静音攻击喊」开关关掉了、角色还是不出声。这里统一解到 0 再多解几层（客户端
+    -- 在 0 处会直接忽略多余的 Unmute），确保开关一旦关闭就一定能听到原声。
+    local UNMUTE_PASSES = 8
+    local function HardUnmute(unmuteFn, id)
+        if type(unmuteFn) ~= "function" then return end
+        for _ = 1, UNMUTE_PASSES do pcall(unmuteFn, id) end
+    end
+
+    -- 文件级静音之外再加一层「表情音效」总闸：角色挥砍/射箭的「啊/哈」属于角色发声
+    -- （emote/vocalization）通道，MuteSoundFile 在部分客户端对这类声道不生效，而且静音计数
+    -- 会跨会话残留，导致开关看着像坏的。这里改由 Sound_EnableEmoteSounds 直接关掉发声，
+    -- 关闭开关时原值还原，不残留任何状态。
+    local function ApplyEmoteSoundSuppression(db, on)
+        local getCvar = _G.GetCVar
+        if type(getCvar) ~= "function" or type(_G.SetCVar) ~= "function" then return end
+        local value
+        if on then
+            if db.emoteSoundsBackup == nil then
+                db.emoteSoundsBackup = F.PlainString(getCvar("Sound_EnableEmoteSounds"), nil) or "1"
+            end
+            value = "0"
+        elseif db.emoteSoundsBackup ~= nil then
+            value = db.emoteSoundsBackup
+            db.emoteSoundsBackup = nil
+        end
+        if value then
+            -- 战斗内不直接写 CVar（12.x 战斗锁期间 SetCVar 会被记为污染），统一脱战补跑。
+            F.RunOutOfCombat("combatSoundMute", function()
+                if type(_G.SetCVar) == "function" then
+                    pcall(_G.SetCVar, "Sound_EnableEmoteSounds", value)
+                end
+            end)
+        end
+    end
+
     windowPolish.ApplyCombatSoundMute = function()
         local muteFn, unmuteFn = _G.MuteSoundFile, _G.UnmuteSoundFile
-        if type(muteFn) ~= "function" then return end
         local db = mod:GetDB()
+        if type(muteFn) ~= "function" then
+            -- 没有文件级静音 API 时，至少把角色发声总闸跟着开关走/还原。
+            ApplyEmoteSoundSuppression(db, mod._active and db.muteAttackGrunts ~= false)
+            return
+        end
         local want = {}
         if mod._active and db.muteAttackGrunts ~= false then
             local raceFile = nil
@@ -810,6 +851,12 @@ do
                         for i = 1, #sub do want[sub[i]] = true end
                     end
                 end
+            else
+                -- 自定义种族/UnitRace 读不到（或返回机密值）时退化为全种族全性别，
+                -- 宁可多静音几组 PlayerExertions，也别让开关看起来完全没反应。
+                for _, list in pairs(ATTACK_GRUNT_IDS) do
+                    for i = 1, #list do want[list[i]] = true end
+                end
             end
         end
         if mod._active and db.muteBowPullback == true then
@@ -817,40 +864,40 @@ do
         end
         -- 静音会跨 /reload（以及换角色）保留，但本表每次重载都是空的：
         -- 本会话第一次执行时，若上次会话静音过，就把这次不需要的 ID 全部解除一遍（如换了不同种族的角色）
-        if not staleMuteSwept and type(unmuteFn) == "function" then
+        if not staleMuteSwept then
             staleMuteSwept = true
             -- 旧版列表里多带的三个零售 ID 不再使用，若上一会话被静音过则还原。
             for _, oldID in ipairs({ 567678, 567679, 567683 }) do
-                pcall(unmuteFn, oldID)
+                HardUnmute(unmuteFn, oldID)
             end
             -- 拉弓声只有 3 个固定 ID：开关关闭时无条件还原一次，避免上次会话
             -- 静音后 db.soundMuteApplied 没来得及存盘（崩溃/强退）导致永久静音。
             for i = 1, #BOW_PULLBACK_IDS do
                 local id = BOW_PULLBACK_IDS[i]
-                if not want[id] then pcall(unmuteFn, id) end
+                if not want[id] then HardUnmute(unmuteFn, id) end
             end
             if db.soundMuteApplied then
                 for _, list in pairs(ATTACK_GRUNT_IDS) do
                     for i = 1, #list do
-                        if not want[list[i]] then pcall(unmuteFn, list[i]) end
+                        if not want[list[i]] then HardUnmute(unmuteFn, list[i]) end
                     end
                 end
             end
         end
-        if type(unmuteFn) == "function" then
-            for id in pairs(mutedSoundIDs) do
-                if not want[id] then
-                    pcall(unmuteFn, id)
-                    mutedSoundIDs[id] = nil
-                end
+        for id in pairs(mutedSoundIDs) do
+            if not want[id] then
+                HardUnmute(unmuteFn, id)
+                mutedSoundIDs[id] = nil
             end
         end
+        -- 总闸跟着开关走，而不是跟着 ID 解析结果走：自定义种族解析不到 ID 时也照样生效。
+        ApplyEmoteSoundSuppression(db, mod._active and db.muteAttackGrunts ~= false)
         for id in pairs(want) do
             if not mutedSoundIDs[id] then
-                -- 先 Unmute 再 Mute：客户端对静音是计数式的，且上一会话残留的
-                -- 静音状态不会因为 /reload 清零。先归一再静音，确保一次开关
-                -- 就能真正把 567675/567676/567677 这三个拉弓吱嘎声压掉。
-                if type(unmuteFn) == "function" then pcall(unmuteFn, id) end
+                -- 先 Unmute 到底再 Mute：客户端对静音是计数式的，且上一会话残留的
+                -- 静音状态不会因为 /reload 清零。归一后再 Mute，确保一次开关
+                -- 就能真正把这些发声压掉，也保证关闭时一层就能放回来。
+                HardUnmute(unmuteFn, id)
                 pcall(muteFn, id)
                 mutedSoundIDs[id] = true
             end

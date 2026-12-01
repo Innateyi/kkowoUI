@@ -1191,11 +1191,31 @@ local function SkinOneMirrorTimer(timerFrame, timerType)
         end
     end
     if txt and ST.ApplyText then
-        ST.ApplyText(txt, 11, 0.98, 0.99, 1.00, 1)
-        if txt.ClearAllPoints then
-            txt:ClearAllPoints()
-            txt:SetPoint("CENTER", sb, "CENTER", 0, 0)
+        -- EUI 的「计时条换肤」会在状态条里另建一个居中标签，并把自己那份原生文字设成透明。
+        -- 两套标签同时在场时，「呼吸」和剩余秒数就会叠在同一处（文字重合）。
+        -- kkowoUI 接管这条呼吸条时只保留一份原生文字：位置沿用暴雪原生锚点
+        -- （绝不强行居中），并隐藏 EUI 的后挂标签。
+        local euiDB = _G.EllesmereUIDB
+        local euiTimerSkin = (type(euiDB) == "table" and euiDB.reskinTimerBars == true) or false
+        local hidDuplicate = false
+        if euiTimerSkin and sb.GetChildren then
+            for _, child in ipairs({ sb:GetChildren() }) do
+                if child and child.GetRegions then
+                    for _, reg in ipairs({ child:GetRegions() }) do
+                        if reg ~= txt and reg.GetObjectType and reg:GetObjectType() == "FontString" then
+                            pcall(reg.SetAlpha, reg, 0)
+                            hidDuplicate = true
+                        end
+                    end
+                end
+            end
         end
+        -- 只有确认藏掉了重复标签、或根本没开 EUI 计时条换肤时才恢复原生文字可见；
+        -- 否则保持原状，绝不制造第二份文字。
+        if txt.SetAlpha and (hidDuplicate or not euiTimerSkin) then
+            pcall(txt.SetAlpha, txt, 1)
+        end
+        ST.ApplyText(txt, 11, 0.98, 0.99, 1.00, 1)
     end
 end
 

@@ -1303,7 +1303,7 @@ local function PopProcFloatText(label, r, g, b, fmt, secretArg)
     if fmt and type(secretArg) ~= "nil" then
         pcall(slot.text.SetFormattedText, slot.text, fmt, secretArg)
     else
-        slot.text:SetText("✦ " .. tostring(label or ""))
+        slot.text:SetText(tostring(label or ""))
     end
     slot.ag:Stop()
     slot.frame:SetAlpha(1)
@@ -2075,7 +2075,7 @@ local function CLEUFloatDamage(e, amount, critical, missed)
     if n and n > 0 then
         local txt = F.FormatShortNumber(n) or tostring(math_floor(n))
         if CLEUIsCrit(critical) then txt = txt .. " 暴击" end
-        PopProcFloatText(e.label, r, g, b, "✦ " .. e.label .. " %s", txt)
+        PopProcFloatText(e.label, r, g, b, e.label .. " %s", txt)
     else
         PopProcFloatText(e.label, r, g, b)
     end
@@ -2095,7 +2095,7 @@ local function CLEUFloatDetonation(d, amount, critical)
         local txt = F.FormatShortNumber(n) or tostring(math_floor(n))
         if CLEUIsCrit(critical) then txt = txt .. " 暴击" end
         local label = d.label or "暗影引爆"
-        PopProcFloatText(label, r, g, b, "✦ " .. label .. " %s", txt)
+        PopProcFloatText(label, r, g, b, label .. " %s", txt)
     else
         PopProcFloatText(d.label or "暗影引爆", r, g, b)
     end
@@ -2830,7 +2830,7 @@ function mod:OnEnable()
         -- amount 在 12.x 战斗中可能是机密值：先过 PlainNumber，绝不把原值塞进 string.format
         local amt = F.PlainNumber(amount, nil)
         if act == "WOUND" and sch == 4 and amt and IsSoloNonFireWithFieryEnchant() then
-            PopProcFloatText("灼热武器", 1.00, 0.42, 0.16, "✦ 灼热武器 %s", amt)
+            PopProcFloatText("灼热武器", 1.00, 0.42, 0.16, "灼热武器 %s", amt)
         end
     end)
     self:RegisterEvent("SPELL_DATA_LOAD_RESULT", function(_, _, spellID, success)

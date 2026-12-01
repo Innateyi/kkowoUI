@@ -2301,11 +2301,20 @@ do
             end
         end
         if lfs and lfs.GetTop and rfs.ClearAllPoints and rfs.SetPoint then
+            -- 12.1：GetTop 在受污染提示里会返回机密数值，直接相减会抛
+            -- 「attempt to perform arithmetic on a secret number」并被 BugSack 记为插件报错。
+            -- 机密时退回「相对左列同行 + 面板宽度」的纯相对锚定，绝不参与机密数值运算。
             local okTop, top = pcall(lfs.GetTop, lfs)
             local okTT, ttop = pcall(tip.GetTop, tip)
-            if okTop and okTT and top and ttop then
+            top = okTop and F.PlainNumber(top, nil) or nil
+            ttop = okTT and F.PlainNumber(ttop, nil) or nil
+            if top and ttop then
                 pcall(rfs.ClearAllPoints, rfs)
                 pcall(rfs.SetPoint, rfs, "TOPRIGHT", tip, "TOPRIGHT", -pad, top - ttop)
+                if rfs.SetJustifyH then pcall(rfs.SetJustifyH, rfs, "RIGHT") end
+            elseif tw > 0 then
+                pcall(rfs.ClearAllPoints, rfs)
+                pcall(rfs.SetPoint, rfs, "TOPRIGHT", lfs, "TOPRIGHT", tw - pad * 2 - lw, 0)
                 if rfs.SetJustifyH then pcall(rfs.SetJustifyH, rfs, "RIGHT") end
             end
         end

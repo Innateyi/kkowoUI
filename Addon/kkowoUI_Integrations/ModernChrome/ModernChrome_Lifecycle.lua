@@ -653,7 +653,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
         _, h = W:DualRow(parent, y, {
             type = "toggle",
             text = "静音攻击喊",
-            tooltip = "屏蔽角色射箭与挥砍时的喊声，不影响技能与首领语音。",
+            tooltip = "屏蔽角色射箭与挥砍时的喊声，不影响技能与首领语音；同时会关闭「表情音效」（/大笑 等角色发声），关闭开关即原样还原。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,
             getValue = function() return db.muteAttackGrunts ~= false end,

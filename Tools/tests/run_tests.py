@@ -5410,6 +5410,53 @@ def run_all():
 
     check('回归-18：Scales 长右值排版不越界（#1）', t_scales_right_value_layout)
 
+    # 回归-18b：12.1 机密 GetTop —— 提示框行坐标可能是 secret，绝不能再参与减法
+    def t_scales_secret_top_fallback():
+        pre = r'''
+            local tip = GameTooltip
+            tip._n, tip._w = 0, 300
+            function tip:NumLines() return self._n end
+            function tip:GetWidth() return self._w end
+            function tip:SetWidth(w) self._w = w end
+            function tip:GetTop() return 1000 end
+            for i = 1, 4 do
+                tip:CreateFontString("GameTooltipTextLeft" .. i)
+                tip:CreateFontString("GameTooltipTextRight" .. i)
+            end
+        '''
+        l_env, m_env, _ = _boot_fresh(pre_setup_lua=pre)
+        l_env.globals()['_tip_secret_top'] = m_env.NewSecret('tip_line_top')
+        res = l_env.execute(r'''
+            local tip = GameTooltip
+            local media = "Interface\\AddOns\\Scales\\Media\\Logo:14|t"
+            local l1 = _G.GameTooltipTextLeft1
+            local r1 = _G.GameTooltipTextRight1
+            tip._n = 1
+            l1:SetText("|T" .. media .. " Scales")
+            r1:SetText("+12.5%")
+            -- 模拟 12.1：行坐标被机密化（真实报错现场 top=<secret number>）
+            l1.GetTop = function() return _G.__tip_secret_top end
+            local ok, err = pcall(function()
+                tip:AddDoubleLine("|T" .. media .. " Scales", "+12.5%")
+            end)
+            local pts = r1._points or {}
+            local pt = pts[#pts]
+            return {
+                ok = ok and true or false,
+                err = tostring(err),
+                point = pt and pt[1] or "",
+                relToLeft = (pt and pt[2] == l1) or false,
+                text = r1:GetText(),
+            }
+        ''')
+        assert res['ok'] is True, f'机密 GetTop 仍然抛错（BugSack 现场未修复）: {res["err"]}'
+        assert str(res['point']) == 'TOPRIGHT' and res['relToLeft'] is True, \
+            f'机密 GetTop 时未退回「相对左列同行」锚定: {res}'
+        assert '+12.5%' in str(res['text']), f'机密 GetTop 分支把右值改坏了: {res["text"]!r}'
+        return '机密 GetTop 不参与算术、无报错，右值退回相对左列同行右对齐'
+
+    check('回归-18b：Scales 机密 GetTop 不参与减法（BugSack 报错修复）', t_scales_secret_top_fallback)
+
     # 回归-19：RollBars 已退役，EUI lootRolls 原生按钮不再被自建按钮矩阵接管
     def t_rollbars_real_button_clicks():
         l_env, m_env, _ = _boot_fresh()

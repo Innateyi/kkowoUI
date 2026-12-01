@@ -3708,6 +3708,144 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-50：静音拉弓声 ID 与先解静音', test_50_bow_pullback_mute_ids_and_unmute_first)
 
+    # 51. 「静音攻击喊」关闭无效：客户端静音是计数式的，一次 Unmute 抵不过跨 /reload 的残留层数
+    def test_51_attack_grunt_mute_off_releases_counter():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            _G.UnitRace = function() return "Human", "Human", 1 end
+            _G.UnitSex = function() return 2 end
+            local depth = {}
+            _G.MuteSoundFile = function(id) depth[id] = (depth[id] or 0) + 1 end
+            _G.UnmuteSoundFile = function(id)
+                local d = depth[id] or 0
+                if d > 0 then depth[id] = d - 1 end
+            end
+            local cv = { Sound_EnableEmoteSounds = "1" }
+            _G.GetCVar = function(k) return cv[k] end
+            _G.SetCVar = function(k, v) cv[k] = tostring(v) end
+            local function sumDepth()
+                local s = 0
+                for _, v in pairs(depth) do s = s + v end
+                return s
+            end
+            local mc = kkowoUI.Modules.Get("modernChrome")
+            local db = mc:GetDB()
+            mc._active = true
+            db.muteAttackGrunts = true
+            db.muteBowPullback = false
+            db.soundMuteApplied = true
+            db.emoteSoundsBackup = nil
+            kkowoUI._MC.windowPolish.ApplyCombatSoundMute()
+            local afterOn = sumDepth()
+            local cvarOn = cv.Sound_EnableEmoteSounds
+            local backupOn = db.emoteSoundsBackup
+            -- 模拟前几次 /reload 累计下来的静音层数（旧版只解一次，永远解不干净）
+            for k in pairs(depth) do depth[k] = depth[k] + 4 end
+            local stuck = sumDepth()
+            db.muteAttackGrunts = false
+            kkowoUI._MC.windowPolish.ApplyCombatSoundMute()
+            local afterOff = sumDepth()
+            local cvarOff = cv.Sound_EnableEmoteSounds
+            local backupOff = db.emoteSoundsBackup
+            -- 用户原本就把「表情音效」关着：还原时必须还原成 0，不能被硬开成 1
+            cv.Sound_EnableEmoteSounds = "0"
+            db.muteAttackGrunts = true
+            kkowoUI._MC.windowPolish.ApplyCombatSoundMute()
+            db.muteAttackGrunts = false
+            kkowoUI._MC.windowPolish.ApplyCombatSoundMute()
+            local cvarUserOff = cv.Sound_EnableEmoteSounds
+            return {
+                afterOn = afterOn, stuck = stuck, afterOff = afterOff,
+                cvarOn = cvarOn, backupOn = backupOn,
+                cvarOff = cvarOff, backupOff = backupOff == nil and true or false,
+                cvarUserOff = cvarUserOff,
+            }
+        end)()''')
+        assert res['afterOn'] > 0, f'开启「静音攻击喊」后没有执行静音: {res}'
+        assert res['stuck'] > res['afterOn'], f'计数模拟失败: {res}'
+        assert res['afterOff'] == 0, f'关闭开关后静音层数没有归零（按钮无效）: {res}'
+        assert str(res['cvarOn']) == '0' and str(res['backupOn']) == '1', f'角色发声总闸未关闭/未记录原值: {res}'
+        assert str(res['cvarOff']) == '1' and res['backupOff'] is True, f'关闭开关后「表情音效」未还原: {res}'
+        assert str(res['cvarUserOff']) == '0', f'用户原本关着的「表情音效」被硬开成 1: {res}'
+        return f'计数式静音：开启 {res["afterOn"]} 层、残留 {res["stuck"]} 层，关闭后归零 0 层 + 表情音效原值还原'
+
+    check('审计回归-51：关闭「静音攻击喊」解干净计数残留', test_51_attack_grunt_mute_off_releases_counter)
+
+    # 52. 「呼吸」条文字重合：EUI 计时条换肤的后挂标签 + 原生文字只能留一份
+    def test_52_breath_bar_single_text():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local mt = CreateFrame("Frame", "MirrorTimer1", UIParent)
+            mt:SetSize(200, 20)
+            mt.StatusBar = CreateFrame("StatusBar", "MirrorTimer1StatusBar", mt)
+            mt.StatusBar:SetAllPoints(mt)
+            mt.StatusBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+            mt.Text = mt:CreateFontString("MirrorTimer1Text", "OVERLAY")
+            mt.Text:SetText("呼吸")
+            mt.Text:SetPoint("BOTTOM", mt, "BOTTOM", 0, 2)
+            mt.timer = "BREATH"
+            mt:Show()
+            -- 模拟 EUI 计时条换肤：在状态条里另建一个居中标签
+            local host = CreateFrame("Frame", nil, mt.StatusBar)
+            local euiLabel = host:CreateFontString(nil, "OVERLAY")
+            euiLabel:SetText("呼吸")
+            euiLabel:SetPoint("CENTER", mt.StatusBar, "CENTER", 0, 0)
+            EllesmereUIDB = EllesmereUIDB or {}
+            EllesmereUIDB.reskinTimerBars = true
+            kkowoUI._MC.SkinMirrorTimers()
+            local nativeCentered = false
+            for _, p in ipairs(mt.Text._points or {}) do
+                if p[1] == "CENTER" then nativeCentered = true end
+            end
+            return {
+                dupAlpha = euiLabel:GetAlpha(),
+                nativeAlpha = mt.Text:GetAlpha(),
+                nativeCentered = nativeCentered,
+                nativeText = mt.Text:GetText(),
+            }
+        end)()''')
+        assert float(res['dupAlpha']) == 0, f'EUI 后挂标签未隐藏，呼吸与剩余秒数会叠字: {res}'
+        assert float(res['nativeAlpha']) == 1, f'原生呼吸文字被 EUI 的透明设置留着，文字不可见: {res}'
+        assert res['nativeCentered'] is False, f'原生呼吸文字仍被强行居中，压到剩余秒数: {res}'
+        assert str(res['nativeText']) == '呼吸', f'呼吸文字内容被改坏: {res["nativeText"]!r}'
+        return '呼吸条只保留一份原生文字：EUI 后挂标签隐藏、原生文字可见且沿用原锚点'
+
+    check('审计回归-52：呼吸条文字不再重合', test_52_breath_bar_single_text)
+
+    # 53. 触发特效飘字方块乱码：字体缺 ✦ 等非 GB2312 字形
+    def test_53_proc_float_text_without_tofu_glyph():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local wp = kkowoUI.Modules.Get("weaponProcs")
+            wp._active = true
+            wp:GetDB().procTextEnabled = true
+            local function lastText()
+                local best
+                for _, f in ipairs({ UIParent:GetChildren() }) do
+                    if f.GetWidth and f:GetWidth() == 280 and f.GetHeight and f:GetHeight() == 26 then
+                        for _, reg in ipairs({ f:GetRegions() }) do
+                            if reg.GetObjectType and reg:GetObjectType() == "FontString" then
+                                best = reg:GetText()
+                            end
+                        end
+                    end
+                end
+                return best
+            end
+            wp.PopProcFloatText("快速射击", 0.2, 0.6, 1.0)
+            local plain = lastText()
+            wp.PopProcFloatText("灼热武器", 1.0, 0.42, 0.16, "灼热武器 %s", "42")
+            local withNum = lastText()
+            return { plain = plain, withNum = withNum }
+        end)()''')
+        assert str(res['plain']) == '快速射击', f'特效飘字仍带字体没有的字形前缀: {res["plain"]!r}'
+        assert str(res['withNum']) == '灼热武器 42', f'附魔飘字格式异常: {res["withNum"]!r}'
+        src = (ADDON_BASE / 'kkowoUI_ClassPack' / 'WeaponProcs.lua').read_text(encoding='utf-8')
+        assert '\u2726' not in src, 'WeaponProcs.lua 仍残留 ✦（U+2726），伤害字体/HarmonyOS 都会渲染成方块'
+        return '特效/附魔/攻击飘字不再使用 ✦，纯文字 + 学派色渲染'
+
+    check('审计回归-53：触发特效飘字不再出方块', test_53_proc_float_text_without_tofu_glyph)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 
