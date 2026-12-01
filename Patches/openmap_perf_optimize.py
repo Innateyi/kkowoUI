@@ -489,7 +489,7 @@ if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     chk = '--check' in sys.argv
-    args = [a for a in sys.argv[1:] if a != '--check']
+    args = [a for a in sys.argv[1:] if a not in ('--check', '--apply')]
     if not chk and wow_running():
         print('[openmap_perf_optimize] GAME_RUNNING: 魔兽世界正在运行，请完全退出游戏后再打补丁。')
         sys.exit(2)
