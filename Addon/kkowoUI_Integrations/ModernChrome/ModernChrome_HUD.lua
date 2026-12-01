@@ -1649,7 +1649,7 @@ end
 
 ----------------------------------------------------------------------
 --  7c) EUI 掷点条（EllesmereUILootRolls）轻量圆角与材质统一
---      • 绝不篡改 EUI lootRolls.enabled；仅在 EUI 掷点条存在时按当前圆角与条材质美化
+--      • 按面板开关同步 EUI lootRolls.enabled；仅在 EUI 掷点条存在时按当前圆角与条材质美化
 --      • 停用 ModernChrome 或圆角设为 0 时无损还原原生材质与边框
 ----------------------------------------------------------------------
 local euiLootSkinned = setmetatable({}, { __mode = "k" })
@@ -1662,7 +1662,8 @@ local euiLootLRSamplesHooked = false
 -- EUI 的掷点列表默认关闭（EllesmereUIQoL defaults: lootRolls.enabled = false）。
 -- 关闭时既没有 EUI 外观（掷点退回暴雪原生弹窗），它的解锁元素 EUI_LootRolls 也会因
 -- isHidden = not InUse() 从 EUI 解锁模式里整块消失，用户既看不到也拖不动。
--- RollBars 退役后由这里把 EUI 列表接上：只在首次迁移写一次，之后完全尊重面板开关。
+-- RollBars 退役后由这里接管：每次登录按面板开关同步，并把 isHidden 包装成
+-- 「开关开着就参与 mover 构建」，解锁界面才会出现 Loot Rolls 移动框。
 local function EUILootRollsProfile()
     local EUI = _G.EllesmereUI
     local api = type(EUI) == "table" and EUI._LootRolls or nil
@@ -1706,8 +1707,10 @@ function MC.SyncEUILootRolls(want)
     if want == nil then want = db.euiLootRolls ~= false end
     local prof, api = EUILootRollsProfile()
     if not prof then return false, "unavailable" end
-    if (prof.enabled == true) == (want == true) then return true, "unchanged" end
+    local changed = (prof.enabled == true) ~= (want == true)
     prof.enabled = want == true
+    -- 即使 enabled 已经是目标值也要 Apply：Apply 里的 Suppress() 才会真正
+    -- 关闭暴雪掷点弹窗路由并让 InUse() 变 true（解锁 mover 才会出现）。
     local applied = false
     if type(api) == "table" and type(api.Apply) == "function" then
         applied = pcall(api.Apply)
@@ -1715,24 +1718,85 @@ function MC.SyncEUILootRolls(want)
     if not applied and type(_G._EUI_LootRolls_Apply) == "function" then
         pcall(_G._EUI_LootRolls_Apply)
     end
-    return true, want and "enabled" or "disabled"
+    return true, changed and (want and "enabled" or "disabled") or "reapplied"
 end
 
--- 一次性迁移：只补第一次（euiLootRollsSeeded 为空）。用户之后在面板里关掉，
--- 再次登录不会被强行打开，避免与 EUI 自己的设置互相拉扯。
+-- EUI 的 EUI_LootRolls 解锁元素 isHidden = not InUse()。某些情况下
+-- enabled 已开但 Suppress/GameEvent 没有生效，mover 仍会被判定隐藏。
+-- 只要 kkowoUI 的掷点条开关是开的，就让解锁元素始终参与 mover 构建；
+-- 拖动保存的位置仍是 EUI 自己 lootRolls.pos。
+function MC.WrapEUILootRollsUnlockElement()
+    local EUI = _G.EllesmereUI
+    local reg = EUI and EUI._unlockRegisteredElements
+    local elem = type(reg) == "table" and reg.EUI_LootRolls or nil
+    if type(elem) ~= "table" then return false end
+    if elem._kkVisibleWhenEnabled then return true end
+    local orig = elem.isHidden
+    elem.isHidden = function(...)
+        local db = mod:GetDB()
+        if mod._active then
+            -- 开关打开：无条件参与 mover 构建；开关关闭：无条件隐藏，
+            -- 不能只转发 orig：EUI 的 suppressed 可能残留，InUse() 仍为 true。
+            return db.euiLootRolls == false
+        end
+        if type(orig) == "function" then return orig(...) end
+        return false
+    end
+    elem._kkVisibleWhenEnabled = true
+    return true
+end
+
+-- 如果包装时 EUI 的解锁界面已经打开，EUI 可能在包装前就判定 isHidden=true
+-- 而跳过了 mover 创建；用一次重新注册让它在当前解锁会话里立即补出移动框。
+function MC.RefreshEUILootRollsUnlockElement()
+    local EUI = _G.EllesmereUI
+    if not (EUI and type(EUI.RegisterUnlockElements) == "function") then return false end
+    if not (type(EUI.IsUnlockModeActive) == "function" and EUI:IsUnlockModeActive()) then return false end
+    local reg = EUI._unlockRegisteredElements
+    local elem = type(reg) == "table" and reg.EUI_LootRolls or nil
+    if type(elem) ~= "table" or MC._lootRollsMoverRefresh then return false end
+    MC._lootRollsMoverRefresh = true
+    local ok = pcall(EUI.RegisterUnlockElements, EUI, { elem })
+    MC._lootRollsMoverRefresh = false
+    return ok and true or false
+end
+
+function MC.InstallEUILootRollsUnlockHook()
+    local EUI = _G.EllesmereUI
+    if not (EUI and type(EUI.RegisterUnlockElements) == "function") then return false end
+    if not MC._lootRollsUnlockHooked then
+        MC._lootRollsUnlockHooked = true
+        _G.hooksecurefunc(EUI, "RegisterUnlockElements", function()
+            MC.WrapEUILootRollsUnlockElement()
+            -- 若 EUI 是在解锁界面已经打开时注册的，注册那一刻 isHidden 还是
+            -- 旧函数，mover 会被隐藏；包好之后立刻补一次刷新。
+            MC.RefreshEUILootRollsUnlockElement()
+        end)
+    end
+    local wrapped = MC.WrapEUILootRollsUnlockElement()
+    MC.RefreshEUILootRollsUnlockElement()
+    return wrapped
+end
+
+-- 每次登录都按 kkowoUI 开关同步（不再只迁移一次）：开关开着就一定
+-- enabled=true 并 Apply，避免 EUI 默认 false 或存档被改回后掷点条消失。
 function MC.SeedEUILootRolls()
+    if not mod._active then return false end
     local db = mod:GetDB()
-    if db.euiLootRollsSeeded == true then return end
     if _G.InCombatLockdown and _G.InCombatLockdown() then
         F.RunOutOfCombat("euiLootRollsSeed", function() MC.SeedEUILootRolls() end)
-        return
+        return false
     end
-    if not F.IsAddOnLoaded("EllesmereUIQoL") then return end
-    if not MC.EUILootRollsAvailable() then return end
+    if not F.IsAddOnLoaded("EllesmereUIQoL") then return false end
+    if not MC.EUILootRollsAvailable() then return false end
     db.euiLootRollsSeeded = true
-    if db.euiLootRolls ~= false then
+    if db.euiLootRolls == false then
+        MC.SyncEUILootRolls(false)
+    else
         MC.SyncEUILootRolls(true)
     end
+    MC.InstallEUILootRollsUnlockHook()
+    return true
 end
 
 local function SkinOneEUILootRow(row, active)

@@ -96,7 +96,7 @@ function mod:OnEnable()
     HookTrainerFrameIfReady()
     if MC.SkinModernPopups then pcall(MC.SkinModernPopups) end
     RefreshAllModernHUD()
-    -- RollBars 已退役：EUI 掷点列表默认关闭，首次登录把它接上（之后按面板开关走）
+    -- RollBars 已退役：按面板开关把 EUI 掷点列表同步开/关（含 QoL 晚加载与 /reload）
     if MC.SeedEUILootRolls then pcall(MC.SeedEUILootRolls) end
     C_Timer.After(2, function()
         if mod._active and MC.SeedEUILootRolls then pcall(MC.SeedEUILootRolls) end
@@ -422,6 +422,10 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
                 db.euiLootRolls = v == true
                 if not MC.SyncEUILootRolls then return end
                 local ok = MC.SyncEUILootRolls(v == true)
+                if ok and MC.InstallEUILootRollsUnlockHook then
+                    -- 解锁界面已经打开时，补出/隐藏 Loot Rolls 移动框
+                    MC.InstallEUILootRollsUnlockHook()
+                end
                 if not ok then
                     F.Print("未找到 EUI 掷点列表，请确认已启用 EllesmereUI QoL。")
                 elseif v ~= true then

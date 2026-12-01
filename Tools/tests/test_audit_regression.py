@@ -568,12 +568,36 @@ def run_all():
             local dm = kkowoUI.Modules.Get("damageMeterSkin")
             dm.SkinThreatWindow(tf)
             local glass = dm.GetThreatGlass and dm.GetThreatGlass(tf) or nil
-            local bgHidden = tf.bg:GetAlpha() == 0
+            -- 新版不再盖暗色玻璃卡：EUI 自己的底图透明度不被改写，
+            -- 只加圆角遮罩；没有额外 glass 框。
+            local bgVisible = tf.bg:GetAlpha() == 1
+            local bgMasked = tf.bg._masks and #tf.bg._masks or 0
             local selfHidden = r1.self:GetAlpha() == 0
-            local glassShown1 = glass ~= nil and glass:IsShown() == true
+            local glassGone = glass == nil
             r1:Hide()
             dm.SkinThreatWindow(tf)
-            local glassHidden0 = glass ~= nil and (not glass:IsShown())
+
+            -- 仇恨条常驻：EUI 配置被改成 always + onlyWithThreat=false，停用后还原
+            local visCfg = { onlyWithThreat = true, visibility = "in_combat" }
+            EllesmereUIDB = EllesmereUIDB or {}
+            EllesmereUIDB.threatMeter = visCfg
+            _G.EllesmereUI._ThreatMeter = {
+                Cfg = function() return visCfg end,
+                Apply = function() end,
+            }
+            dm._active = true
+            dm:GetDB().threatAlwaysShow = true
+            dm.ApplyThreatAlwaysShow()
+            local always = visCfg.onlyWithThreat == false and visCfg.visibility == "always"
+            -- 模拟 /reload 后再应用：EUI 存档已是 always，但 kkowoUI 存档里应
+            -- 一直保留最初的 in_combat，不能被第二次捕获覆盖成 always。
+            dm.ApplyThreatAlwaysShow()
+            local persistedBackup = dm:GetDB().threatVisBackup
+                and dm:GetDB().threatVisBackup.vis == "in_combat"
+            dm:GetDB().threatAlwaysShow = false
+            dm.ApplyThreatAlwaysShow()
+            local restored = visCfg.onlyWithThreat == true and visCfg.visibility == "in_combat"
+            local backupCleared = dm:GetDB().threatVisBackup == nil
 
             -- Tooltip unified 0.80 default alpha + live EnsureFallbackRoundMask execution
             local ts = kkowoUI.Modules.Get("tooltipStyle")
@@ -599,23 +623,29 @@ def run_all():
             local euiNativePreserved = euiLR:IsMouseEnabled() == true
 
             return {
-                bgHidden = bgHidden,
+                bgVisible = bgVisible,
+                bgMasked = bgMasked,
                 selfHidden = selfHidden,
-                glassShown1 = glassShown1,
-                glassHidden0 = glassHidden0,
+                glassGone = glassGone,
+                restored = restored,
+                always = always,
+                persistedBackup = persistedBackup,
+                backupCleared = backupCleared,
                 tipAlpha = tipAlpha,
                 rollBarsRemoved = (kkowoUI.Modules.Get("rollBars") == nil and _G.kkowoUI_RollBars == nil),
                 euiNativePreserved = euiNativePreserved,
             }
         end)()''')
-        assert res.bgHidden and res.selfHidden and res.glassShown1 and res.glassHidden0, f'威胁条动态玻璃/去白条失败: {res}'
+        assert res.bgVisible and res.bgMasked >= 1 and res.selfHidden and res.glassGone, f'威胁条透明化/去玻璃卡/去白条失败: {res}'
+        assert res.restored and res.always and res.persistedBackup and res.backupCleared, \
+            f'仇恨条常驻/跨重载原始值保留/关闭还原失败: {res}'
         assert abs(float(res.tipAlpha) - 0.80) < 0.01, f'提示框默认透明度不是 0.80: {res.tipAlpha}'
         assert res.rollBarsRemoved and res.euiNativePreserved, f'RollBars 退役/EUI lootRolls 原生条保留异常: {res}'
         tip_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipStyle.lua').read_text(encoding='utf-8')
         assert '磨砂浓度' not in tip_src, 'TooltipStyle.lua 仍残留重复的「磨砂浓度」滑块'
-        return '威胁条动态玻璃(0行隐藏)+去白条 + RollBars退役/EUI原生掷点保留 + 提示框统一0.80且去重滑块全部通过'
+        return '威胁条透明化(保留EUI底图+圆角遮罩+无暗色玻璃卡)+常驻/还原 + RollBars退役/EUI原生掷点保留 + 提示框统一0.80且去重滑块全部通过'
 
-    check('审计回归-08：威胁条动态玻璃、Roll 桥接与提示框 0.80 统一', test_08_threat_rolls_and_tooltip)
+    check('审计回归-08：威胁条透明化/常驻、Roll 桥接与提示框 0.80 统一', test_08_threat_rolls_and_tooltip)
 
     # 9. WeaponProcs 3-category presets, float text, and EUI CDM Curse death cleanup
     def test_09_weapon_procs_and_curse_cleanup():
@@ -3516,6 +3546,47 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
         assert res['onAgain'] is True, f'面板重新打开未生效: {dict(res)}'
         assert res['polluted'] is False, '写入了不存在的 EllesmereUIDB.profile 垃圾层级'
 
+        # 已迁移过（seeded=true）但 EUI 存档又被改回 false 时，登录仍要重新接上；
+        # 同时解锁元素 isHidden 必须在开关打开时放行，避免 mover 整块消失。
+        res47b = lua.eval(r'''(function()
+            local lr = _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls
+            local mc = kkowoUI.Modules.Get("modernChrome")
+            local db = mc:GetDB()
+            db.euiLootRollsSeeded = true
+            db.euiLootRolls = true
+            lr.enabled = false
+            local before = _G.EUI_LootRollsApplyCalls
+            local ok = kkowoUI._MC.SeedEUILootRolls()
+            local reenabled = (lr.enabled == true) and (_G.EUI_LootRollsApplyCalls > before)
+            _G.EllesmereUI._unlockRegisteredElements = {
+                EUI_LootRolls = {
+                    key = "EUI_LootRolls", label = "Loot Rolls",
+                    isHidden = function() return true end,
+                },
+            }
+            local wrapped = kkowoUI._MC.InstallEUILootRollsUnlockHook()
+            local elem = _G.EllesmereUI._unlockRegisteredElements.EUI_LootRolls
+            local visibleOn = elem.isHidden() == false
+            db.euiLootRolls = false
+            local hiddenOff = elem.isHidden() == true
+            db.euiLootRolls = true
+            -- 解锁界面已打开时，包装后要能主动重新注册，补出 mover
+            local refreshCalls = 0
+            local realReg = _G.EllesmereUI.RegisterUnlockElements
+            _G.EllesmereUI.RegisterUnlockElements = function() refreshCalls = refreshCalls + 1 end
+            _G.EllesmereUI.IsUnlockModeActive = function() return true end
+            local refreshed = kkowoUI._MC.RefreshEUILootRollsUnlockElement()
+            _G.EllesmereUI.RegisterUnlockElements = realReg
+            return { ok = ok, reenabled = reenabled, wrapped = wrapped, visibleOn = visibleOn,
+                     hiddenOff = hiddenOff, refreshed = refreshed, refreshCalls = refreshCalls }
+        end)()''')
+        assert res47b['ok'] is True and res47b['reenabled'] is True, \
+            f'已迁移后 EUI 存档被改回 false 未重新接上: {dict(res47b)}'
+        assert res47b['wrapped'] is True and res47b['visibleOn'] is True and res47b['hiddenOff'] is True, \
+            f'解锁元素 isHidden 放行/开关关闭还原异常: {dict(res47b)}'
+        assert res47b['refreshed'] is True and int(res47b['refreshCalls']) == 1, \
+            f'解锁界面已打开时未重新注册补出 mover: {dict(res47b)}'
+
         # EUI QoL 未启用时不得凭空改存档（不把开关写到别的插件身上）
         lua2, mock2, _ = boot_full(pre_sv_lua=pre)
         mock2.SetAddonLoaded('EllesmereUIQoL', False)
@@ -3557,6 +3628,85 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
         return f'DatabaseError 仅提示 1 次并说明服务端限流: {hits[0][:80]}'
 
     check('审计回归-48：拍卖行内部错误一次性说明', test_48_auction_database_error_hint)
+
+    # 49. 声望条开关：C_Reputation 返回 nil 时必须回退 GetWatchedFactionInfo；
+    #     完全没有追踪声望时显示占位条，而不是整框隐藏。
+    def test_49_repbar_toggle_and_fallback():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local m = kkowoUI.Modules.Get("xpBar")
+            m:SetEnabled(true)
+            local db = m:GetDB()
+            db.showRepBar = true
+            local repFrame = _G.kkowoUI_RepBar
+            assert(repFrame, "声望条框体未创建")
+            local function repValue()
+                for _, c in ipairs({ repFrame:GetChildren() }) do
+                    if c.GetValue and c.SetValue then return c:GetValue() end
+                end
+            end
+            -- 现代 API 存在但返回 nil：必须回退旧 API，不能直接隐藏
+            _G.C_Reputation = { GetWatchedFactionData = function() return nil end }
+            _G.GetWatchedFactionInfo = function() return "银色黎明", 5, 0, 3000, 1500 end
+            m:OnRefresh()
+            local legacyShown = repFrame:IsShown() == true
+            local legacyVal = repValue()
+            -- 两个 API 都没有追踪声望：显示占位条（0 进度）
+            _G.GetWatchedFactionInfo = function() return nil end
+            m:OnRefresh()
+            local placeholderShown = repFrame:IsShown() == true
+            local placeholderVal = repValue()
+            -- 旧 API 返回空字符串也不能当成有效声望名，否则条是空白
+            _G.GetWatchedFactionInfo = function() return "", 0, 0, 0, 0 end
+            m:OnRefresh()
+            local emptyNameShown = repFrame:IsShown() == true
+            db.showRepBar = false
+            m:OnRefresh()
+            local offHidden = repFrame:IsShown() == false
+            return { legacyShown = legacyShown, legacyVal = legacyVal,
+                     placeholderShown = placeholderShown, placeholderVal = placeholderVal,
+                     emptyNameShown = emptyNameShown, offHidden = offHidden }
+        end)()''')
+        assert res['legacyShown'] is True, 'C_Reputation 返回 nil 时未回退 GetWatchedFactionInfo，声望条仍不显示'
+        assert float(res['legacyVal']) > 0, f'回退后声望进度未写入: {res["legacyVal"]}'
+        assert res['placeholderShown'] is True, '无追踪声望时占位条未显示，开关看起来像失效'
+        assert float(res['placeholderVal']) == 0, f'占位条进度应为 0: {res["placeholderVal"]}'
+        assert res['emptyNameShown'] is True, '旧 API 返回空名字时未按无追踪占位处理'
+        assert res['offHidden'] is True, '关闭声望条开关后框体未隐藏'
+        return '声望条：C_Reputation nil 回退旧 API + 无追踪占位显示 + 关闭隐藏全部通过'
+
+    check('审计回归-49：声望条开关与 API 回退', test_49_repbar_toggle_and_fallback)
+
+    # 50. 静音拉弓声：必须按 Forever 实际文件 ID 静音，且先 Unmute 再 Mute，
+    #     避免上一会话的计数式静音让本次 Mute 失效。
+    def test_50_bow_pullback_mute_ids_and_unmute_first():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local mc = kkowoUI.Modules.Get("modernChrome")
+            local db = mc:GetDB()
+            local muted, unmuted = {}, {}
+            _G.MuteSoundFile = function(id) muted[#muted + 1] = id end
+            _G.UnmuteSoundFile = function(id) unmuted[#unmuted + 1] = id end
+            db.muteAttackGrunts = false
+            db.muteBowPullback = false
+            db.soundMuteApplied = nil
+            kkowoUI._MC.windowPolish.ApplyCombatSoundMute()
+            muted, unmuted = {}, {}
+            db.muteBowPullback = true
+            kkowoUI._MC.windowPolish.ApplyCombatSoundMute()
+            local has = {}
+            for _, id in ipairs(muted) do has[id] = true end
+            local idsOK = has[567677] == true and has[567675] == true and has[567676] == true
+            local unmutedAll = {}
+            for _, id in ipairs(unmuted) do unmutedAll[id] = true end
+            local unmuteOK = unmutedAll[567677] and unmutedAll[567675] and unmutedAll[567676]
+            return { idsOK = idsOK, unmuteOK = unmuteOK == true, count = #muted }
+        end)()''')
+        assert res['idsOK'] is True, '拉弓静音未按 567677/567675/567676 三个 Forever 文件 ID 执行'
+        assert res['unmuteOK'] is True, '静音前未先 UnmuteSoundFile，计数式残留会让开关失效'
+        return '拉弓静音：Forever 三文件 ID + 先 Unmute 再 Mute 全部通过'
+
+    check('审计回归-50：静音拉弓声 ID 与先解静音', test_50_bow_pullback_mute_ids_and_unmute_first)
 
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

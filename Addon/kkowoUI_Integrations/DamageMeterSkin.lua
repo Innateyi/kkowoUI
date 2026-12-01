@@ -29,6 +29,7 @@ local mod = F.RegisterModule("damageMeterSkin", {
         roundMainBars = true,
         barRadius = 4,
         tooltipRadius = 8,
+        threatAlwaysShow = true,
     },
 })
 
@@ -521,57 +522,61 @@ end
 
 -- ---------------------------------------------------------------------------
 -- 3) 威胁统计窗（EllesmereUIThreatMeterFrame）：
---    • 与伤害统计完全统一：隐藏 EUI 固定高度空黑大框，改为紧贴实际可见行的动态半透明圆角玻璃壳（0 行时自动隐藏）
---    • 隐藏外凸纯白 row.self 竖条，改为圆角条内柔和自身高光内框，彻底消除割裂感
---    • 监听行显隐与副本威胁事件，动态新建第 3~N 行实时同步圆角与玻璃高度
+--    • 与伤害面板一致地纯透明：不再额外铺暗色玻璃卡，只保留 EUI 自己的底图（透明度由 EUI 外观控制）
+--    • 底图/标题底/描边裁圆角，隐藏外凸纯白 row.self 竖条，改为条内柔和自身高光
+--    • 「仇恨条常驻」开关同步 EUI：visibility=always + onlyWithThreat=false，停用还原
 -- ---------------------------------------------------------------------------
 local threatWindows = setmetatable({}, { __mode = "k" })
 
+-- 旧版曾给仇恨条额外盖一层暗色玻璃卡，和伤害面板的「纯透明」不一致。
+-- 这里只保留 EUI 自己的底图/描边（其透明度由 EUI 外观设置控制），
+-- 残留的旧玻璃卡在重刷时清掉。
 local function UpdateThreatDynamicGlass(f)
     local rec = threatWindows[f]
-    if not (rec and IsSafe(f)) then return end
-    local glass = rec.glass
-    if not glass then return end
-    if not (mod._active and mod:GetDB().roundMainBars ~= false) then
-        glass:Hide()
-        return
-    end
-    local firstRow, lastRow = nil, nil
-    local visCount = 0
-    if type(f.rows) == "table" then
-        for _, row in ipairs(f.rows) do
-            if type(row) == "table" and F.SafeIsShown(row) then
-                visCount = visCount + 1
-                if not firstRow then firstRow = row end
-                lastRow = row
-            end
-        end
-    end
-    if visCount == 0 then
-        glass:Hide()
-        return
-    end
-    local topAnchor = (f.header and F.SafeIsShown(f.header)) and f.header or firstRow
-    glass:ClearAllPoints()
-    glass:SetPoint("TOPLEFT", topAnchor, "TOPLEFT", -4, 4)
-    glass:SetPoint("TOPRIGHT", topAnchor, "TOPRIGHT", 4, 4)
-    glass:SetPoint("BOTTOMLEFT", lastRow, "BOTTOMLEFT", -4, -4)
-    glass:SetPoint("BOTTOMRIGHT", lastRow, "BOTTOMRIGHT", 4, -4)
-    local rad = GetBarRadius()
-    local ttMod = F.Modules and F.Modules.Get and F.Modules.Get("tooltipStyle")
-    local ttDB = ttMod and ttMod.GetDB and ttMod:GetDB() or nil
-    local glassA = math_min(0.76, (ttDB and F.PlainNumber(ttDB.glassOpacity, nil)) or 0.72)
-    local ar, ag, ab = F.Theme.GetAccent()
-    F.Theme.PaintPrettyCardOverlay(glass, ar, ag, ab, 20, {
-        rounded = true,
-        radius = math_max(6, rad),
-        alpha = glassA,
-        haloAlpha = 0.14,
-        headerTopAlpha = 0.20,
-        headerBottomAlpha = 0.00,
-    })
-    glass:Show()
+    if not (rec and rec.glass) then return end
+    F.Theme.HidePrettyCardOverlay(rec.glass)
+    rec.glass:Hide()
+    rec.glass = nil
 end
+
+-- 仇恨条常驻：EUI 默认「仅战斗中显示」，且只有有仇恨时才出现。
+-- 与伤害面板一致地一直显示：visibility=always + onlyWithThreat=false。
+-- 原始 EUI 值存进 kkowoUI 账号存档（随 /reload 保留），停用模块/关闭开关时还回去；
+-- 不能只放临时变量，因为 EUI 会把 always 写进它自己的 SavedVariables。
+local function ApplyThreatAlwaysShow(forceRestore)
+    local EUI = _G.EllesmereUI
+    local api = EUI and EUI._ThreatMeter
+    if not (api and type(api.Cfg) == "function") then return end
+    if type(_G.EllesmereUIDB) ~= "table" then return end
+    local okCfg, cfg = pcall(api.Cfg)
+    if not (okCfg and type(cfg) == "table") then return end
+    local db = mod:GetDB()
+    local want = (not forceRestore) and mod._active and db.threatAlwaysShow ~= false
+    if want then
+        if type(db.threatVisBackup) ~= "table" then
+            db.threatVisBackup = {
+                hasOnly = cfg.onlyWithThreat ~= nil,
+                only = cfg.onlyWithThreat,
+                hasVis = cfg.visibility ~= nil,
+                vis = cfg.visibility,
+            }
+        end
+        cfg.onlyWithThreat = false
+        -- 新版 EUI 可能把 visibility 存成条件表；只在标量模式下改，
+        -- 条件表交给用户自己的 EUI 设置，避免破坏其可见性规则。
+        if type(cfg.visibility) ~= "table" then cfg.visibility = "always" end
+    elseif type(db.threatVisBackup) == "table" then
+        local backup = db.threatVisBackup
+        if backup.hasOnly then cfg.onlyWithThreat = backup.only else cfg.onlyWithThreat = nil end
+        if backup.hasVis then cfg.visibility = backup.vis else cfg.visibility = nil end
+        db.threatVisBackup = nil
+    else
+        return
+    end
+    if type(api.Apply) == "function" then pcall(api.Apply) end
+end
+mod.ApplyThreatAlwaysShow = ApplyThreatAlwaysShow
+
 
 local function SkinThreatRow(f, row, rad, rec)
     if type(row) ~= "table" or not row.fill then return end
@@ -629,25 +634,28 @@ local function SkinThreatWindowImpl(f)
         rec = { rows = {} }
         threatWindows[f] = rec
     end
-    -- 压制 EUI 固定高度空黑大框，由紧贴可见行的动态半透明玻璃壳接管（仍保留原 bg/border 供停用还原）
-    if f.bg and f.bg.SetAlpha then pcall(f.bg.SetAlpha, f.bg, 0) end
-    if f.border and f.border.SetAlpha then pcall(f.border.SetAlpha, f.border, 0) end
-    if f.header and f.header.bg and f.header.bg.SetAlpha then pcall(f.header.bg.SetAlpha, f.header.bg, 0) end
-    if f.header and f.header.line and f.header.line.SetAlpha then pcall(f.header.line.SetAlpha, f.header.line, 0) end
-
-    if not rec.glass then
-        local g = CreateFrame("Frame", nil, f)
-        g:SetFrameLevel(math_max(0, (F.PlainNumber(f:GetFrameLevel(), 2) or 2) - 1))
-        g:EnableMouse(false)
-        g:Hide()
-        rec.glass = g
+    UpdateThreatDynamicGlass(f)
+    -- 与伤害面板一致：不再额外铺暗色卡，只把 EUI 自己的底图/标题底/描边裁成圆角。
+    -- 底图透明度完全沿用 EUI 仇恨条外观设置（当前存档 bgAlpha=0，即全透明）。
+    if f.bg and ST and ST.MaskTexture then ST.MaskTexture(f, f.bg, rad) end
+    if f.header and f.header.bg and ST and ST.MaskTexture then ST.MaskTexture(f, f.header.bg, rad) end
+    if f.header and f.header.line and ST and ST.MaskTexture then ST.MaskTexture(f, f.header.line, rad) end
+    local borderHost = f.border
+    if borderHost and borderHost.GetRegions and ST and ST.MaskTexture then
+        local ok, regions = pcall(function() return { borderHost:GetRegions() } end)
+        if ok and type(regions) == "table" then
+            for _, region in ipairs(regions) do
+                if region and region.AddMaskTexture then
+                    ST.MaskTexture(f, region, rad)
+                end
+            end
+        end
     end
 
     rec.rows = {}
     for _, row in ipairs(f.rows) do
         SkinThreatRow(f, row, rad, rec)
     end
-    UpdateThreatDynamicGlass(f)
 
     if not rec.hooked and f.HookScript then
         rec.hooked = true
@@ -655,10 +663,12 @@ local function SkinThreatWindowImpl(f)
             if mod._active then SkinThreatWindow(f) end
         end)
         f:HookScript("OnHide", function()
+            -- 纯透明皮肤没有额外玻璃卡；只清理旧版残留即可。
             if rec.glass then rec.glass:Hide() end
         end)
     end
 end
+
 
 SkinThreatWindow = SkinThreatWindowImpl
 mod.SkinThreatWindow = SkinThreatWindowImpl  -- 供测试/外部窗口重刷直接调用（幂等）
@@ -674,10 +684,11 @@ local function UnskinThreatWindows()
             rec.glass:Hide()
         end
         if IsSafe(f) then
-            if f.bg and f.bg.SetAlpha then pcall(f.bg.SetAlpha, f.bg, 1) end
-            if f.border and f.border.SetAlpha then pcall(f.border.SetAlpha, f.border, 1) end
-            if f.header and f.header.bg and f.header.bg.SetAlpha then pcall(f.header.bg.SetAlpha, f.header.bg, 1) end
-            if f.header and f.header.line and f.header.line.SetAlpha then pcall(f.header.line.SetAlpha, f.header.line, 1) end
+            -- 本版不再改动 EUI 底图透明度，只需撤销我们加的圆角遮罩。
+            if ST and ST.ClearRoundedMask then
+                ST.ClearRoundedMask(f)
+                if f.header then ST.ClearRoundedMask(f.header) end
+            end
         end
         for _, row in ipairs(rec.rows or {}) do
             if row.fill then ApplyRoundedStatusBar(row.fill, false, 4, false) end
@@ -693,7 +704,10 @@ end
 
 function mod:OnEnable()
     if not F.IsAddOnLoaded("EllesmereUIDamageMeters") and not F.IsAddOnLoaded("EllesmereUIForeverEssentials") then return end
+    -- 先让 EUI 按「常驻」重建/显示，再套皮肤，避免 Apply 重建窗口后皮肤丢失
+    ApplyThreatAlwaysShow()
     RefreshAll()
+    C_Timer.After(1.0, function() if mod._active then ApplyThreatAlwaysShow(); RefreshAll() end end)
     local QueueThreatReskin = F.Debounce(0.08, function()
         if not mod._active then return end
         local threat = _G.EllesmereUIThreatMeterFrame
@@ -703,14 +717,16 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_TARGET_CHANGED", QueueThreatReskin)
     self:RegisterEvent("GROUP_ROSTER_UPDATE", QueueThreatReskin)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
+        ApplyThreatAlwaysShow()
         RefreshAll()
-        C_Timer.After(1.0, function() if mod._active then RefreshAll() end end)
+        C_Timer.After(1.0, function() if mod._active then ApplyThreatAlwaysShow(); RefreshAll() end end)
     end)
     C_Timer.After(0.6, function() if mod._active then RefreshAll() end end)
     C_Timer.After(2.0, function() if mod._active then RefreshAll() end end)
 end
 
 function mod:OnDisable()
+    ApplyThreatAlwaysShow(true)
     UnskinThreatWindows()
     for f in pairs(shellSkinned) do
         UnskinWindowShell(f)
@@ -739,7 +755,7 @@ function mod:OnRefresh()
     RefreshAll()
 end
 
-function mod:BuildOptions(W, parent, y, enableSlot)
+function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
 
@@ -765,6 +781,19 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         getValue = function() return GetBarRadius() end,
         setValue = function(v) db.barRadius = math_floor(v + 0.5); RefreshAll() end,
     })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "仇恨条常驻",
+        tooltip = "关闭 EUI 仇恨条的「仅战斗中显示 / 仅有仇恨时显示」，像伤害面板一样一直显示。底图透明度仍由 EUI 外观控制。",
+        getValue = function() return db.threatAlwaysShow ~= false end,
+        setValue = function(v)
+            db.threatAlwaysShow = v == true
+            ApplyThreatAlwaysShow()
+            RefreshAll()
+        end,
+    }, blank)
     y = y - h
 
     return y

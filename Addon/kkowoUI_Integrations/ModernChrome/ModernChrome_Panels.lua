@@ -762,7 +762,7 @@ do
     end
 
     -- 静音角色攻击/射箭发声（经典 8 大种族男女 PlayerExertions Attack/Windup 官方 FileDataID）：
-    -- 只静音角色自身挥砍/拉弓射箭时的「啊/哈」发声，不影响弓弦、技能音效、BOSS 与 NPC 语音，开关实时生效。
+    -- 「静音攻击喊」只静音角色挥砍/射箭时的「啊/哈」，不影响弓弦；「静音拉弓声」单独控制拉弓吱嘎声。开关实时生效。
     local ATTACK_GRUNT_IDS = {
         Human_2    = { 542370, 542373, 542374, 951346, 951348, 951350, 951352, 951354, 951356, 951358, 1343336, 1343337, 1343338, 1343339, 1343340, 1343341 },
         Human_3    = { 542360, 542361, 542362, 542368, 951308, 951310, 951312, 951314, 951316, 951318, 1343369, 1343370, 1343371, 1343372, 1343373, 1343374, 1343375, 1343376, 1343377 },
@@ -781,7 +781,10 @@ do
         Troll_2    = { 542466, 542467, 542468, 542471, 951686, 951688, 951690, 951692, 951694, 1512822, 1512823, 1512824, 1512825, 1512826 },
         Troll_3    = { 542453, 542454, 542460, 542462, 951642, 951644, 951646, 951648, 951650, 1502171, 1502172, 1502173, 1502174, 1502175, 1502176 },
     }
-    local BOW_PULLBACK_IDS = { 567675, 567676, 567677, 567678, 567679, 567683 }
+    -- Forever 1.60.1：弓/弩拉弓吱嘎声（SoundKit 1144）实际播放的三个文件。
+    -- 与 Clean Ranged Sounds 的「Pull」组一致；不再带上用不到的零售 ID，
+    -- 避免误静音其他文件。
+    local BOW_PULLBACK_IDS = { 567677, 567675, 567676 }
     local mutedSoundIDs = {}
     local staleMuteSwept = false
 
@@ -816,14 +819,21 @@ do
         -- 本会话第一次执行时，若上次会话静音过，就把这次不需要的 ID 全部解除一遍（如换了不同种族的角色）
         if not staleMuteSwept and type(unmuteFn) == "function" then
             staleMuteSwept = true
+            -- 旧版列表里多带的三个零售 ID 不再使用，若上一会话被静音过则还原。
+            for _, oldID in ipairs({ 567678, 567679, 567683 }) do
+                pcall(unmuteFn, oldID)
+            end
+            -- 拉弓声只有 3 个固定 ID：开关关闭时无条件还原一次，避免上次会话
+            -- 静音后 db.soundMuteApplied 没来得及存盘（崩溃/强退）导致永久静音。
+            for i = 1, #BOW_PULLBACK_IDS do
+                local id = BOW_PULLBACK_IDS[i]
+                if not want[id] then pcall(unmuteFn, id) end
+            end
             if db.soundMuteApplied then
                 for _, list in pairs(ATTACK_GRUNT_IDS) do
                     for i = 1, #list do
                         if not want[list[i]] then pcall(unmuteFn, list[i]) end
                     end
-                end
-                for i = 1, #BOW_PULLBACK_IDS do
-                    if not want[BOW_PULLBACK_IDS[i]] then pcall(unmuteFn, BOW_PULLBACK_IDS[i]) end
                 end
             end
         end
@@ -837,6 +847,10 @@ do
         end
         for id in pairs(want) do
             if not mutedSoundIDs[id] then
+                -- 先 Unmute 再 Mute：客户端对静音是计数式的，且上一会话残留的
+                -- 静音状态不会因为 /reload 清零。先归一再静音，确保一次开关
+                -- 就能真正把 567675/567676/567677 这三个拉弓吱嘎声压掉。
+                if type(unmuteFn) == "function" then pcall(unmuteFn, id) end
                 pcall(muteFn, id)
                 mutedSoundIDs[id] = true
             end

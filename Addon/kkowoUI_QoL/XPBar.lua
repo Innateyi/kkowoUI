@@ -1160,28 +1160,46 @@ local function UpdateRep()
         return
     end
     local name, reaction, minV, maxV, val
+    -- 现代客户端的 C_Reputation 返回值可能带机密值；另外该 API 存在但在某些
+    -- 客户端/无追踪声望时返回 nil，不能因此跳过旧版 GetWatchedFactionInfo。
     if _G.C_Reputation and _G.C_Reputation.GetWatchedFactionData then
-        local d = _G.C_Reputation.GetWatchedFactionData()
-        if d and d.name and d.name ~= "" then
-            name = d.name
-            reaction = d.reaction
-            minV = d.currentReactionThreshold or 0
-            maxV = d.nextReactionThreshold or 1
-            val = d.currentStanding or 0
+        local ok, d = pcall(_G.C_Reputation.GetWatchedFactionData)
+        if ok and type(d) == "table" then
+            local dn = F.PlainString(d.name, nil)
+            if dn and dn ~= "" then
+                name = dn
+                reaction = F.PlainNumber(d.reaction, nil)
+                minV = F.PlainNumber(d.currentReactionThreshold, 0)
+                maxV = F.PlainNumber(d.nextReactionThreshold, 1)
+                val = F.PlainNumber(d.currentStanding, 0)
+            end
         end
-    elseif _G.GetWatchedFactionInfo then
-        name, reaction, minV, maxV, val = _G.GetWatchedFactionInfo()
     end
+    if not name and _G.GetWatchedFactionInfo then
+        local ok, n, r, mn, mx, v = pcall(_G.GetWatchedFactionInfo)
+        if ok then
+            name = F.PlainString(n, nil)
+            reaction = F.PlainNumber(r, nil)
+            minV = F.PlainNumber(mn, 0)
+            maxV = F.PlainNumber(mx, 1)
+            val = F.PlainNumber(v, 0)
+        end
+    end
+    if name == "" then name = nil end
+    local placeholder = false
     if not name then
-        if repFrame._flow and repFrame._flow.SetEnabled then repFrame._flow:SetEnabled(false) end
-        repFrame:Hide()
-        return
+        -- 开关打开就一定要有反馈：没有追踪声望时显示占位条，
+        -- 而不是把整个框体藏起来（用户会以为开关坏了）。
+        placeholder = true
+        name = "未追踪声望"
+        reaction = 4
+        minV, maxV, val = 0, 1, 0
     end
     minV = F.PlainNumber(minV, 0) or 0
     maxV = F.PlainNumber(maxV, 0) or 0
     val = F.PlainNumber(val, 0) or 0
     reaction = F.PlainNumber(reaction, 4) or 4
-    local isMaxed = (maxV <= minV) or (reaction >= 8 and val >= maxV)
+    local isMaxed = (not placeholder) and ((maxV <= minV) or (reaction >= 8 and val >= maxV))
     local span = isMaxed and 1 or math_max(1, maxV - minV)
     local cur = isMaxed and 1 or math_max(0, math_min(span, val - minV))
     local ST = F.StyleTokens
@@ -1203,16 +1221,22 @@ local function UpdateRep()
     end
 
     local fr, fg, fb
-    local fc = _G.FACTION_BAR_COLORS and _G.FACTION_BAR_COLORS[reaction]
-    if fc then
-        fr, fg, fb = fc.r, fc.g, fc.b
+    if placeholder then
+        fr, fg, fb = 0.46, 0.50, 0.58
     else
-        fr, fg, fb = F.Theme.GetAccent()
+        local fc = _G.FACTION_BAR_COLORS and _G.FACTION_BAR_COLORS[reaction]
+        if fc then
+            fr, fg, fb = fc.r, fc.g, fc.b
+        else
+            fr, fg, fb = F.Theme.GetAccent()
+        end
     end
     ApplyHorizBarColor(repBar, { Clamp01(fr * 0.74), Clamp01(fg * 0.74), Clamp01(fb * 0.74) }, { fr, fg, fb }, 1)
 
     repLeft:SetText(name)
-    if isMaxed then
+    if placeholder then
+        repRight:SetText("|cff9aa6b8在声望面板勾选追踪|r")
+    elseif isMaxed then
         repRight:SetText("已满级 |cff9aa6b8(100%)|r")
     else
         repRight:SetText(string_format("%s / %s |cff9aa6b8(%.1f%%)|r", FormatComma(cur), FormatComma(span), cur / span * 100))
@@ -1222,6 +1246,7 @@ local function UpdateRep()
         repFrame._flow:SetEnabled(mod._active == true)
     end
 end
+
 
 local function MakeBarFS(parent, justify)
     local fs = parent:CreateFontString(nil, "OVERLAY")
