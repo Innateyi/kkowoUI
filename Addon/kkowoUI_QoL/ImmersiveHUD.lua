@@ -266,9 +266,7 @@ do
     local worldMapHooked = false
 
     local function ModuleNS(name)
-        local EUI = _G.EllesmereUI
-        local reg = EUI and EUI._ModuleNS
-        return type(reg) == "table" and reg[name] or nil
+        return F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS(name) or nil
     end
 
     -- EUI 动作条的「平时透明度」：悬停才显示的条交给 EUI 自己（返回 gated=true，不接管），
@@ -495,7 +493,7 @@ do
         local fname = frame.GetName and F.PlainString(frame:GetName(), nil) or nil
         local modKey = fname and COMBAT_FADE_OWNERS[fname]
         if not modKey then return false end
-        local mdb = F.db and F.db.modules and F.db.modules[modKey]
+        local mdb = F.DB and F.DB.GetModule and F.DB.GetModule(modKey) or nil
         return mdb and mdb.combatFade == true
     end
 
@@ -573,7 +571,22 @@ do
                 local over = SafeIsMouseOver(f)
                 local want = over and rest or math_min(rest, a)
                 local curGoal = animTargets[f]
-                local curA = useSmooth and (trackedAlpha[f] or rest) or F.PlainNumber(f:GetAlpha(), 1)
+                local curA
+                if useSmooth then
+                    curA = trackedAlpha[f] or rest
+                    -- 仅在曲线静止（无进行中动画）且该受保护框体无法挂 SetAlpha 钩子时安全校偏，
+                    -- 既保持活跃淡隐过程零 GetAlpha 调用，也能纠偏外部过图重置 SetAlpha(1) 的瞬闪
+                    if not curGoal and not CanHookAlpha(f) and f.GetAlpha then
+                        local okA, rawA = pcall(f.GetAlpha, f)
+                        local realA = okA and F.PlainNumber(rawA, nil) or nil
+                        if realA ~= nil then
+                            trackedAlpha[f] = realA
+                            curA = realA
+                        end
+                    end
+                else
+                    curA = F.PlainNumber(f:GetAlpha(), 1)
+                end
                 if (curGoal and math_abs(curGoal - want) > 0.02)
                     or (not curGoal and math_abs(curA - want) > 0.02) then
                     FadeFrameTo(f, want, false)
@@ -706,6 +719,7 @@ do
     local function OnEUIChatIdleReset()
         chatWatchToken = chatWatchToken + 1
         if not mod._active then return end
+        if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
         local db = mod:GetDB()
         if db.chatQuickFade == false then return end
         -- 新消息唤醒（EUI 在收到消息的下一帧重置计时）：保持 EUI 的闲置延迟
@@ -1156,7 +1170,8 @@ do
                 Toggle("fadeSystemBar", "淡隐系统栏"),
                 {
                     type = "toggle",
-                    text = "淡隐经验小图",
+                    text = "淡隐经验与小图",
+                    tooltip = "脱战无目标时一并淡化经验条与小地图，鼠标移入恢复。",
                     getValue = function() return db.fadeXPBar == true end,
                     setValue = function(v) db.fadeXPBar = v == true; db.fadeMinimap = v == true; RefreshAlphas(false) end,
                 })
@@ -1216,14 +1231,15 @@ do
         return nil
     end
 
-    local function SafeSetCVar(name, value)
+    local function SafeSetCVar(name, value, allowWhenDisabled)
         local cur = SafeGetCVar(name)
         if cur == nil then return false end
         local want = tostring(value)
         if cur == want then return true end
         if _G.InCombatLockdown and _G.InCombatLockdown() then
             F.RunOutOfCombat("kkowoUI_PerfCVar_" .. tostring(name), function()
-                SafeSetCVar(name, want)
+                if not allowWhenDisabled and not pMod._active then return end
+                SafeSetCVar(name, want, allowWhenDisabled)
             end)
             return false
         end
@@ -1279,7 +1295,7 @@ do
     local function RestoreCVars(db)
         if type(db.savedCVars) ~= "table" then return end
         for name, orig in pairs(db.savedCVars) do
-            SafeSetCVar(name, orig)
+            SafeSetCVar(name, orig, true)
         end
         db.savedCVars = nil
     end
@@ -1376,6 +1392,7 @@ do
         if fpsTicker then fpsTicker:Cancel() end
         fpsTicker = C_Timer.NewTicker(5, function()
             if not (pMod._active and pMod:GetDB().fpsGuard ~= false) then return end
+            if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
             if _G.InCombatLockdown and _G.InCombatLockdown() then return end
             if currentTier == "raid" then return end
             local fps = math_floor((_G.GetFramerate and _G.GetFramerate() or 60) + 0.5)
@@ -1423,7 +1440,7 @@ do
         local _, h
         _, h = W:DualRow(parent, y, enableSlot, {
             type = "toggle",
-            text = "副本战蔽公屏",
+            text = "战斗屏蔽公屏",
             tooltip = "副本战斗中临时隐藏综合与交易频道，不影响小队与团队。",
             getValue = function() return db.quietInstanceChat ~= false end,
             setValue = function(v) db.quietInstanceChat = v == true end,

@@ -346,7 +346,7 @@ local STAT_GETTERS = {
     },
     rspeed = {
         label = "远程攻速",
-        fmt = function(v) return string_format("%.2fs", v) end,
+        fmt = function(v) return string_format("%.2f秒", v) end,
         tone = "muted",
         get = function()
             if not _G.UnitRangedDamage then return nil end
@@ -385,7 +385,7 @@ local STAT_GETTERS = {
     },
     mspeed = {
         label = "近战攻速",
-        fmt = function(v) return string_format("%.2fs", v) end,
+        fmt = function(v) return string_format("%.2f秒", v) end,
         tone = "muted",
         get = function()
             if not _G.UnitAttackSpeed then return nil end
@@ -614,6 +614,9 @@ end
 
 -- 按角色独立保存的自定义属性与排序（新号默认从当前职业智能预设复制一份，支持随时勾选/↑↓排序/一键重置）
 local function EnsureCharCustomStats()
+    if type(F.charDB) ~= "table" and F.DB and F.DB.Init then
+        F.DB.Init()
+    end
     local cdb = F.charDB
     if type(cdb) ~= "table" then
         cdb = {}
@@ -1288,21 +1291,51 @@ local function RenderLegacyDurabilityRow(stats, refText)
     legacyRowFrame:Show()
 end
 
+local standaloneAnchor = nil
+local function EnsureStandaloneAnchor()
+    if standaloneAnchor then return standaloneAnchor end
+    standaloneAnchor = CreateFrame("Frame", "kkowoUI_StatsStandaloneAnchor", _G.UIParent)
+    standaloneAnchor:SetSize(CARD_WIDTH, 120)
+    F.Mover.Register({
+        key = "DurabilityStats",
+        label = "属性与耐久卡片",
+        frame = standaloneAnchor,
+        order = 26,
+        defaultPoint = "BOTTOMLEFT",
+        defaultRelPoint = "BOTTOMLEFT",
+        defaultX = 24,
+        defaultY = 230,
+        allowShiftDrag = false,
+        isHidden = function()
+            return not mod._active or _G[STATS_FRAME_NAME] ~= nil or F.IsAddOnLoaded("EllesmereUIQoL")
+        end,
+    })
+    return standaloneAnchor
+end
+
 UpdateAll = function()
     local stats = _G[STATS_FRAME_NAME]
     if stats then
         HookStatsFrame(stats)
+        if standaloneAnchor then standaloneAnchor:Hide() end
     end
     local refText = stats and FindStatsFontString(stats)
 
     if not mod._active then
         if cardFrame then cardFrame:Hide() end
         if legacyRowFrame then legacyRowFrame:Hide() end
+        if standaloneAnchor then standaloneAnchor:Hide() end
         if refText and refText.SetAlpha then refText:SetAlpha(1) end
         ReleaseStatsContainer(stats)
         return
     end
     if not (stats and stats:IsShown()) then
+        if not stats and not F.IsAddOnLoaded("EllesmereUIQoL") and mod:GetDB().unifiedPanel ~= false then
+            local anchor = EnsureStandaloneAnchor()
+            anchor:Show()
+            RenderUnifiedPanel(anchor, nil)
+            return
+        end
         if cardFrame then cardFrame:Hide() end
         if legacyRowFrame then legacyRowFrame:Hide() end
         return

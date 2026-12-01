@@ -828,9 +828,9 @@ end
 
 local function SyncEUIInGameNavPolicy(forceEnableEUI)
     local db = mod:GetDB()
-    local EUI = _G.EllesmereUI
+    local EUI = F.EUI and F.EUI.Get() or _G.EllesmereUI
     local navAPI = EUI and EUI._InGameNavigation
-    local euiDB = _G.EllesmereUIDB
+    local euiDB = F.EUI and F.EUI.GetDB() or _G.EllesmereUIDB
     if not (type(euiDB) == "table" and type(navAPI) == "table") then return end
 
     if IsKkowoBeamDesired() then
@@ -949,9 +949,14 @@ local function StopBeamSpawnAnims()
     wpMarker.innerGlow:SetAlpha(0.24)
 end
 
+local function IsBeamUnlockQuiet()
+    return (F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet())
+        or (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked())
+end
+
 local function SyncRimBreathe()
     if not wpMarker then return end
-    local wantAnim = mod:GetDB().beamAnim ~= false
+    local wantAnim = mod:GetDB().beamAnim ~= false and not IsBeamUnlockQuiet()
     if wantAnim and wpMarker:IsShown() then
         if not wpMarker.rimBreatheAnim:IsPlaying() then
             wpMarker.rimBreatheAnim:Play()
@@ -967,7 +972,7 @@ local function PlayBeamSpawnAnim()
     StopBeamSpawnAnims()
     local bh = GetBeamMetrics()
     local edge = (wpAtEdge == true) and (not wpPreviewActive)
-    if mod:GetDB().beamAnim == false or edge then
+    if mod:GetDB().beamAnim == false or edge or IsBeamUnlockQuiet() then
         ApplyBeamGeometry()
         SyncRimBreathe()
         return
@@ -1013,12 +1018,7 @@ local function SafeCall1(fn, ...)
 end
 
 local function IsObjForbidden(obj)
-    if not obj then return true end
-    if obj.IsForbidden then
-        local ok, forb = pcall(obj.IsForbidden, obj)
-        if not ok or forb then return true end
-    end
-    return false
+    return F.IsForbiddenFrame(obj)
 end
 
 local function IsBeamAllowedForCurrentTarget()
@@ -1637,11 +1637,23 @@ end
 -- ---------------------------------------------------------------------------
 -- 诊断信息输出：/kk nav
 -- ---------------------------------------------------------------------------
+local BEAM_MODE_NAMES = {
+    glacier = "冰川蓝紫",
+    class   = "职业渐变",
+    brand   = "青草翡翠",
+    gold    = "星辉暖金",
+    violet  = "琉璃幻紫",
+}
+
+local function BoolZH(v)
+    return v and "是" or "否"
+end
+
 function mod:DumpDiagnostics()
-    local EUI = _G.EllesmereUI
+    local EUI = F.EUI and F.EUI.Get() or _G.EllesmereUI
     local euiNavOn = EUI and EUI._InGameNavigation and EUI._InGameNavigation.Get
         and EUI._InGameNavigation.Get("enabled")
-    local cvar = _G.C_CVar and _G.C_CVar.GetCVar and F.PlainString(_G.C_CVar.GetCVar("showInGameNavigation"), "?") or "?"
+    local cvar = _G.C_CVar and _G.C_CVar.GetCVar and F.PlainString(_G.C_CVar.GetCVar("showInGameNavigation"), "未知") or "未知"
     local ST = _G.C_SuperTrack
     local CN = _G.C_Navigation
     local isAny = ST and ST.IsSuperTrackingAnything and ST.IsSuperTrackingAnything()
@@ -1654,26 +1666,27 @@ function mod:DumpDiagnostics()
     local api = GetPolestarAPI()
     local psT = api and api.Target and api.Target()
     local db = self:GetDB()
+    local modeName = BEAM_MODE_NAMES[db.beamColorMode or "glacier"] or tostring(db.beamColorMode or "冰川蓝紫")
 
-    F.Print("3D 光柱导航诊断 (/kk nav)：")
-    _G.print("  • 光柱引擎=" .. (IsKkowoBeamDesired() and ("kkowoUI/" .. tostring(db.beamColorMode or "glacier")) or "EUI")
-        .. " | EUI光柱=" .. tostring(euiNavOn)
-        .. " | CVar showInGameNavigation=" .. tostring(cvar)
-        .. " | Polestar联动=" .. tostring(polestarFollowed)
-        .. " | 重复绿标隐藏=" .. tostring(polestarPinHidden))
-    _G.print("  • SuperTrack active=" .. tostring(isAny)
-        .. " | type=" .. tostring(stType)
-        .. " | UserWaypoint=" .. (wpM and string_format("#%d (%.1f, %.1f)", wpM, wpX * 100, wpY * 100) or "无"))
-    _G.print("  • C_Navigation frame=" .. tostring(navF ~= nil)
-        .. " | validPos=" .. tostring(validPos)
-        .. " | targetState=" .. tostring(tState)
-        .. " | dist=" .. (dist and string_format("%.1f米", dist) or "无"))
+    F.Print("3D 光柱导航诊断（/kk nav）：")
+    _G.print("  • 光柱引擎=" .. (IsKkowoBeamDesired() and ("kkowoUI（" .. modeName .. "）") or "EUI 原生")
+        .. " | EUI 光柱=" .. (euiNavOn and "开" or "关")
+        .. " | 系统导航开关=" .. tostring(cvar)
+        .. " | 北极星联动=" .. BoolZH(polestarFollowed)
+        .. " | 重复绿标隐藏=" .. BoolZH(polestarPinHidden))
+    _G.print("  • 超级追踪=" .. BoolZH(isAny)
+        .. " | 追踪类型=" .. tostring(stType or "无")
+        .. " | 地图标记=" .. (wpM and string_format("#%d (%.1f, %.1f)", wpM, wpX * 100, wpY * 100) or "无"))
+    _G.print("  • 导航锚点=" .. BoolZH(navF ~= nil)
+        .. " | 屏幕可见=" .. BoolZH(validPos)
+        .. " | 目标状态=" .. tostring(tState or "无")
+        .. " | 距离=" .. (dist and string_format("%.1f米", dist) or "无"))
     if type(psT) == "table" then
         local leg = (type(psT.next) == "table" and psT.next.map) and psT.next or psT
-        _G.print("  • Polestar 当前目标：" .. tostring(leg.title or psT.title or "?")
+        _G.print("  • 北极星当前目标：" .. tostring(leg.title or psT.title or "未知")
             .. string_format(" (#%s %.1f, %.1f)", tostring(leg.map), (F.PlainNumber(leg.x, 0) or 0) * 100, (F.PlainNumber(leg.y, 0) or 0) * 100))
     else
-        _G.print("  • Polestar 当前目标：无")
+        _G.print("  • 北极星当前目标：无")
     end
 end
 
@@ -1706,11 +1719,27 @@ function mod:OnEnable()
         EnsurePolestarFollower()
         EnsureWorldMapShareHook()
         SyncKkowoBeamState(false)
-        C_Timer.After(0.6, QueuePolestarSync)
+        C_Timer.After(0.6, function()
+            if mod._active then QueuePolestarSync() end
+        end)
     end)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
-        C_Timer.After(0.3, QueuePolestarSync)
+        C_Timer.After(0.3, function()
+            if mod._active then QueuePolestarSync() end
+        end)
     end)
+
+    if F.Mover and F.Mover.OnUnlockChanged then
+        self._unlockUnreg = F.Mover.OnUnlockChanged(function(unlocked)
+            if not mod._active then return end
+            if unlocked then
+                StopBeamSpawnAnims()
+                if wpMarker and wpMarker.rimBreatheAnim then wpMarker.rimBreatheAnim:Stop() end
+            else
+                SyncRimBreathe()
+            end
+        end)
+    end
 
     if not setItemRefHooked and _G.hooksecurefunc then
         setItemRefHooked = true
@@ -1765,6 +1794,10 @@ function mod:IsReadyForGroundPin()
 end
 
 function mod:OnDisable()
+    if type(self._unlockUnreg) == "function" then
+        self._unlockUnreg()
+        self._unlockUnreg = nil
+    end
     groundSolving = false
     userWpQueued = false
     polestarSyncQueued = false

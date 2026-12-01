@@ -32,8 +32,7 @@ local MAX_SYNC_RETRIES = 10
 local QueueSync   -- forward：Sync 在存档未就绪时要自我重排
 
 local function CDM()
-    local E = _G.EllesmereUI
-    local ns = E and E._ModuleNS and E._ModuleNS[CDM_ADDON]
+    local ns = F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS(CDM_ADDON) or nil
     if type(ns) ~= "table" then return nil end
     if type(ns.GetTrackedBuffBars) ~= "function" or type(ns.BuildTrackedBuffBars) ~= "function"
         or type(ns.GetActiveSpecKey) ~= "function" or type(ns.TBB_DEFAULT_BAR) ~= "table" then
@@ -45,11 +44,11 @@ end
 local function Known(id)
     if _G.IsPlayerSpell then
         local ok, v = pcall(_G.IsPlayerSpell, id)
-        if ok and v == true then return true end
+        if ok and not F.IsSecret(v) and v == true then return true end
     end
     if _G.IsSpellKnown then
         local ok, v = pcall(_G.IsSpellKnown, id)
-        if ok and v == true then return true end
+        if ok and not F.IsSecret(v) and v == true then return true end
     end
     return false
 end

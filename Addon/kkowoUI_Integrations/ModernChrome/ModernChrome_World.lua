@@ -365,21 +365,21 @@ F.DumpTrainerDebug = function()
     local okA, fA = pcall(gf or function() return nil end, "available")
     local okU, fU = pcall(gf or function() return nil end, "used")
     local okN, fN = pcall(gf or function() return nil end, "unavailable")
-    local petName = "none"
+    local petName = "无"
     if _G.UnitName then
         local okPN, pn = pcall(_G.UnitName, "pet")
-        if okPN then petName = F.PlainString(pn, "none") or "none" end
+        if okPN then petName = F.PlainString(pn, "无") or "无" end
     end
-    F.Print(string_format("TrainerDebug: shown=%s beast=%s pet=%s gen=%d/%d cyc=%d att=%d type=%s n=%d(a=%d/u=%d/x=%d) | fA=%s fU=%s fX=%s",
-        tostring(F.SafeIsShown(ctf)), tostring(IsBeastTrainingContext()), petName,
+    F.Print(string_format("训练师诊断：显示=%s 野兽训练=%s 宠物=%s 代次=%d/%d 轮次=%d 尝试=%d 类型=%s 项数=%d（可学%d/已学%d/不可学%d）| 筛选：可学=%s 已学=%s 不可学=%s",
+        F.SafeIsShown(ctf) and "是" or "否", IsBeastTrainingContext() and "是" or "否", petName,
         trainerOpenGen, trainerDoneGen, trainerBeastCycledGen, trainerAttemptsForGen,
-        okTT and SafeDebugStr(tt) or "nil", n, cntAvail, cntUsed, cntUnavail,
-        okA and SafeDebugStr(fA) or "err", okU and SafeDebugStr(fU) or "err", okN and SafeDebugStr(fN) or "err"))
+        okTT and SafeDebugStr(tt) or "无", n, cntAvail, cntUsed, cntUnavail,
+        okA and SafeDebugStr(fA) or "异常", okU and SafeDebugStr(fU) or "异常", okN and SafeDebugStr(fN) or "异常"))
     if _G.GetTrainerServiceInfo and n > 0 then
         for i = 1, math_min(n, 8) do
             local okI, r1, r2, r3, r4 = pcall(_G.GetTrainerServiceInfo, i)
             if okI then
-                F.Print(string_format("  [%d] r1=%s r2=%s r3=%s r4=%s", i,
+                F.Print(string_format("  [%d] 名称=%s 等级=%s 状态=%s 花费=%s", i,
                     SafeDebugStr(r1), SafeDebugStr(r2), SafeDebugStr(r3), SafeDebugStr(r4)))
             end
         end

@@ -772,41 +772,65 @@ end
 -- 生命周期：登录挂载 ESC 增强、DeadGuard 与 PatchGuard
 -- ---------------------------------------------------------------------------
 local guardFrame = nil
+local guardBooted = false
+
+local function RunGuardLoginBoot()
+    if guardBooted then return end
+    guardBooted = true
+    SetupThirdPartyEscapeClose()
+    F.InstallBigWigsMissingPopupGuard()
+    SyncForeverFishingGuard()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(3.0, function()
+            if mod._active and F.db and F.db.autoDisableDeadAddons ~= false then
+                F.DisableDeadAddons(false)
+            end
+        end)
+        C_Timer.After(4.5, function()
+            SetupThirdPartyEscapeClose()
+            if not (mod._active and mod:GetDB().patchGuardAlert ~= false) then
+                return
+            end
+            local missing = {}
+            for _, p in ipairs(F.CheckPatches()) do
+                if not p.ok then missing[#missing + 1] = p.name end
+            end
+            if #missing > 0 then
+                F.Print("|cffffb84d以下功能可能被更新覆盖|r：" .. table_concat(missing, "、")
+                    .. "；退出游戏后运行重打脚本恢复（/kk doctor 查看详情）。")
+            end
+        end)
+    end
+end
 
 function mod:OnDisable()
     pendingReturnFrame = nil
+    if activeOverlayFrame then
+        RestoreOverlayLayer(activeOverlayFrame)
+        activeOverlayFrame = nil
+    end
+    if overlaySwallowFrame then
+        overlaySwallowFrame:Hide()
+    end
 end
 
 function mod:OnEnable()
     SetupThirdPartyEscapeClose()
     F.InstallBigWigsMissingPopupGuard()
+    -- Modules.lua 在 PLAYER_LOGIN 回调内调用 OnEnable()；若已登录或已引导，直接执行一次，
+    -- 避免新建帧再注册 PLAYER_LOGIN 错过当前派发导致 DeadGuard / PatchGuard / 钓鱼防冲突永不触发。
+    local loggedIn = (_G.IsLoggedIn and select(2, pcall(_G.IsLoggedIn)) == true)
+        or (F.Modules and F.Modules.IsBooted and F.Modules.IsBooted() == true)
+    if loggedIn then
+        RunGuardLoginBoot()
+        return
+    end
     if not guardFrame then
         guardFrame = CreateFrame("Frame")
         guardFrame:RegisterEvent("PLAYER_LOGIN")
         guardFrame:SetScript("OnEvent", function(self)
             self:UnregisterAllEvents()
-            SetupThirdPartyEscapeClose()
-            F.InstallBigWigsMissingPopupGuard()
-            SyncForeverFishingGuard()
-            C_Timer.After(3.0, function()
-                if F.db and F.db.autoDisableDeadAddons ~= false then
-                    F.DisableDeadAddons(false)
-                end
-            end)
-            C_Timer.After(4.5, function()
-                SetupThirdPartyEscapeClose()
-                if not (mod._active and mod:GetDB().patchGuardAlert ~= false) then
-                    return
-                end
-                local missing = {}
-                for _, p in ipairs(F.CheckPatches()) do
-                    if not p.ok then missing[#missing + 1] = p.name end
-                end
-                if #missing > 0 then
-                    F.Print("|cffffb84d以下功能可能被更新覆盖|r：" .. table_concat(missing, "、")
-                        .. "；退出游戏后运行重打脚本恢复（/kk doctor 查看详情）。")
-                end
-            end)
+            RunGuardLoginBoot()
         end)
     end
 end

@@ -369,9 +369,17 @@ local function IsPlayerTankRoleSafe()
     if cls == "WARRIOR" and _G.GetShapeshiftForm then
         local okF, f = pcall(_G.GetShapeshiftForm)
         if okF and F.PlainNumber(f, 0) == 2 then return true end -- 防御姿态
-    elseif cls == "DRUID" and _G.GetShapeshiftForm then
-        local okF, f = pcall(_G.GetShapeshiftForm)
-        if okF and F.PlainNumber(f, 0) == 1 then return true end -- 熊形态
+    elseif cls == "DRUID" then
+        if _G.GetShapeshiftFormID then
+            local okID, fid = pcall(_G.GetShapeshiftFormID)
+            local idNum = okID and F.PlainNumber(fid, nil) or nil
+            if idNum == 5 or idNum == 8 then return true end -- 熊形态 / 巨熊形态
+            if idNum ~= nil then return false end
+        end
+        if _G.GetShapeshiftForm then
+            local okF, f = pcall(_G.GetShapeshiftForm)
+            if okF and F.PlainNumber(f, 0) == 1 then return true end -- 兼容兜底
+        end
     end
     return false
 end
@@ -1546,7 +1554,7 @@ local function EnsureTopRightMicroToggle()
             _G.GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT", 0, -4)
             _G.GameTooltip:AddLine("右上角暴雪原生增益栏", ST.COLORS.info[1], ST.COLORS.info[2], ST.COLORS.info[3])
             if trState.tempExpanded then
-                _G.GameTooltip:AddLine("当前：已临时展开原生 Buff/Debuff", 0.94, 0.96, 0.99)
+                _G.GameTooltip:AddLine("当前：已临时展开原生增益与减益", 0.94, 0.96, 0.99)
                 _G.GameTooltip:AddLine("点击再次收起，保持右上角清爽", 0.72, 0.78, 0.85)
             else
                 _G.GameTooltip:AddLine("当前：已全部集成到双翼上下，右上角清爽收起", 0.94, 0.96, 0.99)
@@ -1815,7 +1823,11 @@ SyncTopRightAuraDedupe = function(repositionMicro)
         if repositionMicro or not wasShown then
             PositionTopRightMicroToggle(mb)
         end
-        local over = mb.IsMouseOver and mb:IsMouseOver()
+        local over = false
+        if mb.IsMouseOver then
+            local okOver, isOver = pcall(mb.IsMouseOver, mb)
+            if okOver and not F.IsSecret(isOver) and isOver == true then over = true end
+        end
         if trState.tempExpanded then
             mb._bg:SetVertexColor(0.10, 0.24, 0.14, 0.86)
             ST.ApplyRoundedBorder(mb, 5, ST.COLORS.info[1], ST.COLORS.info[2], ST.COLORS.info[3], 0.92, 4)
@@ -2712,7 +2724,7 @@ local function BuildCoreHUD()
             _G.GameTooltip:SetOwner(self, self._isPerm and "ANCHOR_TOP" or "ANCHOR_BOTTOM", 0, self._isPerm and 4 or -4)
             local shownTip = false
             if not self._fromCache then
-                if self._auraInstanceID ~= nil then
+                if type(self._auraInstanceID) ~= "nil" then
                     if self._isDebuff and _G.GameTooltip.SetUnitDebuffByAuraInstanceID then
                         shownTip = pcall(_G.GameTooltip.SetUnitDebuffByAuraInstanceID, _G.GameTooltip, "player", self._auraInstanceID)
                     elseif (not self._isDebuff) and _G.GameTooltip.SetUnitBuffByAuraInstanceID then
@@ -2781,11 +2793,11 @@ local function BuildCoreHUD()
                 if expT and expT > now then
                     local rem = math_floor(expT - now + 0.5)
                     if rem >= 3600 then
-                        remStr = string_format("  %dh", math_floor(rem / 3600))
+                        remStr = string_format("  %d时", math_floor(rem / 3600))
                     elseif rem >= 60 then
-                        remStr = string_format("  %dm", math_floor(rem / 60))
+                        remStr = string_format("  %d分", math_floor(rem / 60))
                     else
-                        remStr = string_format("  %ds", rem)
+                        remStr = string_format("  %d秒", rem)
                     end
                 end
                 _G.GameTooltip:AddLine("• " .. nm .. remStr, 0.92, 0.95, 0.98)

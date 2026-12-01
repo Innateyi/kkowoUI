@@ -474,7 +474,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     }, {
         type = "toggle",
         text = "自动确认绑定",
-        tooltip = "拾取或 Roll 拾取绑定物品时自动点击确认。",
+        tooltip = "拾取或掷点拾取绑定物品时自动点击确认。",
         getValue = function() return db.autoConfirmBind == true end,
         setValue = function(v) db.autoConfirmBind = v == true end,
     })

@@ -126,8 +126,11 @@ end'''
 FILE_PATCHES = {
     'EllesmereUIChat.toc': [
         (
-            '## Title: |cff0cd29fEllesmereUI|r Chat\n',
-            '# [fui-chat-fasttab v6]\n## Title: |cff0cd29fEllesmereUI|r Chat by kkowo\n',
+            (
+                '## Title: |cff0cd29fEllesmereUI|r Chat\n',
+                '# [fui-chat-fasttab v6]\n## Title: |cff0cd29fEllesmereUI|r Chat by kkowo\n',
+            ),
+            '# [fui-chat-fasttab v6]\n## Title: |cff0cd29fEllesmereUI|r Chat by kkowo\n## Title-zhCN: |cff0cd29fEUI|r 聊天增强（kkowoUI 优化版）\n',
         ),
     ],
     'EllesmereUIChat.lua': [

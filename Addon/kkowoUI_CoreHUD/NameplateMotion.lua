@@ -159,8 +159,7 @@ local function IsSafe(f)
 end
 
 local function GetEUINPNS()
-    local EUI = _G.EllesmereUI
-    return EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUINameplates or nil
+    return F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUINameplates") or nil
 end
 
 local function GetEUIPlates()
@@ -293,6 +292,8 @@ end
 local function ClearPlateCastContrast(plate, fx)
     if not fx then return end
     if fx.castGlow then fx.castGlow:Hide() end
+    if fx.castGlowSecretInt then fx.castGlowSecretInt:Hide() end
+    if fx.castGlowSecretLock then fx.castGlowSecretLock:Hide() end
     if fx.castBorderApplied and plate and IsSafe(plate.cast) then
         fx.castBorderApplied = false
         if fx.rounded and not plate._npRounded then
@@ -620,6 +621,18 @@ local function SyncEUINPRoundProfile(enable)
     local prof = GetEUINPProfile()
     local npNS = GetEUINPNS()
     if type(prof) ~= "table" then return end
+    local profKey = (F.EUI and F.EUI.GetActiveProfileName and F.EUI.GetActiveProfileName()) or "Default"
+    if type(db.savedEUICornerRadiusByProfile) ~= "table" then
+        db.savedEUICornerRadiusByProfile = {}
+    end
+    -- 兼容迁移旧版单标量备份到按当前配置表名索引的表，防止切换 EUI 配置表后跨档还原污染
+    if db.savedEUICornerRadius ~= nil then
+        if db.savedEUICornerRadiusByProfile[profKey] == nil then
+            db.savedEUICornerRadiusByProfile[profKey] = db.savedEUICornerRadius
+        end
+        db.savedEUICornerRadius = nil
+    end
+    local savedMap = db.savedEUICornerRadiusByProfile
     local changed = false
     -- 本模块只管理「血条与施法条圆角」，绝不强开 EUI 的光环图标圆角（cornerRadiusAuras）：
     -- 姓名板裁剪图标开启时（如 15% 裁切为扁矩形），6px 图标圆角会削去大量四角导致图标残缺。
@@ -637,8 +650,8 @@ local function SyncEUINPRoundProfile(enable)
     end
     if enable then
         local targetRad = math_max(4, math_min(8, ST.GetCornerRadius(6)))
-        if db.savedEUICornerRadius == nil then
-            db.savedEUICornerRadius = (prof.cornerRadius == nil) and "nil" or prof.cornerRadius
+        if savedMap[profKey] == nil then
+            savedMap[profKey] = (prof.cornerRadius == nil) and "nil" or prof.cornerRadius
         end
         if prof.cornerRadius ~= targetRad then
             prof.cornerRadius = targetRad
@@ -656,13 +669,13 @@ local function SyncEUINPRoundProfile(enable)
             end
         end
     else
-        if db.savedEUICornerRadius ~= nil then
+        if savedMap[profKey] ~= nil then
             local origRad = nil
-            if db.savedEUICornerRadius ~= "nil" then
-                origRad = db.savedEUICornerRadius
+            if savedMap[profKey] ~= "nil" then
+                origRad = savedMap[profKey]
             end
             prof.cornerRadius = origRad
-            db.savedEUICornerRadius = nil
+            savedMap[profKey] = nil
             changed = true
         end
         lastReloadedRad = nil
@@ -875,6 +888,28 @@ local function ApplyHostileNameColor(plate, fx, unit, active)
     end
 end
 
+local function EnsureSecretCastGlowPair(plate, fx)
+    if fx.castGlowSecretInt and fx.castGlowSecretLock then return true end
+    if not IsSafe(plate.cast) then return false end
+    local cLvl = F.PlainNumber(plate.cast.GetFrameLevel and plate.cast:GetFrameLevel(), 10) or 10
+    local function makeEdgeBox(r, g, b, a)
+        local f = CreateFrame("Frame", nil, plate.cast)
+        f:SetPoint("TOPLEFT", plate.cast, "TOPLEFT", -1, 1)
+        f:SetPoint("BOTTOMRIGHT", plate.cast, "BOTTOMRIGHT", 1, -1)
+        f:SetFrameLevel(cLvl + 7)
+        f:EnableMouse(false)
+        local t1 = f:CreateTexture(nil, "OVERLAY", nil, 6); t1:SetColorTexture(r, g, b, a); t1:SetHeight(1.5); t1:SetPoint("TOPLEFT"); t1:SetPoint("TOPRIGHT")
+        local t2 = f:CreateTexture(nil, "OVERLAY", nil, 6); t2:SetColorTexture(r, g, b, a); t2:SetHeight(1.5); t2:SetPoint("BOTTOMLEFT"); t2:SetPoint("BOTTOMRIGHT")
+        local t3 = f:CreateTexture(nil, "OVERLAY", nil, 6); t3:SetColorTexture(r, g, b, a); t3:SetWidth(1.5); t3:SetPoint("TOPLEFT"); t3:SetPoint("BOTTOMLEFT")
+        local t4 = f:CreateTexture(nil, "OVERLAY", nil, 6); t4:SetColorTexture(r, g, b, a); t4:SetWidth(1.5); t4:SetPoint("TOPRIGHT"); t4:SetPoint("BOTTOMRIGHT")
+        f:Hide()
+        return f
+    end
+    fx.castGlowSecretInt = makeEdgeBox(1.00, 0.78, 0.24, 0.96)
+    fx.castGlowSecretLock = makeEdgeBox(0.56, 0.58, 0.64, 0.78)
+    return true
+end
+
 local function UpdatePlateCastContrast(plate, fx, unit)
     if not (fx and fx.castGlow) then return end
     if not (mod._active and mod:GetDB().castContrast ~= false and unit and F.SafeIsShown(plate.cast)) then
@@ -897,10 +932,25 @@ local function UpdatePlateCastContrast(plate, fx, unit)
             notInt = ni
         end
     end
-    if (not hasCast) or F.IsSecret(notInt) then
+    if not hasCast then
         ClearPlateCastContrast(plate, fx)
         return
     end
+    if F.IsSecret(notInt) then
+        -- 12.1 机密可打断布尔：交由 GPU SetAlphaFromBoolean 双层渲染，零 Lua 比较
+        if EnsureSecretCastGlowPair(plate, fx) and fx.castGlowSecretInt.SetAlphaFromBoolean then
+            fx.castGlow:Hide()
+            fx.castGlowSecretInt:Show()
+            fx.castGlowSecretLock:Show()
+            pcall(fx.castGlowSecretLock.SetAlphaFromBoolean, fx.castGlowSecretLock, notInt, 1, 0)
+            pcall(fx.castGlowSecretInt.SetAlphaFromBoolean, fx.castGlowSecretInt, notInt, 0, 1)
+            return
+        end
+        ClearPlateCastContrast(plate, fx)
+        return
+    end
+    if fx.castGlowSecretInt then fx.castGlowSecretInt:Hide() end
+    if fx.castGlowSecretLock then fx.castGlowSecretLock:Hide() end
     local isUnint = (notInt == true)
     local r, g, b, a
     if isUnint then
@@ -1119,7 +1169,7 @@ end
 outlineAnimTask._tick = function(task, dt)
     local plate = task.plate
     local fx = task.fx
-    if not (mod._active and ST.IsFXEnabled("fx_plateOutline") and plate and fx and F.SafeIsShown(plate)) then
+    if not (mod._active and ST.IsFXEnabled("fx_plateOutline") and not M.IsUnlockQuiet() and plate and fx and F.SafeIsShown(plate)) then
         if fx and fx.targetOutline then fx.targetOutline:Hide() end
         if plate and fx then ClearOutlineRoundedBorder(plate, fx) end
         task.plate = nil
@@ -1611,11 +1661,10 @@ function mod:OnEnable()
     end
     self:RegisterEvent("PLAYER_ENTERING_WORLD", RunTeleportSweepBurst)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", RunTeleportSweepBurst)
-    self:RegisterEvent("RAID_TARGET_UPDATE", function()
-        C_Timer.After(0, function()
-            if mod._active then RefreshAllPlates(false) end
-        end)
+    local QueueRaidTargetRefresh = F.Debounce(0.05, function()
+        if mod._active then RefreshAllPlates(false) end
     end)
+    self:RegisterEvent("RAID_TARGET_UPDATE", QueueRaidTargetRefresh)
 
     SweepBlizzNameplateFlash()
     RefreshAllPlates(true)
@@ -1628,6 +1677,8 @@ function mod:OnDisable()
     for u in pairs(dirtyAddUnits) do dirtyAddUnits[u] = nil end
     for u in pairs(dirtyCastUnits) do dirtyCastUnits[u] = nil end
     activeOutlinePlate = nil
+    outlineAnimTask.plate = nil
+    outlineAnimTask.fx = nil
     M.UnregisterTask(outlineAnimTask)
     SyncEUINPRoundProfile(false)
     SyncFriendlyPlateGlows()
@@ -1652,12 +1703,16 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
 
+    local function RefreshIfActive()
+        if mod._active then RefreshAllPlates(true) end
+    end
+
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
         text = "姓名板圆角",
         tooltip = "为 EUI 姓名板的血条与施法条加上圆角细边框。",
         getValue = function() return db.roundBars ~= false end,
-        setValue = function(v) db.roundBars = v == true; RefreshAllPlates(true) end,
+        setValue = function(v) db.roundBars = v == true; RefreshIfActive() end,
     })
     y = y - h
 
@@ -1666,13 +1721,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         text = "细框高亮",
         tooltip = "关闭宽大外发光，改用贴边圆角细框标出目标。",
         getValue = function() return db.muteCrudeTargetGlow ~= false end,
-        setValue = function(v) db.muteCrudeTargetGlow = v == true; RefreshAllPlates(true) end,
+        setValue = function(v) db.muteCrudeTargetGlow = v == true; RefreshIfActive() end,
     }, {
         type = "toggle",
         text = "头顶任务进度",
         tooltip = "在任务怪血条右上方显示击杀或收集进度，野外与副本均生效。",
         getValue = function() return db.showQuestProgress ~= false end,
-        setValue = function(v) db.showQuestProgress = v == true; WipeQuestCache(); RefreshAllPlates(true) end,
+        setValue = function(v) db.showQuestProgress = v == true; WipeQuestCache(); RefreshIfActive() end,
     })
     y = y - h
 
@@ -1681,7 +1736,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         text = "目标两侧箭头",
         tooltip = "在当前目标姓名板两侧显示动态脉冲指向箭头。",
         getValue = function() return db.breathingArrows ~= false end,
-        setValue = function(v) db.breathingArrows = v == true; RefreshAllPlates(true) end,
+        setValue = function(v) db.breathingArrows = v == true; RefreshIfActive() end,
     }, {
         type = "dropdown",
         text = "箭头造型",
@@ -1696,7 +1751,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         },
         order = { "split", "double", "bracket", "crystal", "curved", "winged" },
         getValue = function() return db.arrowStyle or "split" end,
-        setValue = function(v) db.arrowStyle = v; RefreshAllPlates(true) end,
+        setValue = function(v) db.arrowStyle = v; RefreshIfActive() end,
     })
     y = y - h
 
@@ -1713,13 +1768,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         },
         order = { "amber", "class", "green", "cyan", "crimson" },
         getValue = function() return db.arrowColorMode or "amber" end,
-        setValue = function(v) db.arrowColorMode = v; RefreshAllPlates(true) end,
+        setValue = function(v) db.arrowColorMode = v; RefreshIfActive() end,
     }, {
         type = "toggle",
         text = "目标斜向条纹",
         tooltip = "为当前目标血条叠加斜向条纹，混战中快速辨认目标。",
         getValue = function() return db.targetStripes ~= false end,
-        setValue = function(v) db.targetStripes = v == true; RefreshAllPlates(true) end,
+        setValue = function(v) db.targetStripes = v == true; RefreshIfActive() end,
     })
     y = y - h
 
@@ -1727,13 +1782,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         type = "toggle",
         text = "压暗非目标板",
         getValue = function() return db.dimNonTarget ~= false end,
-        setValue = function(v) db.dimNonTarget = v == true; RefreshAllPlates(true) end,
+        setValue = function(v) db.dimNonTarget = v == true; RefreshIfActive() end,
     }, {
         type = "toggle",
         text = "敌对玩家红名",
         tooltip = "野外敌对阵营玩家姓名板与顶部目标条显示红名以区分怪物。",
         getValue = function() return db.redHostilePlayers ~= false end,
-        setValue = function(v) db.redHostilePlayers = v == true; RefreshAllPlates(true) end,
+        setValue = function(v) db.redHostilePlayers = v == true; RefreshIfActive() end,
     })
     y = y - h
 
@@ -1745,14 +1800,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             min = 0.20, max = 0.85, step = 0.05,
             disabled = function() return db.targetStripes == false end,
             getValue = function() return F.PlainNumber(db.stripeAlpha, 0.42) or 0.42 end,
-            setValue = function(v) db.stripeAlpha = v; RefreshAllPlates(true) end,
+            setValue = function(v) db.stripeAlpha = v; RefreshIfActive() end,
         }, {
             type = "slider",
             text = "非目标透明度",
             min = 0.45, max = 0.95, step = 0.05,
             disabled = function() return db.dimNonTarget == false end,
             getValue = function() return F.PlainNumber(db.nonTargetAlpha, 0.78) or 0.78 end,
-            setValue = function(v) db.nonTargetAlpha = v; RefreshAllPlates(true) end,
+            setValue = function(v) db.nonTargetAlpha = v; RefreshIfActive() end,
         })
         curY = curY - rh
 
@@ -1760,7 +1815,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             type = "toggle",
             text = "可断高反差",
             getValue = function() return db.castContrast ~= false end,
-            setValue = function(v) db.castContrast = v == true; RefreshAllPlates(true) end,
+            setValue = function(v) db.castContrast = v == true; RefreshIfActive() end,
         }, {
             type = "dropdown",
             text = "掉血残影范围",
@@ -1772,7 +1827,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             },
             order = { "target", "all", "off" },
             getValue = function() return db.trailMode or "target" end,
-            setValue = function(v) db.trailMode = v; SyncHealthTrailEvent(); RefreshAllPlates(true) end,
+            setValue = function(v) db.trailMode = v; if mod._active then SyncHealthTrailEvent(); RefreshAllPlates(true) end end,
         })
         curY = curY - rh
 
@@ -1780,7 +1835,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             type = "toggle",
             text = "过图防闪现",
             getValue = function() return db.suppressTeleportFlash ~= false end,
-            setValue = function(v) db.suppressTeleportFlash = v == true; SweepBlizzNameplateFlash() end,
+            setValue = function(v) db.suppressTeleportFlash = v == true; if mod._active then SweepBlizzNameplateFlash() end end,
         }, blk)
         curY = curY - rh
         return curY

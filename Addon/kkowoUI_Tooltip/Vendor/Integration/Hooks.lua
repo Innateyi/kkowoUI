@@ -75,6 +75,11 @@ end
 
 local function update(tooltip, data, model)
     if not util.canModify(tooltip) or native.isParked(tooltip) then return end
+    if ui.hideInCombat and _G.InCombatLockdown and _G.InCombatLockdown() then
+        restoreNative(tooltip)
+        if tooltip.Hide then pcall(tooltip.Hide, tooltip) end
+        return
+    end
     local panel = getPanel(tooltip)
     local tooltipType = TooltipTypes[panel.dataType]
     if showsOriginal(panel) or not tooltipType then restoreNative(tooltip); return end

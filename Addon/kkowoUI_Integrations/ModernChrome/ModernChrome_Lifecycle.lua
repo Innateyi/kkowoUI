@@ -269,7 +269,7 @@ end
 
 function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
     local db = self:GetDB()
-    local themeDB = F.db and F.db.theme or { accentMode = "class", combatFadeAlpha = 0.18 }
+    local themeDB = (F.DB and F.DB.GetTheme and F.DB.GetTheme()) or { accentMode = "class", combatFadeAlpha = 0.18 }
     local _, h
     local function disabledWhenOff() return not mod:IsEnabled() end
     local offTip = "需先在「界面外观 → 主题与圆角」启用外观与界面统一。"
@@ -295,7 +295,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             tooltip = "只更换头顶伤害与治疗数字字体（需重登或重启）。",
             values = {
                 youshe  = "优设标题黑（推荐）",
-                smiley  = "得意黑 SmileySans",
+                smiley  = "得意黑",
                 default = "游戏原生字体",
             },
             order = { "youshe", "smiley", "default" },
@@ -411,7 +411,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
         _, h = W:DualRow(parent, y, {
             type = "toggle",
             text = "掷点条（EUI）",
-            tooltip = "位置在 EUI 解锁的「Loot Rolls」；关闭需重载才回暴雪弹窗。",
+            tooltip = "位置在解锁模式的「拾取掷点」；关闭需重载才回暴雪弹窗。",
             getValue = function()
                 if F.IsAddOnLoaded("EllesmereUIQoL") and MC.EUILootRollsAvailable and MC.EUILootRollsAvailable() then
                     return MC.EUILootRollsEnabled()
@@ -423,11 +423,11 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
                 if not MC.SyncEUILootRolls then return end
                 local ok = MC.SyncEUILootRolls(v == true)
                 if ok and MC.InstallEUILootRollsUnlockHook then
-                    -- 解锁界面已经打开时，补出/隐藏 Loot Rolls 移动框
+                    -- 解锁界面已经打开时，补出/隐藏拾取掷点移动框
                     MC.InstallEUILootRollsUnlockHook()
                 end
                 if not ok then
-                    F.Print("未找到 EUI 掷点列表，请确认已启用 EllesmereUI QoL。")
+                    F.Print("未找到 EUI 拾取掷点列表，请确认已启用相关模块。")
                 elseif v ~= true then
                     F.Print("已关闭 EUI 掷点条；重载界面后恢复暴雪掷点弹窗。")
                 end
@@ -450,9 +450,9 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             }, {
                 type = "toggle",
                 text = "美化报错窗",
-                tooltip = "美化报错口袋窗口，并在发现插件功能重叠时提示。",
-                getValue = function() return db.conflictCheck ~= false end,
-                setValue = function(v) db.conflictCheck = v == true; db.skinBugSack = v == true; SkinBugSackIfReady() end,
+                tooltip = "将报错口袋窗口统一为暗色现代样式。",
+                getValue = function() return db.skinBugSack ~= false end,
+                setValue = function(v) db.skinBugSack = v == true; SkinBugSackIfReady() end,
             })
             curY = curY - rh
 
@@ -495,7 +495,13 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
                 tooltip = "替换模糊的宠物快乐度图标，保留点击喂食菜单。",
                 getValue = function() return db.hdPetHappy ~= false end,
                 setValue = function(v) db.hdPetHappy = v == true; RefreshHDPetHappiness() end,
-            }, blk)
+            }, {
+                type = "toggle",
+                text = "冲突自动提醒",
+                tooltip = "登录时检测重叠的 EUI 插件模块并提示一键停用。",
+                getValue = function() return db.conflictCheck ~= false end,
+                setValue = function(v) db.conflictCheck = v == true end,
+            })
             curY = curY - rh
             return curY
         end
@@ -653,7 +659,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
         _, h = W:DualRow(parent, y, {
             type = "toggle",
             text = "静音攻击喊",
-            tooltip = "屏蔽角色射箭与挥砍时的喊声，不影响技能与首领语音；同时会关闭「表情音效」（/大笑 等角色发声），关闭开关即原样还原。",
+            tooltip = "屏蔽射箭与挥砍的角色喊声及表情语音，关闭即还原。",
             disabled = disabledWhenOff,
             disabledTooltip = offTip,
             getValue = function() return db.muteAttackGrunts ~= false end,

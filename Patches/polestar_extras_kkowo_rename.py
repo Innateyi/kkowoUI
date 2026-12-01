@@ -33,6 +33,7 @@ BACKUP_ROOT = os.environ.get(
     os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'backups')),
 )
 TITLE = 'Polestar 附加任务（睡袋 / 图书馆 / 18 格包） by kkowo'
+TITLE_ZHCN = '|cff74b9ff北极星扩展任务|r（睡袋 / 图书馆 / 18 格包 · kkowoUI 版）'
 MARK = 'X-KkowoUI-RenamedFrom'
 TEXT_EXT = ('.lua', '.xml', '.toc')
 
@@ -80,7 +81,7 @@ def toc_needs_update(d):
     if os.path.isfile(os.path.join(d, OLD_NAME + '.toc')):
         return True
     txt = open(expected, encoding='utf-8', errors='replace').read()
-    if TITLE not in txt or ('## ' + MARK) not in txt:
+    if TITLE not in txt or TITLE_ZHCN not in txt or ('## ' + MARK) not in txt:
         return True
     if re.search(r'^##\s*Version:', txt, re.M):
         return True
@@ -91,17 +92,23 @@ def rewrite_toc(toc_path):
     raw = open(toc_path, 'rb').read().decode('utf-8-sig')
     crlf = '\r\n' in raw
     lines = raw.replace('\r\n', '\n').split('\n')
-    out, has_mark = [], False
+    out, has_mark, has_zhcn_title = [], False, False
     for ln in lines:
         # 严格禁止 ## Version:（防 Polestar 版本一致性误报）
         if re.match(r'^##\s*Version:', ln):
             continue
-        if re.match(r'^## Title(?:-[A-Za-z]{4})?:', ln):
+        if re.match(r'^## Title-zhCN:', ln):
+            ln = f'## Title-zhCN: {TITLE_ZHCN}'
+            has_zhcn_title = True
+        elif re.match(r'^## Title(?:-[A-Za-z]{4})?:', ln):
             key = ln.split(':', 1)[0]
             ln = f'{key}: {TITLE}'
         if ln.startswith('## ' + MARK):
             has_mark = True
         out.append(ln)
+    if not has_zhcn_title:
+        idx_t = next((i for i, ln in enumerate(out) if ln.startswith('## Title:')), 0)
+        out.insert(idx_t + 1, f'## Title-zhCN: {TITLE_ZHCN}')
     if not has_mark:
         idx = next((i for i, ln in enumerate(out) if ln.startswith('## Dependencies:')), 0)
         out.insert(idx + 1, f'## {MARK}: {OLD_NAME}')

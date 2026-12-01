@@ -67,7 +67,7 @@ end
 
 local function DebugLog(fmt, ...)
     if mod:GetDB().debug == true then
-        F.Print("[GroundPin] " .. string_format(fmt, ...))
+        F.Print("[点地插旗] " .. string_format(fmt, ...))
     end
 end
 
@@ -325,11 +325,8 @@ local function ReadNavProjection()
     if not okF or F.IsSecret(nav) or type(nav) == "nil" then
         return "invalid", nil, nil, nil, false
     end
-    if type(nav.IsForbidden) == "function" then
-        local okFb, forb = pcall(nav.IsForbidden, nav)
-        if not okFb or (not F.IsSecret(forb) and forb == true) then
-            return "secret", nil, nil, nil, true
-        end
+    if F.IsForbiddenFrame(nav) then
+        return "secret", nil, nil, nil, true
     end
     local okV, valid = SafeCall1(CN.HasValidScreenPosition)
     if not okV or F.IsSecret(valid) or valid ~= true then
@@ -422,7 +419,7 @@ local function FinishSolve(success, reason)
     if success then
         local tx = ctx.mapCtx.px + ctx.uE / ctx.mapCtx.w
         local ty = ctx.mapCtx.py - ctx.uN / ctx.mapCtx.h
-        DebugLog("收敛成功: iter=%d samples=%d err=%.2fpx dist=%.1fyd time=%dms (%.1f, %.1f)",
+        DebugLog("收敛成功：迭代=%d 采样=%d 误差=%.2f像素 距离=%.1f码 耗时=%d ms (%.1f, %.1f)",
             ctx.iter, ctx.samples, ctx.lastErr or 0, distYards, elapsedMs, tx * 100, ty * 100)
         if ctx.dryRun then
             RestoreWaypointState(ctx.savedSnap, ctx.wa)
@@ -455,7 +452,7 @@ local function FinishSolve(success, reason)
             })
         end
     else
-        DebugLog("求解失败(%s): iter=%d samples=%d time=%dms",
+        DebugLog("求解失败(%s)：迭代=%d 采样=%d 耗时=%d ms",
             tostring(reason), ctx.iter, ctx.samples, elapsedMs)
         RestoreWaypointState(ctx.savedSnap, ctx.wa)
         if not ctx.dryRun and reason then
@@ -597,7 +594,7 @@ local function AdvanceSolveAfterSample(ctx, okSample, sx, sy, secretHit)
         ctx.sX, ctx.sY = sx, sy
         ctx.lastErr = newErr
         ctx.iterLog[#ctx.iterLog + 1] = { iter = ctx.iter, errPx = newErr, distYards = math_sqrt(ctx.uE * ctx.uE + ctx.uN * ctx.uN) }
-        DebugLog("iter %d: err=%.2fpx dist=%.1fyd", ctx.iter, newErr, math_sqrt(ctx.uE * ctx.uE + ctx.uN * ctx.uN))
+        DebugLog("第 %d 轮：误差=%.2f像素 距离=%.1f码", ctx.iter, newErr, math_sqrt(ctx.uE * ctx.uE + ctx.uN * ctx.uN))
         if newErr <= CONVERGE_PX then
             FinishSolve(true, nil)
             return
@@ -893,7 +890,7 @@ local function StartClickAim()
     clickActive = true
     clickDeadline = GetTime() + CLICK_TIMEOUT_SEC
     local ch = EnsureCrosshair()
-    ch._hint:SetText("左键点地面放置 / 右键或 Esc 取消")
+    ch._hint:SetText("左键点地面放置 / 右键或 ESC 取消")
     PositionCrosshairAtCursor()
     ch:Show()
 
@@ -981,21 +978,22 @@ local function FinishNavProbe(p)
         _G.kkowoUIDB._navprobe = store
     end
 
-    F.Print("GroundPin 探针 (/kk navprobe) 完成，数据已写入 kkowoUIDB._navprobe：")
+    F.Print("点地插旗探针 (/kk navprobe) 完成，数据已写入诊断记录：")
     _G.print(string_format("  1) 导航帧：无标记存在=%s | 有标记存在=%s | 坐标机密=%s",
         tostring(store.hasFrameBefore), tostring(store.hasFrameWithWp), tostring(store.coordSecret)))
-    _G.print(string_format("  2) 投影延迟：首变帧=%s | 稳定帧=%s | 建议K=%s",
+    _G.print(string_format("  2) 投影延迟：首变帧=%s | 稳定帧=%s | 建议帧数=%s",
         tostring(store.firstChangeFrame), tostring(store.stableFrame), tostring(store.suggestedK)))
+    local dirZh = { E = "东", W = "西", N = "北", S = "南" }
     local hParts = {}
     for _, h in ipairs(store.heights or {}) do
-        hParts[#hParts + 1] = string_format("%s:d2=%.0f/d3=%s/dz=%s",
-            h.dir, h.d2, h.d3 and string_format("%.1f", h.d3) or "?", h.dz and string_format("%.1f", h.dz) or "?")
+        hParts[#hParts + 1] = string_format("%s:平距=%.0f/斜距=%s/高差=%s",
+            dirZh[h.dir] or h.dir, h.d2, h.d3 and string_format("%.1f", h.d3) or "?", h.dz and string_format("%.1f", h.dz) or "?")
     end
     _G.print("  3) 25码四向高差：" .. (#hParts > 0 and table.concat(hParts, " | ") or "无有效读数"))
     if store.trial then
-        _G.print(string_format("  4) 试解：ok=%s | err=%.2fpx | samples=%d | %dms | dist=%.1fyd | reason=%s",
+        _G.print(string_format("  4) 试解：成功=%s | 误差=%.2f像素 | 采样=%d | %d ms | 距离=%.1f码 | 状态=%s",
             tostring(store.trial.ok), store.trial.errPx or -1, store.trial.samples or 0,
-            store.trial.elapsedMs or 0, store.trial.distYards or 0, tostring(store.trial.reason or "ok")))
+            store.trial.elapsedMs or 0, store.trial.distYards or 0, tostring(store.trial.reason or "正常")))
     end
 end
 
@@ -1092,6 +1090,10 @@ local function TickNavProbe()
 end
 
 function mod:RunNavProbe()
+    if not mod._active then
+        ShowUIError("请先启用鼠标点地插旗模块")
+        return false
+    end
     if InCombatLockdown and InCombatLockdown() then
         ShowUIError("请脱战后再运行 /kk navprobe")
         return false
@@ -1152,10 +1154,10 @@ function mod:HandleSlash(rest)
     local arg = ((rest or ""):gsub("^%s+", ""):gsub("%s+$", "")):lower()
     if arg == "debug on" or arg == "on" then
         self:GetDB().debug = true
-        F.Print("已开启 GroundPin 求解调试日志。")
+        F.Print("已开启点地插旗求解调试日志。")
     elseif arg == "debug off" or arg == "off" then
         self:GetDB().debug = false
-        F.Print("已关闭 GroundPin 求解调试日志。")
+        F.Print("已关闭点地插旗求解调试日志。")
     elseif arg == "probe" then
         self:RunNavProbe()
     elseif arg == "clear" then
@@ -1169,19 +1171,36 @@ end
 --  5) 生命周期与设置面板
 ----------------------------------------------------------------------
 function mod:OnEnable()
-    self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+    local function CancelAllTransient(reason)
         CancelAiming()
         if solveCtx then
-            FinishSolve(false, "进入战斗，已取消地面导航定位")
+            FinishSolve(false, reason)
         end
         if probeCtx then
-            probeCtx.report.aborted = "combat"
+            probeCtx.report.aborted = reason and "combat" or "zone"
             FinishNavProbe(probeCtx)
         end
+    end
+    self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+        CancelAllTransient("进入战斗，已取消地面导航定位")
     end)
+    self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
+        CancelAllTransient(nil)
+    end)
+    self:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
+        CancelAllTransient(nil)
+    end)
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_GroundPin", function(active)
+            if active then CancelAllTransient(nil) end
+        end)
+    end
 end
 
 function mod:OnDisable()
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_GroundPin", nil)
+    end
     CancelAiming()
     if solveCtx then
         FinishSolve(false, nil)
@@ -1209,7 +1228,7 @@ local function OpenKeybindingsUI()
                 return
             end
         end
-        F.Print("请按 Esc → 选项 → 快捷键 → 插件（kkowoUI 导航）自行绑定按键。")
+        F.Print("请按 ESC → 选项 → 快捷键 → 插件（kkowoUI 导航）自行绑定按键。")
     end
     if type(F.LaunchFromEUI) == "function" then
         F.LaunchFromEUI(doOpen, function() return _G.SettingsPanel or _G.KeyBindingFrame end, { hideEUI = true })

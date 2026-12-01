@@ -54,25 +54,7 @@ local function CountTable(t)
 end
 
 local function GetBugCount()
-    local bg = _G.BugGrabber
-    if type(bg) ~= "table" or type(bg.GetDB) ~= "function" then return 0 end
-    local okDB, db = pcall(bg.GetDB, bg)
-    if not (okDB and type(db) == "table") then return 0 end
-    local sid = nil
-    if type(bg.GetSessionId) == "function" then
-        local okS, s = pcall(bg.GetSessionId, bg)
-        if okS and type(s) == "number" then sid = s end
-    end
-    if not sid and type(_G.BugGrabberDB) == "table" and type(_G.BugGrabberDB.session) == "number" then
-        sid = _G.BugGrabberDB.session
-    end
-    local n = 0
-    for _, err in ipairs(db) do
-        if type(err) == "table" and (not sid or err.session == sid) then
-            n = n + 1
-        end
-    end
-    return n
+    return (F.GetBugCount and F.GetBugCount()) or 0
 end
 
 ----------------------------------------------------------------------
@@ -576,17 +558,18 @@ local function CaptureChatFrameSnapshot(frameIdx, dt)
     }
     if cf2 and IsSafeFrame(cf2) then
         local fsc = cf2.FontStringContainer
-        local pt, rel, rpt, x, y = cf2:GetPoint(1)
+        local okPt, pt, rel, rpt, x, y = pcall(cf2.GetPoint, cf2, 1)
+        if not okPt then pt, rel, rpt, x, y = nil, nil, nil, nil, nil end
         snap.cf2 = {
             shown = SafeBoolMethod(cf2, "IsShown") == true,
-            alpha = Round2(cf2:GetAlpha()),
-            fscAlpha = fsc and IsSafeFrame(fsc) and Round2(fsc:GetAlpha()) or nil,
-            w = Round2(cf2:GetWidth()),
-            h = Round2(cf2:GetHeight()),
-            left = Round2(cf2:GetLeft()),
-            bottom = Round2(cf2:GetBottom()),
+            alpha = Round2(select(2, pcall(cf2.GetAlpha, cf2))),
+            fscAlpha = fsc and IsSafeFrame(fsc) and Round2(select(2, pcall(fsc.GetAlpha, fsc))) or nil,
+            w = Round2(select(2, pcall(cf2.GetWidth, cf2))),
+            h = Round2(select(2, pcall(cf2.GetHeight, cf2))),
+            left = Round2(select(2, pcall(cf2.GetLeft, cf2))),
+            bottom = Round2(select(2, pcall(cf2.GetBottom, cf2))),
             pt = F.PlainString(pt, nil),
-            rel = rel and IsSafeFrame(rel) and rel.GetName and F.PlainString(rel:GetName(), nil) or nil,
+            rel = rel and IsSafeFrame(rel) and rel.GetName and F.PlainString(select(2, pcall(rel.GetName, rel)), nil) or nil,
             rpt = F.PlainString(rpt, nil),
             x = Round2(x),
             y = Round2(y),
@@ -603,11 +586,11 @@ local function CaptureChatFrameSnapshot(frameIdx, dt)
             local bg = okD and type(d) == "table" and d.bg
             if bg and IsSafeFrame(bg) then
                 snap.euiBg2 = {
-                    shown = bg:IsShown() == true,
-                    w = Round2(bg:GetWidth()),
-                    h = Round2(bg:GetHeight()),
-                    top = Round2(bg:GetTop()),
-                    bottom = Round2(bg:GetBottom()),
+                    shown = F.SafeIsShown(bg),
+                    w = Round2(select(2, pcall(bg.GetWidth, bg))),
+                    h = Round2(select(2, pcall(bg.GetHeight, bg))),
+                    top = Round2(select(2, pcall(bg.GetTop, bg))),
+                    bottom = Round2(select(2, pcall(bg.GetBottom, bg))),
                 }
             end
         end
@@ -623,12 +606,12 @@ local function CaptureChatFrameSnapshot(frameIdx, dt)
     end
     if clBar and IsSafeFrame(clBar) then
         snap.clBar = {
-            shown = clBar:IsShown() == true,
-            h = Round2(clBar:GetHeight()),
-            top = Round2(clBar:GetTop()),
+            shown = F.SafeIsShown(clBar),
+            h = Round2(select(2, pcall(clBar.GetHeight, clBar))),
+            top = Round2(select(2, pcall(clBar.GetTop, clBar))),
         }
     end
-    snap.refilter = clProg and IsSafeFrame(clProg) and (clProg:IsShown() == true) or false
+    snap.refilter = clProg and F.SafeIsShown(clProg) or false
     return snap
 end
 
@@ -1395,9 +1378,24 @@ end
 
 local OWNER_COLOR = {
     kkowoUI = "|cffff6b6b[kkowoUI]|r",
-    Blizzard = "|cffffd166[Blizzard]|r",
+    Blizzard = "|cffffd166[暴雪]|r",
     EUI = "|cff6ec6ff[EUI]|r",
     Other = "|cffb0b8c8[其它]|r",
+}
+
+local INST_TYPE_ZH = {
+    none = "野外/主城",
+    party = "五人本",
+    raid = "团本",
+    pvp = "战场",
+    arena = "竞技场",
+    scenario = "场景战役",
+}
+
+local REASON_ZH = {
+    ["effAlpha<0.05"] = "透明不可见",
+    noVisibleRegion = "无可见内容",
+    visible = "可见",
 }
 
 function Diag.ClickCheck(arg)
@@ -1414,9 +1412,9 @@ function Diag.ClickCheck(arg)
 
     local res = Diag.ScanClickBlockers({ ownerFilter = filter })
     F.Print(string_format(
-        "隐形挡点击排查（只读·%s·地点=%s）：鼠标下 %d 个框体，全屏疑似隐形吃点击 %d 个（kkowoUI=%d / Blizzard=%d / EUI=%d / 其它=%d）",
+        "隐形挡点击排查（只读·%s·场景=%s）：鼠标下 %d 个框体，全屏疑似隐形吃点击 %d 个（kkowoUI=%d / 暴雪=%d / EUI=%d / 其它=%d）",
         res.inCombat and "战斗中" or "脱战",
-        tostring(res.instanceType),
+        INST_TYPE_ZH[res.instanceType] or tostring(res.instanceType),
         #res.mouseFoci,
         #res.invisibleBlockers,
         #res.byOwner.kkowoUI,
@@ -1430,15 +1428,15 @@ function Diag.ClickCheck(arg)
         local limit = math_min(#res.mouseFoci, 12)
         for i = 1, limit do
             local r = res.mouseFoci[i]
-            local warn = r.isClickBlocker and " |cffff4444<< 疑似隐形挡点击(" .. r.reason .. ")|r" or ""
+            local warn = r.isClickBlocker and " |cffff4444<< 疑似隐形挡点击（" .. (REASON_ZH[r.reason] or r.reason) .. "）|r" or ""
             _G.print(string_format(
-                "  #%d %s %s [%s:%d] %.0fx%.0f a=%.2f(eff=%.2f) click=%s motion=%s%s",
+                "  #%d %s %s [%s:%d] %.0fx%.0f 透明度=%.2f(实际=%.2f) 可点=%s 悬停=%s%s",
                 i, OWNER_COLOR[r.owner] or "[?]", r.name, r.strata, r.level,
-                r.w, r.h, r.alpha, r.effAlpha, tostring(r.mouseClick), tostring(r.mouseMotion), warn
+                r.w, r.h, r.alpha, r.effAlpha, r.mouseClick and "是" or "否", r.mouseMotion and "是" or "否", warn
             ))
         end
     else
-        _G.print("  鼠标指针下方无框体（或正对 WorldFrame）。")
+        _G.print("  鼠标指针下方无框体（或正对游戏世界）。")
     end
 
     if #res.invisibleBlockers > 0 then
@@ -1452,9 +1450,9 @@ function Diag.ClickCheck(arg)
                 shownCount = shownCount + 1
                 local r = list[i]
                 _G.print(string_format(
-                    "  %s %s [%s:%d] %.0fx%.0f effA=%.2f 原因=%s",
+                    "  %s %s [%s:%d] %.0fx%.0f 实际透明度=%.2f 原因=%s",
                     OWNER_COLOR[r.owner] or "[?]", r.name, r.strata, r.level,
-                    r.w, r.h, r.effAlpha, r.reason
+                    r.w, r.h, r.effAlpha, REASON_ZH[r.reason] or r.reason
                 ))
             end
         end

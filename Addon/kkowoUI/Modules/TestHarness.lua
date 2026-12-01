@@ -477,10 +477,11 @@ local function RunSceneDungeon()
     end
     checks[#checks + 1] = "目标死亡诅咒清理=" .. (curseCleared and "PASS" or "SKIP")
 
-    -- 5) LittleWigs_Classic 副本提示核验
-    local hasBW = F.IsAddOnLoaded("BigWigs") or F.IsAddOnLoaded("LittleWigs")
-    local hasLWC = F.IsAddOnLoaded("LittleWigs_Classic")
-    local lwMsg = (not hasBW) and "未装BigWigs" or (hasLWC and "完整" or "缺LittleWigs_Classic")
+    -- 5) LittleWigs_Classic / LittleWigs_Forever 副本提示核验
+    local hasBW = F.IsAddOnLoaded("BigWigs") or F.IsAddOnLoaded("LittleWigs") or F.IsAddOnLoaded("LittleWigs_Forever")
+    local hasLWC = F.HasCompanionAddon and F.HasCompanionAddon("littlewigs")
+        or F.IsAddOnLoaded("LittleWigs_Classic") or F.IsAddOnLoaded("LittleWigs_Forever")
+    local lwMsg = (not hasBW) and "未装首领警报" or (hasLWC and "完整" or "缺少经典五人本警报")
     checks[#checks + 1] = "五人本警报=" .. lwMsg
 
     ShowBanner("|cff5fd3a6/kktest scene dungeon|r 副本专项验收完成（详情见聊天框）")
@@ -712,6 +713,10 @@ end
 --  /kktest orb：演示双翼施法星环（延迟安全弧/打断抖动）、休息星光 Zzz、OT/低蓝与宠物警示
 ----------------------------------------------------------------------
 function TH.RunOrb()
+    if InCombatLockdown and InCombatLockdown() then
+        F.Print("|cffe0a24b[/kktest orb]|r 战斗中无法运行中球演示，脱战后再试。")
+        return false
+    end
     TH.Reset(true)
     state.activeMode = "orb"
     local ch = F._CoreHUD
@@ -798,9 +803,9 @@ function TH.RunQoL()
     if cb and cb.GetDB then
         notes[#notes + 1] = "聊天模式=" .. tostring(cb:GetDB().dockMode or "card")
     end
-    notes[#notes + 1] = "OpenMapAPI=" .. ((type(_G.OpenMapAPI) == "table") and "已接入" or "未加载")
-    notes[#notes + 1] = "ForeverFishing=" .. ((F.IsAddOnLoaded("ForeverFishing-kkowo") or F.IsAddOnLoaded("ForeverFishing")) and "已加载" or "未加载")
-    ShowBanner("|cff5fd3a6/kktest qol|r QoL 轻提示与联动状态预览中")
+    notes[#notes + 1] = "无缝地图=" .. ((type(_G.OpenMapAPI) == "table") and "已接入" or "未加载")
+    notes[#notes + 1] = "无限钓鱼=" .. ((F.HasCompanionAddon and F.HasCompanionAddon("foreverfishing")) and "已加载" or "未加载")
+    ShowBanner("|cff5fd3a6/kktest qol|r 便利提示与联动状态预览中")
     F.Print("|cff5fd3a6[/kktest qol]|r " .. table_concat(notes, " · "))
     state.lastReport = { mode = "qol", count = #notes }
     return #notes >= 4
@@ -813,13 +818,22 @@ end
 local function PrintUsage()
     F.Print("游戏内测试框架 /kktest 用法：")
     _G.print("  /kktest ui — 强显全部条类/呼吸条/宠物/目标/经验条，肉眼核对对齐与动效")
-    _G.print("  /kktest orb — 演示双翼施法星环/延迟弧/打断抖动/休息星光Zzz/OT与低蓝预警")
-    _G.print("  /kktest qol — 演示卖灰修装/坐骑换装暗玻璃提示、弹窗接管、聊天卡与 OpenMap 状态")
+    _G.print("  /kktest orb — 演示双翼施法星环、延迟弧、打断抖动、休息星光与低蓝预警")
+    _G.print("  /kktest qol — 演示卖灰修装/坐骑换装暗玻璃提示、弹窗接管、聊天卡与地图状态")
     _G.print("  /kktest unlock [on|off] — 模拟进出解锁模式，核验宠物 1:1 尺寸与零演示动画")
     _G.print("  /kktest scene <city|world|dungeon|combat> — 主城 / 野外 / 副本专项 / 高压战斗压测")
     _G.print("  /kktest edge — 超长名、0/满/溢出数值、满级经验条、宠物瞬隐与 4 档极端缩放校验")
-    _G.print("  /kktest reset — 一键清理所有 Mock 状态，恢复正常游戏界面")
+    _G.print("  /kktest reset — 一键清理所有模拟状态，恢复正常游戏界面")
 end
+
+-- 进战自动清理全部模拟预览与模拟解锁态，杜绝战斗中锁定动效或覆写血量文字
+local combatGuard = CreateFrame("Frame")
+combatGuard:RegisterEvent("PLAYER_REGEN_DISABLED")
+combatGuard:SetScript("OnEvent", function()
+    if state.activeMode ~= nil or state.unlockSim then
+        TH.Reset(true)
+    end
+end)
 
 function TH.HandleSlash(msg)
     local raw = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")

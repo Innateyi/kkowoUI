@@ -57,7 +57,7 @@ FILE_PATCHES = [
             ),
             (
                 '## Title-zhCN: Polestar\n',
-                '## Title-zhCN: Polestar by kkowo\n',
+                '## Title-zhCN: |cff74b9ff北极星任务导航|r（kkowoUI 优化版）\n',
             ),
             (
                 '## Title-zhTW: Polestar\n',
@@ -305,11 +305,17 @@ end)''',
 }
 
 
-# 支持从 v2/v3/v4 原地无损升级至 v5（清理旧注释）
+# 支持从 v2/v3/v4 及旧英文标题 v5 原地无损升级至 v5（清理旧注释与统一中文标题）
 LEGACY_UPGRADES = [
     {
         'Polestar.toc': [
+            ('## Title-zhCN: Polestar by kkowo\n', '## Title-zhCN: |cff74b9ff北极星任务导航|r（kkowoUI 优化版）\n'),
+        ],
+    },
+    {
+        'Polestar.toc': [
             ('# [kkowo-polestar-nav v4]\n## Title: Polestar by kkowo\n', '# [kkowo-polestar-nav v5]\n## Title: Polestar by kkowo\n'),
+            ('## Title-zhCN: Polestar by kkowo\n', '## Title-zhCN: |cff74b9ff北极星任务导航|r（kkowoUI 优化版）\n'),
         ],
         'Nav/Walk.lua': [
             (
@@ -404,6 +410,7 @@ local Spots = {
     {
         'Polestar.toc': [
             ('# [kkowo-polestar-nav v3]\n## Title: Polestar by kkowo\n', '# [kkowo-polestar-nav v5]\n## Title: Polestar by kkowo\n'),
+            ('## Title-zhCN: Polestar by kkowo\n', '## Title-zhCN: |cff74b9ff北极星任务导航|r（kkowoUI 优化版）\n'),
         ],
         'Nav/Walk.lua': [
             (
@@ -498,6 +505,7 @@ local Spots = {
     {
         'Polestar.toc': [
             ('# [kkowo-polestar-nav v2]\n## Title: Polestar by kkowo\n', '# [kkowo-polestar-nav v5]\n## Title: Polestar by kkowo\n'),
+            ('## Title-zhCN: Polestar by kkowo\n', '## Title-zhCN: |cff74b9ff北极星任务导航|r（kkowoUI 优化版）\n'),
         ],
         'Nav/Walk.lua': [
             (

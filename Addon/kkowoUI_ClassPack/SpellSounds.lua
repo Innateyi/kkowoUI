@@ -32,8 +32,8 @@ local ENTRIES = {
     { key = "aimed",     spell = "瞄准射击", sound = "AWM",              file = "aimed.mp3",     dur = 1.9,  bowSound = "百磅重战弓", bowFile = "bow_aimed.wav",     bowDur = 1.14, names = { "瞄准射击" } },
     { key = "volley",    spell = "乱射",     sound = "加特林",           file = "volley.mp3",    dur = 6.0,  bowSound = "战阵箭雨",   bowFile = "bow_volley.wav",    bowDur = 6.0,  names = { "乱射" }, channel = true },
     { key = "sniper",    spell = "狙击射击", sound = "巴雷特",           file = "sniper.mp3",    dur = 1.3,  bowSound = "猎龙重弩",   bowFile = "bow_sniper.wav",    bowDur = 1.20, names = { "狙击射击", "狙击" } },
-    { key = "grenade",   spell = "工程手雷", sound = "Fire in the hole", file = "grenade.mp3",   dur = 1.4,  patterns = { "手雷", "手榴弹", "炸弹", "炸药" }, noCraft = true },
-    { key = "trap",      spell = "各类陷阱", sound = "Bomb planted",     file = "trap.mp3",      dur = 1.5,  patterns = { "陷阱$" } },
+    { key = "grenade",   spell = "工程手雷", sound = "小心手雷",       file = "grenade.mp3",   dur = 1.4,  patterns = { "手雷", "手榴弹", "炸弹", "炸药" }, noCraft = true },
+    { key = "trap",      spell = "各类陷阱", sound = "炸弹已布设",     file = "trap.mp3",      dur = 1.5,  patterns = { "陷阱$" } },
     { key = "rapidfire", spell = "急速射击", sound = "战歌（15 秒）",    file = "rapidfire.mp3", dur = 15.0, names = { "急速射击" }, longBGM = true },
     { key = "raptor",    spell = "猛禽一击", sound = "传奇攻杀",         file = "raptor.mp3",    dur = 0.6,  names = { "猛禽一击" } },
 }
@@ -183,18 +183,8 @@ end
 local function IsCraftingOpen()
     for _, n in ipairs({ "TradeSkillFrame", "ProfessionsFrame" }) do
         local f = _G[n]
-        if f then
-            local forb = false
-            if f.IsForbidden then
-                local okF, isF = pcall(f.IsForbidden, f)
-                if not okF or isF then forb = true end
-            end
-            if not forb and f.IsShown then
-                local okS, shown = pcall(f.IsShown, f)
-                if okS and shown then
-                    return true
-                end
-            end
+        if f and F.SafeIsShown(f) then
+            return true
         end
     end
     return false
@@ -241,7 +231,8 @@ function mod:OnSpellEvent(event, _, _, spellID)
         return
     end
     local e = EntryForSpell(spellID)
-    if not e or self:GetDB().off[e.key] == true then
+    local offTbl = self:GetDB().off
+    if not e or (type(offTbl) == "table" and offTbl[e.key] == true) then
         return
     end
     if event == "UNIT_SPELLCAST_CHANNEL_START" then
@@ -290,10 +281,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v)
             db.weaponMode = v
             RefreshEquippedWeapon()
-            local EUI = _G.EllesmereUI
-            if EUI and EUI.RefreshPage then
-                -- force=true 重建整页：否则 EUI 只走快速路径重读数值，「试听：枪/弓」按钮文字不会随武器模式更新
-                pcall(EUI.RefreshPage, EUI, true)
+            if F.EUI and F.EUI.RefreshPage then
+                F.EUI.RefreshPage(true)
             end
         end,
     })
@@ -327,32 +316,40 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     local activeKind = GetActiveWeaponKind()
     local modeTag = (activeKind == "bow") and "当前弓箭" or "当前枪械"
+    if type(db.off) ~= "table" then db.off = {} end
 
     for _, entry in ipairs(ENTRIES) do
         local e = entry
         local _, _, activeSoundName = ResolveEntrySound(e, activeKind)
-        local rowLabel = e.bowSound
-            and (e.spell .. " · 枪:" .. e.sound .. " / 弓:" .. e.bowSound)
-            or (e.spell .. " · " .. e.sound)
+        local detailTip
+        if e.channel then
+            detailTip = "引导时播放（" .. activeSoundName .. "），结束或打断时停止。"
+        elseif e.noCraft then
+            detailTip = "投掷手雷/炸弹时播放「" .. e.sound .. "」，制造窗打开时不响。"
+        elseif e.patterns then
+            detailTip = "施放陷阱类技能时播放「" .. e.sound .. "」。"
+        elseif e.bowSound then
+            detailTip = "枪：" .. e.sound .. " / 弓：" .. e.bowSound .. "（" .. modeTag .. "）。"
+        else
+            detailTip = "施放成功时播放「" .. e.sound .. "」。"
+        end
         _, h = W:DualRow(parent, y, {
             type = "toggle",
-            text = rowLabel,
-            tooltip = e.channel and "开始引导时播放，引导结束或被打断时停止。"
-                or (e.noCraft and "施放含手雷/手榴弹/炸弹/炸药的物品时播放；专业制造窗口打开时不响。")
-                or (e.patterns and "施放任意以「陷阱」结尾的技能时播放。")
-                or (e.bowSound and ("施放成功时按远程武器自动播放（" .. modeTag .. "：" .. activeSoundName .. "）。") or "施放成功时播放。"),
-            getValue = function() return db.off[e.key] ~= true end,
+            text = e.spell,
+            tooltip = detailTip,
+            getValue = function() return type(db.off) ~= "table" or db.off[e.key] ~= true end,
             setValue = function(v)
+                if type(db.off) ~= "table" then db.off = {} end
                 db.off[e.key] = (not v) and true or nil
                 if not v then StopEntry(e.key, 200) end
             end,
         }, {
             type = "button",
-            text = "试听：" .. activeSoundName,
+            text = "试听音效",
             noCapture = true,
             tooltip = e.bowSound
-                and ("按当前模式（" .. modeTag .. "）试听「" .. activeSoundName .. "」，播放中再次点击停止。切换上方武器模式可试听另一套。")
-                or ("点击试听「" .. e.sound .. "」，播放中再次点击停止。"),
+                and ("试听「" .. activeSoundName .. "」（" .. modeTag .. "），再点停止。")
+                or ("试听「" .. e.sound .. "」，播放中再次点击停止。"),
             onClick = function()
                 if IsPlaying(e.key) then
                     StopEntry(e.key, 200)
@@ -364,7 +361,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         y = y - h
     end
 
-    _, h = W:WideButton(parent, "停止全部正在播放的音效", y, function() StopAll(150) end)
+    _, h = W:WideButton(parent, "停止全部音效", y, function() StopAll(150) end)
     y = y - h
     return y
 end

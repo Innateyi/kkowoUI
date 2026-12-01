@@ -19,8 +19,8 @@ local CreateFrame = CreateFrame
 local C_Timer = _G.C_Timer
 
 local mod = F.RegisterModule("instanceTracker", {
-    title = "副本爆本与 CD 追踪",
-    desc = "追踪每小时 5 次爆本倒计时、单趟刷本耗时/经验/金币及多角色团本 CD。",
+    title = "爆本进度追踪",
+    desc = "追踪每小时爆本倒计时、单趟刷本收益与多角色副本进度。",
     group = "quest",
     order = 45,
     defaults = {
@@ -31,6 +31,7 @@ local mod = F.RegisterModule("instanceTracker", {
         entries = {},       -- { { t = epoch, name = str, mapID = num, char = str }, ... }
         recentRuns = {},    -- 最近 15 趟 { name, duration, xp, money, endedAt, char }
         lockouts = {},      -- [charKey] = { { name, id, resetAt, encounters, total, diff }, ... }
+        lastByChar = {},    -- [charKey] = { id = mapID, at = epoch, reset = bool }
     },
 })
 
@@ -59,12 +60,30 @@ local function NowEpoch()
 end
 
 local function CurrentCharKey()
-    local name = _G.UnitName and F.PlainString(_G.UnitName("player"), nil) or "Player"
+    if type(F.GetCharKey) == "function" then
+        local k = F.GetCharKey()
+        if type(k) == "string" and k ~= "" then
+            return k
+        end
+    end
+    local name = _G.UnitName and F.PlainString(_G.UnitName("player"), nil) or "当前角色"
     local realm = _G.GetRealmName and F.PlainString(_G.GetRealmName(), nil) or ""
     if realm and realm ~= "" then
-        return name .. " - " .. realm
+        return name .. "-" .. realm
     end
     return name
+end
+
+local function GetCharLastEntry(db, charKey)
+    if type(db.lastByChar) ~= "table" then
+        db.lastByChar = {}
+    end
+    local rec = db.lastByChar[charKey]
+    if type(rec) ~= "table" then
+        rec = {}
+        db.lastByChar[charKey] = rec
+    end
+    return rec
 end
 
 local function FormatDuration(sec)
@@ -84,15 +103,18 @@ local function FormatCopper(copper)
     copper = math_floor(F.PlainNumber(copper, 0) or 0)
     local sign = copper < 0 and "-" or ""
     local absC = copper < 0 and -copper or copper
+    if type(F.FormatMoney) == "function" then
+        return sign .. F.FormatMoney(absC)
+    end
     local g = math_floor(absC / 10000)
     local s = math_floor((absC % 10000) / 100)
     local c = absC % 100
     if g > 0 then
-        return string_format("%s%dg %ds", sign, g, s)
+        return string_format("%s%d金%02d银", sign, g, s)
     elseif s > 0 then
-        return string_format("%s%ds %dc", sign, s, c)
+        return string_format("%s%d银%02d铜", sign, s, c)
     end
-    return string_format("%s%dc", sign, c)
+    return string_format("%s%d铜", sign, c)
 end
 
 local function SafeMoney()
@@ -303,15 +325,16 @@ local function UpdateInstanceState()
     local db = mod:GetDB()
     local entries = PruneEntries(db, now)
     local charKey = CurrentCharKey()
-    -- 检测是否 1 小时内重进同一未重置副本（跑尸/回城返本）
+    local lastRec = GetCharLastEntry(db, charKey)
+    -- 按角色隔离：检测是否 1 小时内重进同一未重置副本（跑尸/回城返本）
     local sameRecent = false
-    if db._lastInstanceID == cleanID and not db._lastInstanceReset
-        and (now - (F.PlainNumber(db._lastInstanceAt, 0) or 0)) < HOUR_SEC then
+    if lastRec.id == cleanID and not lastRec.reset
+        and (now - (F.PlainNumber(lastRec.at, 0) or 0)) < HOUR_SEC then
         sameRecent = true
     end
-    db._lastInstanceID = cleanID
-    db._lastInstanceAt = now
-    db._lastInstanceReset = false
+    lastRec.id = cleanID
+    lastRec.at = now
+    lastRec.reset = false
 
     if not sameRecent then
         entries[#entries + 1] = {
@@ -345,7 +368,8 @@ local function OnSystemMessage(_, _, msg)
     if not plain or plain == "" then return end
     if plain:find("已重置", 1, true) or plain:find("has been reset", 1, true) then
         local db = mod:GetDB()
-        db._lastInstanceReset = true
+        local lastRec = GetCharLastEntry(db, CurrentCharKey())
+        lastRec.reset = true
         if activeRun then
             activeRun.resetSeen = true
         end
@@ -353,6 +377,10 @@ local function OnSystemMessage(_, _, msg)
 end
 
 local function SafeResetAllInstances()
+    if not mod._active then
+        F.Print("|cffe0a24b请先启用爆本进度追踪模块。|r")
+        return false
+    end
     if _G.InCombatLockdown and _G.InCombatLockdown() then
         F.Print("|cffe0a24b战斗中无法重置副本。|r")
         return false
@@ -365,15 +393,27 @@ local function SafeResetAllInstances()
             return false
         end
     end
-    local inGroup = (_G.IsInGroup and _G.IsInGroup()) or (_G.IsInRaid and _G.IsInRaid())
-    if inGroup and _G.UnitIsGroupLeader and not _G.UnitIsGroupLeader("player") then
-        F.Print("|cffe0a24b仅队长可重置所有副本。|r")
-        return false
+    local inGroup = false
+    if type(_G.IsInGroup) == "function" then
+        local okG, g = pcall(_G.IsInGroup)
+        if okG and (not F.IsSecret(g)) and g == true then inGroup = true end
+    end
+    if not inGroup and type(_G.IsInRaid) == "function" then
+        local okR, r = pcall(_G.IsInRaid)
+        if okR and (not F.IsSecret(r)) and r == true then inGroup = true end
+    end
+    if inGroup and type(_G.UnitIsGroupLeader) == "function" then
+        local okL, isLead = pcall(_G.UnitIsGroupLeader, "player")
+        if okL and (not F.IsSecret(isLead)) and isLead ~= true then
+            F.Print("|cffe0a24b仅队长可重置所有副本。|r")
+            return false
+        end
     end
     if type(_G.ResetInstances) == "function" then
         pcall(_G.ResetInstances)
         local db = mod:GetDB()
-        db._lastInstanceReset = true
+        local lastRec = GetCharLastEntry(db, CurrentCharKey())
+        lastRec.reset = true
         F.Print("|cff5fd3a6已请求重置所有副本。|r")
         return true
     end
@@ -448,11 +488,12 @@ local function AppendTooltip(tip)
             tip:AddDoubleLine(left, FormatDuration(lk.rem), 0.86, 0.88, 0.92, 0.68, 0.74, 0.82)
         end
     end
-    tip:AddLine("右键：打开爆本计时与团本 CD 面板 (/kk inst)", 0.37, 0.83, 0.65)
+    tip:AddLine("右键：打开爆本计时与副本进度面板 (/kk inst)", 0.37, 0.83, 0.65)
 end
 
 local function RefreshPanel()
-    if not (panelFrame and panelFrame:IsShown()) then return end
+    if not (panelFrame and F.SafeIsShown(panelFrame)) then return end
+    if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
     local st = ComputeWindowStats()
     local statusColor = st.locked and "|cffe05263" or (st.inHour >= st.hourCap - 1 and "|cfff0bf57" or "|cff5fd3a6")
     local cdText = st.inHour > 0
@@ -465,7 +506,7 @@ local function RefreshPanel()
 
     local lines = {}
     local locks = CollectActiveLockouts()
-    lines[#lines + 1] = { header = true, left = "全账号团本 / 进度 CD (" .. tostring(#locks) .. ")", right = "剩余重置" }
+    lines[#lines + 1] = { header = true, left = "全账号副本进度 (" .. tostring(#locks) .. ")", right = "剩余重置" }
     if #locks == 0 then
         lines[#lines + 1] = { left = "  暂无已保存的副本进度", right = "" }
     else
@@ -489,7 +530,7 @@ local function RefreshPanel()
             if i > 8 then break end
             local r = runs[i]
             local extra = ""
-            if (r.xp or 0) > 0 then extra = extra .. " +" .. tostring(r.xp) .. "XP" end
+            if (r.xp or 0) > 0 then extra = extra .. " +" .. tostring(r.xp) .. " 经验" end
             if (r.money or 0) ~= 0 then extra = extra .. " " .. FormatCopper(r.money) end
             lines[#lines + 1] = {
                 left = "  " .. tostring(r.name or "未知副本"),
@@ -510,11 +551,15 @@ local function RefreshPanel()
             local lfs = row:CreateFontString(nil, "OVERLAY")
             F.Theme.ApplyFont(lfs, 11, "", 0.88, 0.90, 0.94, 1)
             lfs:SetPoint("LEFT", 0, 0)
+            lfs:SetWidth(248)
             lfs:SetJustifyH("LEFT")
+            lfs:SetWordWrap(false)
             local rfs = row:CreateFontString(nil, "OVERLAY")
             F.Theme.ApplyFont(rfs, 11, "", 0.72, 0.76, 0.82, 1)
             rfs:SetPoint("RIGHT", 0, 0)
+            rfs:SetWidth(162)
             rfs:SetJustifyH("RIGHT")
+            rfs:SetWordWrap(false)
             row._l = lfs
             row._r = rfs
             panelRows[i] = row
@@ -552,10 +597,14 @@ local function EnsurePanel()
     f:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 40)
     f:SetFrameStrata("DIALOG")
     f:SetMovable(true)
+    f:SetClampedToScreen(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", function(self)
-        if not (_G.InCombatLockdown and _G.InCombatLockdown()) then self:StartMoving() end
+        if not (_G.InCombatLockdown and _G.InCombatLockdown())
+            and not (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked()) then
+            self:StartMoving()
+        end
     end)
     f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
     F.Theme.StylePanel(f, 0.94, 0.85)
@@ -564,7 +613,7 @@ local function EnsurePanel()
     local title = f:CreateFontString(nil, "OVERLAY")
     F.Theme.ApplyFont(title, 13, "", 0.96, 0.96, 0.98, 1)
     title:SetPoint("TOPLEFT", 14, -12)
-    title:SetText("副本爆本计时与团本 CD")
+    title:SetText("爆本计时与副本进度")
 
     local closeBtn = CreateFrame("Button", nil, f)
     closeBtn:SetSize(22, 20)
@@ -615,10 +664,18 @@ local function EnsurePanel()
 end
 
 local function TogglePanel()
+    if not mod._active then
+        F.Print("|cffe0a24b请先启用爆本进度追踪模块。|r")
+        return
+    end
     local f = EnsurePanel()
     if f:IsShown() then
         f:Hide()
     else
+        if _G.InCombatLockdown and _G.InCombatLockdown() then
+            F.Print("|cffe0a24b战斗中无法打开爆本进度面板。|r")
+            return
+        end
         f:Show()
     end
 end
@@ -646,6 +703,11 @@ function mod:OnEnable()
     end)
     self:RegisterEvent("PLAYER_XP_UPDATE", OnPlayerXPUpdate)
     self:RegisterEvent("CHAT_MSG_SYSTEM", OnSystemMessage)
+    self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+        if panelFrame and panelFrame.StopMovingOrSizing then
+            pcall(panelFrame.StopMovingOrSizing, panelFrame)
+        end
+    end)
     self:RegisterEvent("PLAYER_LOGOUT", function() FinishActiveRun("logout") end)
     UpdateInstanceState()
     RecordLockouts()
@@ -671,11 +733,17 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "labeledButton",
-        text = "爆本与团本 CD",
+        text = "爆本进度面板",
         buttonText = "查看面板",
         width = 110,
-        tooltip = "查看 1 小时爆本倒计时、最近刷本记录与全账号已保存进度（/kk inst）。",
-        onClick = TogglePanel,
+        tooltip = "查看爆本倒计时、近期刷本记录与全账号进度（/kk inst）。",
+        onClick = function()
+            if type(F.LaunchFromEUI) == "function" then
+                F.LaunchFromEUI(TogglePanel, function() return _G.kkowoUI_InstanceTrackerFrame end)
+            else
+                TogglePanel()
+            end
+        end,
     }, {
         type = "labeledButton",
         text = "副本重置",

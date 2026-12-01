@@ -308,7 +308,7 @@ local function BuildComparisonRow(parent, titleText, isNew, yTop)
     local tmLbl = box:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(tmLbl, ST.FONT.caption, 0.78, 0.84, 0.90, 0.92)
     tmLbl:SetPoint("TOPLEFT", box, "TOPLEFT", 588, -28)
-    tmLbl:SetText("Roll / 附魔计时条")
+    tmLbl:SetText("掷点 / 附魔计时条")
 
     local timerHolder = (CH and CH.CreateWingBar) and CH.CreateWingBar(box, 148, 12, false) or CreateFrame("Frame", nil, box)
     if not timerHolder._bar then
@@ -363,7 +363,7 @@ local function BuildComparisonRow(parent, titleText, isNew, yTop)
     local buffLbl = box:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(buffLbl, ST.FONT.caption, 0.76, 0.82, 0.88, 0.90)
     buffLbl:SetPoint("LEFT", buffBox, "RIGHT", 6, 0)
-    buffLbl:SetText("Buff 滑入/到期")
+    buffLbl:SetText("增益滑入 / 临期")
     row.buffBox, row.buffGlow, row.buffSlideAG, row.buffPulseAG = buffBox, buffGlow, buffSlideAG, buffPulseAG
 
     -- 6) 动作按键（下沉 2 UI 像素 + 瞬时微亮内边 + 0.10s 弹性回弹，绝不用 Scale）
@@ -784,7 +784,7 @@ local SCRIPTS = {
         end,
     },
     {
-        id = "roll_timer", label = "roll 条倒计时", dur = 1.4,
+        id = "roll_timer", label = "掷点条倒计时", dur = 1.4,
         run = function(myGen)
             local now = GetTime()
             local dur = 1.2
@@ -802,7 +802,7 @@ local SCRIPTS = {
                     el = el + dt
                     local rem = math_max(0, dur - el)
                     if not useClient then row.timerHolder._bar:SetValue(rem) end
-                    row.timerHolder._timeFS:SetText(string_format("Roll %.1fs", rem))
+                    row.timerHolder._timeFS:SetText(string_format("掷点 %.1f秒", rem))
                     return el < dur and demoGen == myGen
                 end)
             end
@@ -827,14 +827,14 @@ local SCRIPTS = {
                     el = el + dt
                     local rem = math_max(0, dur - el)
                     if not useClient then row.timerHolder._bar:SetValue(rem) end
-                    row.timerHolder._timeFS:SetText(string_format("附魔 %.1fs", rem))
+                    row.timerHolder._timeFS:SetText(string_format("附魔 %.1f秒", rem))
                     return el < dur and demoGen == myGen
                 end)
             end
         end,
     },
     {
-        id = "buff_feel", label = "buff 滑入和快到期", dur = 1.4,
+        id = "buff_feel", label = "增益滑入与临期", dur = 1.4,
         run = function(myGen)
             for _, row in ipairs({ oldRow, newRow }) do
                 local ov = row.override
@@ -960,6 +960,8 @@ local function CleanupDemoRuntime()
         if row then
             if row.hpHolder and row.hpHolder._trail then row.hpHolder._trail:SetEnabled(false) end
             if row.hpHolder and row.hpHolder._flow then row.hpHolder._flow:SetEnabled(false) end
+            if row.xpHolder and row.xpHolder._flow then row.xpHolder._flow:SetEnabled(false) end
+            if row.timerHolder and row.timerHolder._flow then row.timerHolder._flow:SetEnabled(false) end
             if row.castBar and row.castBar._flow then row.castBar._flow:SetEnabled(false) end
             if row.castBar and row.castBar._ghost then
                 M.StopFrameAnims(row.castBar._ghost)
@@ -1047,9 +1049,9 @@ local function EnsurePanel()
     local header = f:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(header, ST.FONT.heading or ST.FONT.body, 0.96, 0.82, 0.58, 1)
     header:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -14)
-    header:SetText("kkowoUI 动效新旧对比演示（仅脱战预览，不修改真实 HUD 与设置）")
+    header:SetText("kkowoUI 动效新旧对比演示（仅脱战预览，不改动真实界面与设置）")
 
-    local closeBtn = CreateMiniButton(f, "关闭 (Esc)", 76, 22, function()
+    local closeBtn = CreateMiniButton(f, "关闭 (ESC)", 76, 22, function()
         CloseDemo()
     end)
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -12)
@@ -1092,7 +1094,7 @@ local function EnsurePanel()
     statusFS:SetText("就绪：点击下方任意剧本查看上下新旧对比")
 
     -- 上下两排对比舞台
-    oldRow = BuildComparisonRow(f, "旧效果（全部 fx_ 关闭，贴近改动前基线）", false, -72)
+    oldRow = BuildComparisonRow(f, "旧效果（关闭全部动效，贴近默认状态）", false, -72)
     newRow = BuildComparisonRow(f, "新效果（预览强度：标准，不改真实设置）", true, -208)
 
     -- 19 个独立剧本按钮网格（每行 5 个，共 4 行）
@@ -1113,7 +1115,7 @@ local function EnsurePanel()
     local tipFS = f:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(tipFS, ST.FONT.caption, 0.66, 0.72, 0.80, 0.92)
     tipFS:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 12)
-    tipFS:SetText("提示：进入战斗或按 Esc 将自动关闭；喜欢/不喜欢某项可在「界面外观 → 主题与圆角 → 圆角与动效」单独开关。")
+    tipFS:SetText("提示：进入战斗或按 ESC 自动关闭；可在「界面外观 → 圆角与动效」中按需单独开关。")
 
     f:HookScript("OnHide", CleanupDemoRuntime)
 
@@ -1157,6 +1159,10 @@ end
 local function OpenDemo()
     if IsInCombatNow() then
         F.Print("请脱战后再使用 /kk motion demo。")
+        return false
+    end
+    if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then
+        F.Print("请先退出界面解锁模式后再预览动效。")
         return false
     end
     local f = EnsurePanel()

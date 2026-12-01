@@ -50,14 +50,13 @@ local function IsSafe(f)
 end
 
 local function GetDMInternals()
-    local EUI = _G.EllesmereUI
-    local ns = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIDamageMeters
+    local ns = F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUIDamageMeters") or nil
     return ns and ns._dmInternals or nil, ns
 end
 
 local function GetBarRadius()
     local db = mod:GetDB()
-    return math_max(6, math_min(12, math_floor((F.PlainNumber(db.barRadius, 4) or 4) + 0.5)))
+    return math_max(2, math_min(8, math_floor((F.PlainNumber(db.barRadius, 4) or 4) + 0.5)))
 end
 
 local function GetTooltipRadius()
@@ -429,8 +428,8 @@ local function SkinWindowShell(w)
             end
         end
     end
-    if ST and ST.ApplyRoundedBorder and not shellSkinned[f] then
-        shellSkinned[f] = true
+    if ST and ST.ApplyRoundedBorder and shellSkinned[f] ~= rad then
+        shellSkinned[f] = rad
         ST.ApplyRoundedBorder(f, rad, 0.05, 0.06, 0.09, 0.86, 6)
     end
 end
@@ -501,7 +500,7 @@ local function RefreshAll()
             -- 新贴图需要重新套圆角，否则治疗/承伤面板又会变回直角。
             if ns and type(ns.ApplyWindowBorder) == "function" then
                 _G.hooksecurefunc(ns, "ApplyWindowBorder", function()
-                    if type(I._windows) ~= "table" then return end
+                    if not mod._active or type(I._windows) ~= "table" then return end
                     for _, w in ipairs(I._windows) do SkinWindowBars(w) end
                 end)
             end
@@ -527,6 +526,7 @@ end
 --    • 「仇恨条常驻」开关同步 EUI：visibility=always + onlyWithThreat=false，停用还原
 -- ---------------------------------------------------------------------------
 local threatWindows = setmetatable({}, { __mode = "k" })
+local threatRowState = setmetatable({}, { __mode = "k" })
 
 -- 旧版曾给仇恨条额外盖一层暗色玻璃卡，和伤害面板的「纯透明」不一致。
 -- 这里只保留 EUI 自己的底图/描边（其透明度由 EUI 外观设置控制），
@@ -584,9 +584,14 @@ end
 
 local function SkinThreatRow(f, row, rad, rec)
     if type(row) ~= "table" or not row.fill then return end
-    local needMask = (row._kkThreatMaskedRad ~= rad)
+    local rst = threatRowState[row]
+    if not rst then
+        rst = {}
+        threatRowState[row] = rst
+    end
+    local needMask = (rst.maskedRad ~= rad)
     if needMask then
-        row._kkThreatMaskedRad = rad
+        rst.maskedRad = rad
         ApplyRoundedStatusBar(row.fill, true, rad, true)
         if row.bg and ST and ST.MaskTexture then
             ST.MaskTexture(row, row.bg, rad)
@@ -598,10 +603,10 @@ local function SkinThreatRow(f, row, rad, rec)
             ApplyRoundedIcon(row, row.petIcon, true, math_min(rad, 4), 18)
         end
     end
-    -- 隐藏左侧外凸纯白竖条 row.self，替换为圆角条内柔和自身高亮柔边
+    -- 隐藏左侧外凸纯白竖条 row.self，替换为圆角条内柔和自身高亮柔边（全弱表零污染）
     if row.self then
         if row.self.SetAlpha then pcall(row.self.SetAlpha, row.self, 0) end
-        if not row._kkSelfGlow and row.fill.CreateTexture then
+        if not rst.selfGlow and row.fill.CreateTexture then
             local gl = row.fill:CreateTexture(nil, "OVERLAY", nil, 3)
             gl:SetAllPoints(row.fill)
             gl:SetTexture(ST and ST.TEX and ST.TEX.FLAT or "Interface\\Buttons\\WHITE8x8")
@@ -609,21 +614,21 @@ local function SkinThreatRow(f, row, rad, rec)
             gl:SetVertexColor(1, 1, 1, 0.14)
             if ST and ST.MaskTexture then ST.MaskTexture(row.fill, gl, rad) end
             gl:Hide()
-            row._kkSelfGlow = gl
+            rst.selfGlow = gl
         end
-        if row._kkSelfGlow then
+        if rst.selfGlow then
             local own = (row._own == true) or F.SafeIsShown(row.self)
-            row._kkSelfGlow:SetShown(own)
-            if needMask and ST and ST.MaskTexture then ST.MaskTexture(row.fill, row._kkSelfGlow, rad) end
+            rst.selfGlow:SetShown(own)
+            if needMask and ST and ST.MaskTexture then ST.MaskTexture(row.fill, rst.selfGlow, rad) end
         end
     end
-    if not row._kkThreatRowHooked and row.HookScript then
-        row._kkThreatRowHooked = true
+    if not rst.hooked and row.HookScript then
+        rst.hooked = true
         row:HookScript("OnShow", function()
             if mod._active then
                 UpdateThreatDynamicGlass(f)
-                if row._kkSelfGlow and row.self then
-                    row._kkSelfGlow:SetShown((row._own == true) or F.SafeIsShown(row.self))
+                if rst.selfGlow and row.self then
+                    rst.selfGlow:SetShown((row._own == true) or F.SafeIsShown(row.self))
                 end
             end
         end)
@@ -703,13 +708,14 @@ local function UnskinThreatWindows()
             end
         end
         for _, row in ipairs(rec.rows or {}) do
-            row._kkThreatMaskedRad = nil
+            local rst = threatRowState[row]
+            if rst then rst.maskedRad = nil end
             if row.fill then ApplyRoundedStatusBar(row.fill, false, 4, false) end
             if ST and ST.ClearRoundedMask then ST.ClearRoundedMask(row) end
             if row.classIcon then ApplyRoundedIcon(row, row.classIcon, false, 4, 18) end
             if row.petIcon then ApplyRoundedIcon(row, row.petIcon, false, 4, 18) end
             if row.self and row.self.SetAlpha then pcall(row.self.SetAlpha, row.self, 0.95) end
-            if row._kkSelfGlow then row._kkSelfGlow:Hide() end
+            if rst and rst.selfGlow then rst.selfGlow:Hide() end
         end
         rec.shellMaskedRad = nil
         local rowsBuf = rec.rows
@@ -720,6 +726,12 @@ local function UnskinThreatWindows()
 end
 
 function mod:OnEnable()
+    self:RegisterEvent("ADDON_LOADED", function(_, _, loadedName)
+        if loadedName == "EllesmereUIDamageMeters" or loadedName == "EllesmereUIForeverEssentials" then
+            ApplyThreatAlwaysShow()
+            RefreshAll()
+        end
+    end)
     if not F.IsAddOnLoaded("EllesmereUIDamageMeters") and not F.IsAddOnLoaded("EllesmereUIForeverEssentials") then return end
     -- 先让 EUI 按「常驻」重建/显示，再套皮肤，避免 Apply 重建窗口后皮肤丢失
     ApplyThreatAlwaysShow()
@@ -781,7 +793,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         text = "明细卡样式",
         tooltip = "为伤害统计悬停明细卡应用圆角暗色底板与统一技能图标。",
         getValue = function() return db.skinTooltip ~= false end,
-        setValue = function(v) db.skinTooltip = v == true; RefreshAll() end,
+        setValue = function(v) db.skinTooltip = v == true; if mod._active then RefreshAll() end end,
     })
     y = y - h
 
@@ -790,25 +802,27 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         text = "主进度条圆角",
         tooltip = "为伤害与治疗统计主列表进度条添加柔和圆角。",
         getValue = function() return db.roundMainBars ~= false end,
-        setValue = function(v) db.roundMainBars = v == true; RefreshAll() end,
+        setValue = function(v) db.roundMainBars = v == true; if mod._active then RefreshAll() end end,
     }, {
         type = "slider",
         text = "进度条圆角",
         min = 2, max = 8, step = 1,
         getValue = function() return GetBarRadius() end,
-        setValue = function(v) db.barRadius = math_floor(v + 0.5); RefreshAll() end,
+        setValue = function(v) db.barRadius = math_floor(v + 0.5); if mod._active then RefreshAll() end end,
     })
     y = y - h
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "仇恨条常驻",
-        tooltip = "关闭 EUI 仇恨条的「仅战斗中显示 / 仅有仇恨时显示」，像伤害面板一样一直显示。底图透明度仍由 EUI 外观控制。",
+        tooltip = "取消仇恨条脱战隐藏并常驻显示，底图透明度仍由 EUI 控制。",
         getValue = function() return db.threatAlwaysShow ~= false end,
         setValue = function(v)
             db.threatAlwaysShow = v == true
-            ApplyThreatAlwaysShow()
-            RefreshAll()
+            if mod._active then
+                ApplyThreatAlwaysShow()
+                RefreshAll()
+            end
         end,
     }, blank)
     y = y - h

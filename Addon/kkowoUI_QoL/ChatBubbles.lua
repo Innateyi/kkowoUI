@@ -531,7 +531,7 @@ end
 --  这里让该读取在本模块启用期间看到 enabled = false（写入仍落到原表，不改 EUI 存档）。
 ----------------------------------------------------------------------
 local function EUIBubbleAPI()
-    local E = _G.EllesmereUI
+    local E = F.EUI and F.EUI.Get() or _G.EllesmereUI
     local CB = E and E.ChatBubbles
     if type(CB) == "table" and type(CB.DB) == "function" then return CB end
     return nil
@@ -622,7 +622,7 @@ local function SnapshotBlizzBubbleFont()
             snap.shadowOffset = { sx, F.PlainNumber(sy, 0) or 0 }
         end
     end
-    local EUI = _G.EllesmereUI
+    local EUI = F.EUI and F.EUI.Get() or _G.EllesmereUI
     if not cbf.SetFontObject and EUI and type(EUI.SnapshotFontObject) == "function" then
         local okE, es = pcall(EUI.SnapshotFontObject, cbf)
         if okE and es then snap.euiSnap = es end
@@ -648,7 +648,7 @@ local function RestoreInstanceBubbleFont()
     local cbf = _G.ChatBubbleFont
     if not (cbf and type(cbf) == "table") then return end
     bubbleFontApplied = false
-    local EUI = _G.EllesmereUI
+    local EUI = F.EUI and F.EUI.Get() or _G.EllesmereUI
     if origBubbleFontSnap.euiSnap and EUI and type(EUI.RestoreFontObject) == "function" then
         pcall(EUI.RestoreFontObject, cbf, origBubbleFontSnap.euiSnap)
     elseif origBubbleFontSnap.fontObject and cbf.SetFontObject then
@@ -679,7 +679,7 @@ local function ApplyInstanceBubbleFont()
     local face = (origBubbleFontSnap and origBubbleFontSnap.face) or F.Theme.GetFont()
     local flags = (origBubbleFontSnap and origBubbleFontSnap.flags) or ""
     local applied = false
-    local EUI = _G.EllesmereUI
+    local EUI = F.EUI and F.EUI.Get() or _G.EllesmereUI
 
     if cbf.SetFontObject and EUI and type(EUI.GetFontFamily) == "function" then
         local okF, fam = pcall(EUI.GetFontFamily, face, targetSize, flags, flags == "")
@@ -748,7 +748,7 @@ function mod:OnEnable()
         db.cornerRadius = db.cornerRadius or 8
     end
     HookUIParentVisibility()
-    uiHidden = _G.UIParent and not _G.UIParent:IsShown() or false
+    uiHidden = _G.UIParent and not F.SafeIsShown(_G.UIParent) or false
     SetEUIBubblesSuppressed(true)
     ApplyCVars()
     ApplyInstanceBubbleFont()
@@ -845,7 +845,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         }, {
             type = "slider",
             text = "圆角半径",
-            tooltip = "调整野外气泡圆角弧度，默认 8px，拖动立即生效。",
+            tooltip = "调整野外气泡圆角弧度，默认 8 像素，拖动立即生效。",
             min = 4, max = 12, step = 1,
             getValue = function() return Clamp(db.cornerRadius, 4, 12, 8) end,
             setValue = function(v) db.cornerRadius = math_floor(v + 0.5); RestyleAll() end,

@@ -10,27 +10,37 @@ local _G = _G
 ns._addonName = addonName
 ns._artPath = "Interface\\AddOns\\" .. addonName .. "\\Vendor\\art\\"
 
+local function IsSecret(v)
+    return type(_G.issecretvalue) == "function" and _G.issecretvalue(v) == true
+end
+
 local function IsStandaloneActive()
     local ca = _G.C_AddOns
     local isLoaded = (ca and ca.IsAddOnLoaded) or _G.IsAddOnLoaded
     if type(isLoaded) == "function" then
         local ok, loaded = pcall(isLoaded, "PrettyTooltip")
-        if ok and loaded == true then
+        if ok and not IsSecret(loaded) and loaded == true then
             return true
         end
     end
     local getState = (ca and ca.GetAddOnEnableState) or _G.GetAddOnEnableState
     if type(getState) == "function" then
-        local guid = _G.UnitGUID and _G.UnitGUID("player") or nil
+        local guid = nil
+        if type(_G.UnitGUID) == "function" then
+            local okG, g = pcall(_G.UnitGUID, "player")
+            if okG and not IsSecret(g) and type(g) == "string" and g ~= "" then
+                guid = g
+            end
+        end
         local ok, state
         if guid then
             ok, state = pcall(getState, "PrettyTooltip", guid)
-            if ok and type(state) == "number" and state > 0 then
+            if ok and not IsSecret(state) and type(state) == "number" and state > 0 then
                 return true
             end
         end
         ok, state = pcall(getState, "PrettyTooltip")
-        if ok and type(state) == "number" and state > 0 then
+        if ok and not IsSecret(state) and type(state) == "number" and state > 0 then
             return true
         end
     end

@@ -1,5 +1,5 @@
 ## Interface: 16001
-## Title: |cffdca77fkkowoUI|r 核心双翼 HUD 与动效
+## Title: |cffdca77fkkowoUI|r 核心双翼与动效
 ## Notes: 核心双翼血蓝条与动态技能球、独立宠物/目标条、低血量红暗角、施法/挥砍/动作条/姓名板/增益栏圆角与动效
 ## Author: Mei
 ## Version: 2.0.0

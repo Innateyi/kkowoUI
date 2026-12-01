@@ -180,13 +180,13 @@ local function FindNextTakeableMail(mode)
                 skippedCOD = skippedCOD + 1
             elseif mode ~= "ah" or IsAuctionHouseMail(i, sender) then
                 if moneyAmt > 0 then
-                    return i, "money", skippedCOD, blockedByBag
+                    return i, "money", skippedCOD, blockedByBag, moneyAmt
                 elseif mode ~= "gold" and itemCnt > 0 then
                     if freeSlots == nil then
                         freeSlots = GetFreeGeneralBagSlots()
                     end
                     if freeSlots > 0 then
-                        return i, "item", skippedCOD, blockedByBag
+                        return i, "item", skippedCOD, blockedByBag, itemCnt
                     else
                         blockedByBag = true
                     end
@@ -194,7 +194,7 @@ local function FindNextTakeableMail(mode)
             end
         end
     end
-    return nil, nil, skippedCOD, blockedByBag
+    return nil, nil, skippedCOD, blockedByBag, 0
 end
 
 local function TakeMailItemSafely(index)
@@ -230,12 +230,12 @@ StepInboxTake = function(gen)
         StopInboxTake("进入战斗，已暂停收件箱一键收取。")
         return
     end
-    if _G.MailFrame and _G.MailFrame.IsShown and not _G.MailFrame:IsShown() then
+    if _G.MailFrame and not F.SafeIsShown(_G.MailFrame) then
         StopInboxTake(nil)
         return
     end
 
-    local idx, action, skippedCOD, blockedByBag = FindNextTakeableMail(inboxMode)
+    local idx, action, skippedCOD, blockedByBag, remAmt = FindNextTakeableMail(inboxMode)
     if not idx then
         local summary
         if inboxTaken > 0 then
@@ -244,7 +244,7 @@ StepInboxTake = function(gen)
             summary = "没有可安全收取的邮件"
         end
         if skippedCOD > 0 then
-            summary = summary .. "，已安全跳过 " .. tostring(skippedCOD) .. " 封付费邮件(COD)"
+            summary = summary .. "，已安全跳过 " .. tostring(skippedCOD) .. " 封付费邮件"
         end
         if blockedByBag then
             summary = summary .. "，背包已满已跳过附件"
@@ -253,7 +253,7 @@ StepInboxTake = function(gen)
         return
     end
 
-    local key = tostring(idx) .. ":" .. tostring(action)
+    local key = tostring(idx) .. ":" .. tostring(action) .. ":" .. tostring(remAmt or 0)
     if key == inboxLastKey then
         inboxSameCount = inboxSameCount + 1
         if inboxSameCount > 3 then
@@ -314,8 +314,8 @@ local function RefreshInboxBar()
     if not inboxBar then return end
     local db = mod:GetDB()
     local show = mod._active and db.mailInboxTools ~= false
-        and _G.MailFrame and _G.MailFrame:IsShown()
-        and (not _G.SendMailFrame or not _G.SendMailFrame:IsShown())
+        and F.SafeIsShown(_G.MailFrame)
+        and not F.SafeIsShown(_G.SendMailFrame)
     if show then
         inboxBar:Show()
     else
@@ -328,13 +328,14 @@ local function EnsureInboxBar()
     if not inboxBar then
         inboxBar = CreateFrame("Frame", "kkowoUI_MailInboxBar", _G.MailFrame)
         inboxBar:SetSize(336, 34)
+        inboxBar:SetClampedToScreen(true)
         inboxBar:SetPoint("TOPLEFT", _G.MailFrame, "BOTTOMLEFT", 0, -4)
         F.Theme.StylePanel(inboxBar, 0.92, 0.85)
 
         local defs = {
-            { mode = "all",  text = "全部收取", tip = "一键收取所有金币与附件，严格跳过付费取信(COD)并在包满时停手。" },
-            { mode = "gold", text = "只收金币", tip = "仅收取邮件中的金币，不取物品附件，自动跳过 COD。" },
-            { mode = "ah",   text = "只收拍卖", tip = "仅收取拍卖行退回/售出/购得邮件，自动跳过 COD。" },
+            { mode = "all",  text = "全部收取", tip = "一键收取所有金币与附件，自动跳过付费邮件并在包满时停手。" },
+            { mode = "gold", text = "只收金币", tip = "仅收取邮件中的金币，不取物品附件，自动跳过付费邮件。" },
+            { mode = "ah",   text = "只收拍卖", tip = "仅收取拍卖行退回、售出与购得邮件，自动跳过付费邮件。" },
         }
         local x = 8
         for i, d in ipairs(defs) do
@@ -418,7 +419,7 @@ local function ShowCopyDialog(text)
         local title = copyBoxFrame:CreateFontString(nil, "OVERLAY")
         F.Theme.ApplyFont(title, 12, "", 0.95, 0.95, 0.96, 1)
         title:SetPoint("TOPLEFT", 12, -10)
-        title:SetText("按 Ctrl+C 复制（Esc 关闭）")
+        title:SetText("按 Ctrl+C 复制（ESC 关闭）")
 
         local closeBtn = CreateFrame("Button", nil, copyBoxFrame)
         closeBtn:SetSize(20, 20)
@@ -591,7 +592,7 @@ local function RefreshMailDrawer()
         return
     end
     local db = mod:GetDB()
-    if not (mod._active and db.mailContacts and _G.SendMailFrame and _G.SendMailFrame:IsShown()) then
+    if not (mod._active and db.mailContacts and F.SafeIsShown(_G.SendMailFrame)) then
         mailDrawer:Hide()
         return
     end
@@ -629,7 +630,7 @@ local function RefreshMailDrawer()
     -- 它显示时本抽屉改为接在它下方，避免两块面板完全重叠
     mailDrawer:ClearAllPoints()
     local euiList = _G.EllesmereUIMailAltList
-    if euiList and not (euiList.IsForbidden and euiList:IsForbidden()) and euiList.IsShown and euiList:IsShown() then
+    if F.SafeIsShown(euiList) then
         mailDrawer:SetPoint("TOPLEFT", euiList, "BOTTOMLEFT", 0, -6)
     else
         mailDrawer:SetPoint("TOPLEFT", _G.MailFrame, "TOPRIGHT", 6, 0)
@@ -713,6 +714,7 @@ local function EnsureMailDrawer()
     end
     mailDrawer = CreateFrame("Frame", "kkowoUI_MailContacts", _G.MailFrame)
     mailDrawer:SetSize(164, 180)
+    mailDrawer:SetClampedToScreen(true)
     mailDrawer:SetPoint("TOPLEFT", _G.MailFrame, "TOPRIGHT", 6, 0)
     F.Theme.StylePanel(mailDrawer, 0.9, 0.8)
 
@@ -791,7 +793,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "收件箱一键收",
-        tooltip = "在邮箱底部提供全部收取 / 只收金币 / 只收拍卖，自动跳过付费邮件(COD)与包满停手。",
+        tooltip = "邮箱底部一键收全部、金币或拍卖，跳过付费邮件，包满停手。",
         getValue = function() return db.mailInboxTools ~= false end,
         setValue = function(v)
             db.mailInboxTools = v == true

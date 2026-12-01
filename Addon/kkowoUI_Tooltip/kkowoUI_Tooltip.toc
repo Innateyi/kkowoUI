@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## AllowLoadGameType: camelot
-## Title: |cffdca77fkkowoUI|r 悬浮提示引擎 (PrettyTooltip)
-## Notes: kkowoUI 现代悬浮提示引擎（基于 MIT 开源协议整合 PrettyTooltip v1.5.0，保留完整原作者署名与 /ptip 样式编辑器）
+## Title: |cffdca77fkkowoUI|r 悬浮提示引擎
+## Notes: kkowoUI 现代悬浮提示引擎（基于 MIT 协议整合 PrettyTooltip v1.5.0，保留原作者署名与 /ptip 样式编辑器）
 ## Author: FallenShard (PrettyTooltip, MIT) & Mei (kkowoUI Integration)
 ## Version: 1.5.0-kkowo
 ## X-License: MIT
@@ -19,6 +19,7 @@ Vendor\Core\TooltipPlacement.lua
 Vendor\Locale\Locale.lua
 Vendor\Locale\English.lua
 Vendor\Locale\zhCN.lua [AllowLoadTextLocale zhCN]
+Bridge\TooltipLocaleZh.lua
 Vendor\Game\Game.lua
 Vendor\Game\TooltipData.lua
 Vendor\Game\SpellAmounts.lua
@@ -61,5 +62,4 @@ Vendor\UI\Debug.lua
 Vendor\UI\Commands.lua
 Vendor\PrettyTooltip.lua
 
-Bridge\TooltipLocaleZh.lua
 Bridge\TooltipStyle.lua

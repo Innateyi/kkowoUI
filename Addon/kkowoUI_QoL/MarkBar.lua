@@ -107,9 +107,7 @@ local function RetextureRaidTex(tex, wantModern)
 end
 
 local function GetEUINameplateNS()
-    local EUI = _G.EllesmereUI
-    local ns = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUINameplates
-    return type(ns) == "table" and ns or nil
+    return F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUINameplates") or nil
 end
 
 local function GetEUINameplateProfile()
@@ -137,18 +135,13 @@ local function RetexturePlate(plate, wantModern)
 end
 
 local function IsSafeObj(obj)
-    if not obj then return false end
-    if obj.IsForbidden then
-        local ok, forb = pcall(obj.IsForbidden, obj)
-        if not ok or forb then return false end
-    end
-    return true
+    return obj ~= nil and not F.IsForbiddenFrame(obj)
 end
 
 -- 判断某个暴雪原生姓名板 UnitFrame 当前是否真正可见（例如友方玩家「仅名字」板，或未装 EUI 时的全部姓名板）
 local function IsBlizzUFVisiblyActive(uf)
     if not IsSafeObj(uf) then return false end
-    if uf.IsShown and not uf:IsShown() then return false end
+    if not F.SafeIsShown(uf) then return false end
     if uf.GetAlpha then
         local ok, a = pcall(uf.GetAlpha, uf)
         local pa = ok and F.PlainNumber(a, 1) or 1
@@ -416,14 +409,27 @@ local function RefreshActionMacros()
 end
 
 local function HasMarkPermission()
-    if not (_G.IsInGroup and _G.IsInGroup()) then
-        return true
+    local inGroup = false
+    if type(_G.IsInGroup) == "function" then
+        local okG, g = pcall(_G.IsInGroup)
+        if okG and not F.IsSecret(g) and g == true then inGroup = true end
     end
-    if not (_G.IsInRaid and _G.IsInRaid()) then
-        return true
+    if not inGroup then return true end
+    local inRaid = false
+    if type(_G.IsInRaid) == "function" then
+        local okR, r = pcall(_G.IsInRaid)
+        if okR and not F.IsSecret(r) and r == true then inRaid = true end
     end
-    return (_G.UnitIsGroupLeader and _G.UnitIsGroupLeader("player"))
-        or (_G.UnitIsGroupAssistant and _G.UnitIsGroupAssistant("player"))
+    if not inRaid then return true end
+    if type(_G.UnitIsGroupLeader) == "function" then
+        local okL, l = pcall(_G.UnitIsGroupLeader, "player")
+        if okL and not F.IsSecret(l) and l == true then return true end
+    end
+    if type(_G.UnitIsGroupAssistant) == "function" then
+        local okA, a = pcall(_G.UnitIsGroupAssistant, "player")
+        if okA and not F.IsSecret(a) and a == true then return true end
+    end
+    return false
 end
 
 local function SyncAlpha(instant)
@@ -433,7 +439,7 @@ local function SyncAlpha(instant)
     local goal = 1.0
     if not over then
         if db.combatFade and (inCombat or (_G.InCombatLockdown and _G.InCombatLockdown())) then
-            goal = (F.db and F.db.theme and F.db.theme.combatFadeAlpha) or 0.18
+            goal = F.Theme and F.Theme.GetCombatFadeAlpha and F.Theme.GetCombatFadeAlpha() or 0.18
         elseif db.hoverReveal ~= false then
             goal = db.idleAlpha or 0.78
         end

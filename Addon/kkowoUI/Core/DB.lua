@@ -13,6 +13,8 @@ F.DB = DB
 local ACCOUNT_DEFAULTS = {
     version = 1,
     migratedFromHaaland = false,
+    autoDisableDeadAddons = true,
+    cdmReplacesArc = nil,
     modules = {},
     positions = {},
     theme = {
@@ -28,9 +30,11 @@ local CHAR_DEFAULTS = {
         lastXP = 0,
         maxXP = 0,
     },
+    modules = {},
 }
 
 local moduleDefaults = {}
+local charModuleDefaults = {}
 
 function DB.RegisterDefaults(key, defaults)
     moduleDefaults[key] = defaults or {}
@@ -47,6 +51,60 @@ function DB.GetModule(key)
         F.db.modules[key] = F.DeepCopy(moduleDefaults[key] or {})
     end
     return F.db.modules[key]
+end
+
+function DB.GetCharModule(key, defaults)
+    if not F.charDB then
+        DB.Init()
+    end
+    if defaults then
+        charModuleDefaults[key] = defaults
+    end
+    if type(F.charDB.modules) ~= "table" then
+        F.charDB.modules = {}
+    end
+    if type(F.charDB.modules[key]) ~= "table" then
+        F.charDB.modules[key] = F.DeepCopy(charModuleDefaults[key] or {})
+    elseif defaults then
+        F.charDB.modules[key] = F.MergeDefaults(F.charDB.modules[key], defaults)
+    end
+    return F.charDB.modules[key]
+end
+
+function DB.GetTheme()
+    if not F.db then
+        DB.Init()
+    end
+    if type(F.db.theme) ~= "table" then
+        F.db.theme = F.DeepCopy(ACCOUNT_DEFAULTS.theme)
+    end
+    return F.db.theme
+end
+
+function DB.ResetModule(key, keepKeys)
+    if not F.db then
+        DB.Init()
+    end
+    local old = F.db.modules[key]
+    local defs = moduleDefaults[key]
+    if not defs then
+        local m = F.Modules and F.Modules.Get and F.Modules.Get(key)
+        defs = m and m.defaults or {}
+    end
+    local fresh = F.DeepCopy(defs)
+    if fresh.enabled == nil then
+        fresh.enabled = true
+    end
+    if type(old) == "table" and type(keepKeys) == "table" then
+        for i = 1, #keepKeys do
+            local kk = keepKeys[i]
+            if old[kk] ~= nil then
+                fresh[kk] = old[kk]
+            end
+        end
+    end
+    F.db.modules[key] = fresh
+    return fresh
 end
 
 function DB.GetPosition(key)

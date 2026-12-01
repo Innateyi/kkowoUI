@@ -254,7 +254,7 @@ LayoutTabRow = function()
                     local origLbl = origTabLabel[t]
                     local wantLabel = merge and "压价扫描" or ((origLbl and origLbl ~= "" and origLbl) or "取消")
                     local origHdr = origTabHeader[t]
-                    local wantHeader = merge and "拍卖行 · 压价与市价扫描" or ((origHdr and origHdr ~= "" and origHdr) or "Auctionator - 取消")
+                    local wantHeader = merge and "拍卖行 · 压价与市价扫描" or ((origHdr and origHdr ~= "" and origHdr) or "拍卖助手 - 取消")
                     t.tabHeader = wantHeader
                     if t.SetText and F.PlainString(t.GetText and t:GetText(), "") ~= wantLabel then
                         pcall(t.SetText, t, wantLabel)
@@ -288,8 +288,7 @@ end
 
 local function SyncEUIZoneDividers(ah, anyOurs, isConfigPage)
     if not Usable(ah) then return end
-    local EUI = _G.EllesmereUI
-    local bsNS = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIBlizzardSkin
+    local bsNS = F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUIBlizzardSkin") or nil
     local ffd = bsNS and bsNS.WSkin and bsNS.WSkin.FFD
     local ad = type(ffd) == "table" and ffd[ah] or nil
     if not ad then return end
@@ -413,18 +412,21 @@ local function TriggerMarketScan()
             return
         end
     end
-    lastScanAt = now
     local useRep = false
     if A.Config and A.Config.Options and A.Config.Options.REPLICATE_SCAN ~= nil and type(A.Config.Get) == "function" then
         local ok, val = pcall(A.Config.Get, A.Config.Options.REPLICATE_SCAN)
         useRep = ok and val == true
     end
+    local okScan = false
     if useRep and A.State.FullScanFrameRef and A.State.FullScanFrameRef.InitiateScan then
-        pcall(A.State.FullScanFrameRef.InitiateScan, A.State.FullScanFrameRef)
+        okScan = pcall(A.State.FullScanFrameRef.InitiateScan, A.State.FullScanFrameRef)
     elseif A.State.IncrementalScanFrameRef and A.State.IncrementalScanFrameRef.InitiateScan then
-        pcall(A.State.IncrementalScanFrameRef.InitiateScan, A.State.IncrementalScanFrameRef)
+        okScan = pcall(A.State.IncrementalScanFrameRef.InitiateScan, A.State.IncrementalScanFrameRef)
     elseif A.State.FullScanFrameRef and A.State.FullScanFrameRef.InitiateScan then
-        pcall(A.State.FullScanFrameRef.InitiateScan, A.State.FullScanFrameRef)
+        okScan = pcall(A.State.FullScanFrameRef.InitiateScan, A.State.FullScanFrameRef)
+    end
+    if okScan then
+        lastScanAt = now
     end
 end
 
@@ -901,7 +903,7 @@ function mod:OnEnable()
         if dbErr == nil then return end
         if F.PlainNumber(code, -1) == F.PlainNumber(dbErr, -2) then
             F.PrintOnce("ahDatabaseError",
-                "拍卖行内部错误：服务器限流/繁忙，不是插件 Lua 报错；等几秒再试，或 /reload 后重试（「扫描市价」已加 10 分钟冷却）。")
+                "拍卖行内部错误：服务器限流/繁忙，不是插件报错；等几秒再试，或 /reload 后重试（「扫描市价」已加 10 分钟冷却）。")
         end
     end)
     if F.SafeIsShown(_G.AuctionHouseFrame) then
@@ -912,6 +914,9 @@ end
 function mod:OnDisable()
     if Usable(scanBtnRef) then scanBtnRef:Hide() end
     if Usable(scanStatusFS) then scanStatusFS:Hide() end
+    for _, glyph in pairs(refreshIcons) do
+        if Usable(glyph) then glyph:Hide() end
+    end
     RestoreScrollBarButtons()
     SyncEUIZoneDividers(_G.AuctionHouseFrame, false, false)
     LayoutTabRow()

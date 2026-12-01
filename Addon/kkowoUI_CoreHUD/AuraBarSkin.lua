@@ -168,7 +168,8 @@ local function EnsureAuraFeelAnims(btn, ov, rad)
             ov.showHooked = true
             pcall(btn.HookScript, btn, "OnShow", function(self)
                 local o = skinned[self]
-                if o and o.slideAG and mod._active and ST.IsFXEnabled("fx_auraFeel") then
+                if o and o.slideAG and mod._active and ST.IsFXEnabled("fx_auraFeel")
+                    and not (M and M.IsUnlockQuiet and M.IsUnlockQuiet()) then
                     o.slideAG:Stop()
                     o.slideAG:Play()
                 end
@@ -260,6 +261,7 @@ local function TickExpiringAuras(now)
                     anyTimed = true
                 end
                 local wantPulse = (not quietNow) and (rem ~= nil and rem > 0 and rem <= thresh)
+                local wasExpiring = ov.expiring == true
                 ov.expiring = wantPulse
                 if wantPulse then
                     ov.expGlow:Show()
@@ -267,16 +269,14 @@ local function TickExpiringAuras(now)
                         ov.expPulseAG:Play()
                         if M and M.RegisterLoopAnim then
                             M.RegisterLoopAnim(ov.expPulseAG, function()
-                                return mod._active and ov.expiring == true and ov.expGlow:IsVisible()
+                                return mod._active == true and ov.expiring == true and not M.IsUnlockQuiet() and F.SafeIsShown(ov.expGlow)
                             end)
                         end
                     end
-                    ov.expiring = true
-                elseif ov.expiring or ov.expGlow:IsShown() then
+                elseif wasExpiring or F.SafeIsShown(ov.expGlow) then
                     if ov.expPulseAG and ov.expPulseAG:IsPlaying() then ov.expPulseAG:Stop() end
                     if M and M.UnregisterLoopAnim and ov.expPulseAG then M.UnregisterLoopAnim(ov.expPulseAG) end
                     ov.expGlow:Hide()
-                    ov.expiring = false
                 end
             end
         end
@@ -303,9 +303,10 @@ local function ApplyWholeIconMaskOnParent(btn, icon, ov, rad)
         return false
     end
 
-    -- 分离暴雪原生自带的 IconMask（如有），防止被置空/叠裁
+    -- 分离暴雪原生自带的 IconMask（如有），防止被置空/叠裁；停用时原样还原
     local blizzMask = btn.IconMask
     if blizzMask and type(icon.RemoveMaskTexture) == "function" then
+        ov.removedBlizzMask = blizzMask
         pcall(icon.RemoveMaskTexture, icon, blizzMask)
     end
 
@@ -422,6 +423,10 @@ local function SkinAuraButton(btn, isDebuff)
     if not mod._active then
         StopAuraFeel(btn, ov)
         SafeDetachIconMask(icon, ov)
+        if ov and ov.removedBlizzMask and type(icon.AddMaskTexture) == "function" then
+            pcall(icon.AddMaskTexture, icon, ov.removedBlizzMask)
+            ov.removedBlizzMask = nil
+        end
         if ov then
             ov.lastRad = 0
             ov.lastMode = "disabled"
@@ -703,14 +708,19 @@ function mod:DumpDiagnostics()
         end
     end
     local info = string_format(
-        "AuraBarSkin 诊断：总按钮=%d 可见=%d 真圆角=%d 方形降级=%d",
+        "增益圆角诊断：总按钮=%d 可见=%d 真圆角=%d 方形降级=%d",
         total, shown, rounded, fallback
     )
     if sample then
+        local modeText = (sample.mode == "rounded" and "圆角")
+            or (sample.mode == "square-fallback" and "方形降级")
+            or (sample.mode == "square" and "直角")
+            or (sample.mode == "disabled" and "已停用")
+            or tostring(sample.mode)
         info = info .. string_format(
-            " | 样本: okAdd=%s numMasks=%s iconLoaded=%s maskLoaded=%s mode=%s",
-            tostring(sample.okAdd), tostring(sample.numMasks),
-            tostring(sample.iconLoaded), tostring(sample.maskLoaded), tostring(sample.mode)
+            " | 样本：挂载=%s 遮罩数=%s 图标就绪=%s 遮罩就绪=%s 模式=%s",
+            sample.okAdd and "是" or "否", tostring(sample.numMasks),
+            sample.iconLoaded and "是" or "否", sample.maskLoaded and "是" or "否", modeText
         )
     end
     F.Print(info)
@@ -731,7 +741,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "图标圆角",
         min = 0, max = 10, step = 1,
         getValue = function() return F.PlainNumber(db.radius, 5) or 5 end,
-        setValue = function(v) db.radius = math_floor(v + 0.5); RefreshAllAuras() end,
+        setValue = function(v) db.radius = math_floor(v + 0.5); if mod._active then RefreshAllAuras() end end,
     })
     y = y - h
 
@@ -740,12 +750,12 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "减益类型着色",
         tooltip = "魔法蓝、诅咒紫、中毒绿、疾病棕、物理/流血红，一目了然。",
         getValue = function() return db.colorDebuffBorder ~= false end,
-        setValue = function(v) db.colorDebuffBorder = v == true; RefreshAllAuras() end,
+        setValue = function(v) db.colorDebuffBorder = v == true; if mod._active then RefreshAllAuras() end end,
     }, {
         type = "toggle",
         text = "柔和暗色底衬",
         getValue = function() return db.showShadow ~= false end,
-        setValue = function(v) db.showShadow = v == true; RefreshAllAuras() end,
+        setValue = function(v) db.showShadow = v == true; if mod._active then RefreshAllAuras() end end,
     })
     y = y - h
 

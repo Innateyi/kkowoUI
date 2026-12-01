@@ -646,7 +646,7 @@ local function ShowXPTooltip(anchor)
     GameTooltip:AddDoubleLine("升级还需", FormatComma(rem), 0.78, 0.80, 0.86, 1, 0.85, 0.42)
     if questXP > 0 then
         local afterPct = math_min(100, (cur + questXP) / max * 100)
-        GameTooltip:AddDoubleLine("可交任务经验", string_format("+%s (+%.1f%% -> %.1f%%)", FormatComma(questXP), questXP / max * 100, afterPct), 0.95, 0.62, 0.26, 1.00, 0.76, 0.36)
+        GameTooltip:AddDoubleLine("可交任务经验", string_format("+%s (+%.1f%% → %.1f%%)", FormatComma(questXP), questXP / max * 100, afterPct), 0.95, 0.62, 0.26, 1.00, 0.76, 0.36)
     end
     if rested > 0 then
         GameTooltip:AddDoubleLine("双倍经验储备", string_format("%s (%.0f%%)", FormatComma(rested), rested / max * 100), 0.28, 0.76, 0.98, 0.45, 0.86, 1.00)
@@ -1112,32 +1112,37 @@ local function UpdateXP()
     -- 上排右侧只留「当前 / 上限」；剩余与预计合并到下排左侧，整体严格两行信息
     xpTexts.xp:SetText(string_format("%s / %s", FormatComma(cur), FormatComma(max)))
 
-    -- 下排左：剩余 + 预计（同一条，不再额外占行）
-    if etaRate > 1 then
-        local etaSec = rem / etaRate * 3600
-        xpTexts.rate:SetText(string_format("剩余 %s |cffb8c7dc· %s%s|r",
-            FormatComma(rem), etaIsRef and "参考预计 " or "预计 ", FormatDuration(etaSec)))
-    else
-        xpTexts.rate:SetText(string_format("剩余 %s", FormatComma(rem)))
-    end
-    xpTexts.rate:Show()
-
     -- 上排计时永远不占行；等级已由左侧徽标承载
     xpTexts.levelTime:Hide()
     xpTexts.sessionTime:Hide()
 
-    -- 下排右：只在真的有可交 / 双倍时出现，0% 不再占位（两行信息保持干净）
-    local rightParts = {}
-    if db.showQuestXP ~= false and questXP > 0 then
-        rightParts[#rightParts + 1] = string_format("可交 |cff%s+%.1f%%|r", activeQuestHex, questXP / max * 100)
-    end
-    if db.showRested ~= false and rested > 0 then
-        rightParts[#rightParts + 1] = string_format("双倍 |cff5cd4ff%.0f%%|r", rested / max * 100)
-    end
-    if #rightParts > 0 then
-        xpTexts.completedRested:SetText(table_concat(rightParts, "   "))
-        xpTexts.completedRested:Show()
+    if db.showBottomStats ~= false then
+        -- 下排左：剩余 + 预计（同一条，不再额外占行）
+        if etaRate > 1 then
+            local etaSec = rem / etaRate * 3600
+            xpTexts.rate:SetText(string_format("剩余 %s |cffb8c7dc· %s%s|r",
+                FormatComma(rem), etaIsRef and "参考预计 " or "预计 ", FormatDuration(etaSec)))
+        else
+            xpTexts.rate:SetText(string_format("剩余 %s", FormatComma(rem)))
+        end
+        xpTexts.rate:Show()
+
+        -- 下排右：只在真的有可交 / 双倍时出现，0% 不再占位（两行信息保持干净）
+        local rightParts = {}
+        if db.showQuestXP ~= false and questXP > 0 then
+            rightParts[#rightParts + 1] = string_format("可交 |cff%s+%.1f%%|r", activeQuestHex, questXP / max * 100)
+        end
+        if db.showRested ~= false and rested > 0 then
+            rightParts[#rightParts + 1] = string_format("双倍 |cff5cd4ff%.0f%%|r", rested / max * 100)
+        end
+        if #rightParts > 0 then
+            xpTexts.completedRested:SetText(table_concat(rightParts, "   "))
+            xpTexts.completedRested:Show()
+        else
+            xpTexts.completedRested:Hide()
+        end
     else
+        xpTexts.rate:Hide()
         xpTexts.completedRested:Hide()
     end
 
@@ -1261,6 +1266,8 @@ local function CreateFrames()
     end
     xpFrame = CreateFrame("Frame", "kkowoUI_XPBar", _G.UIParent)
     xpFrame:SetFrameStrata("LOW")
+    xpFrame:SetMovable(true)
+    xpFrame:SetClampedToScreen(true)
     xpFrame:EnableMouse(true)
 
     BuildPillTrack(xpFrame)
@@ -1504,6 +1511,9 @@ local function CreateFrames()
         defaultRelPoint = "TOPLEFT",
         defaultX = 22,
         defaultY = -22,
+        isHidden = function()
+            return not mod._active or not (xpFrame and F.SafeIsShown(xpFrame))
+        end,
         -- 告知 EUI 解锁模式包含左侧徽印与上下方文字的真实视觉包围盒，居中吸附时严格按整体视觉中心对齐
         getInsets = function()
             local db = mod:GetDB()
@@ -1564,6 +1574,9 @@ local function CreateFrames()
         defaultRelPoint = "TOP",
         defaultX = 0,
         defaultY = -64,
+        isHidden = function()
+            return not mod._active or not mod:GetDB().showRepBar
+        end,
         getInsets = function()
             local db = mod:GetDB()
             local fsSize = math_max(9, math_min(18, F.PlainNumber(db.fontSize, 12) or 12))
@@ -1573,7 +1586,7 @@ local function CreateFrames()
 end
 
 local function ThemeCombatAlpha()
-    return F.db and F.db.theme and F.PlainNumber(F.db.theme.combatFadeAlpha, nil) or nil
+    return F.Theme and F.Theme.GetCombatFadeAlpha and F.Theme.GetCombatFadeAlpha() or 0.18
 end
 
 function mod:OnEnable()

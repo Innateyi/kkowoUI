@@ -36,6 +36,7 @@ BACKUP_ROOT = os.environ.get(
     os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'backups')),
 )
 TITLE = '|cff33ccffScales|r by kkowo'
+TITLE_ZHCN = '|cff33ccff装备评分|r（kkowoUI 版）'
 MARK = 'X-KkowoUI-RenamedFrom'
 DD_META_FILES = ('dd_author.toc', 'addon_version.txt')
 NON_FOREVER_TOC_SUFFIXES = ('_cata.toc', '_mainline.toc', '_mists.toc', '_tbc.toc', '_vanilla.toc', '_wrath.toc')
@@ -105,9 +106,12 @@ def rewrite_toc(toc_path):
     raw = open(toc_path, 'rb').read().decode('utf-8-sig')
     crlf = '\r\n' in raw
     lines = raw.replace('\r\n', '\n').split('\n')
-    out, has_mark = [], False
+    out, has_mark, has_zhcn_title = [], False, False
     for ln in lines:
-        if re.match(r'^## Title(?:-[A-Za-z]{4})?:', ln):
+        if re.match(r'^## Title-zhCN:', ln):
+            ln = f'## Title-zhCN: {TITLE_ZHCN}'
+            has_zhcn_title = True
+        elif re.match(r'^## Title(?:-[A-Za-z]{4})?:', ln):
             key = ln.split(':', 1)[0]
             ln = f'{key}: {TITLE}'
         elif re.match(r'^## X-Curse-Project-ID:', ln):
@@ -115,6 +119,9 @@ def rewrite_toc(toc_path):
         if ln.startswith('## ' + MARK):
             has_mark = True
         out.append(ln)
+    if not has_zhcn_title:
+        idx_t = next((i for i, ln in enumerate(out) if ln.startswith('## Title:')), 0)
+        out.insert(idx_t + 1, f'## Title-zhCN: {TITLE_ZHCN}')
     if not has_mark:
         idx = next((i for i, ln in enumerate(out) if ln.startswith('## Version:')), 0)
         out.insert(idx + 1, f'## {MARK}: {OLD_NAME}')
@@ -271,7 +278,7 @@ def title_needs_update(d):
     for fn in sorted(os.listdir(d)):
         if fn.lower().endswith('.toc') and fn.lower() != 'dd_author.toc':
             txt = open(os.path.join(d, fn), encoding='utf-8', errors='replace').read()
-            if TITLE not in txt or '## X-Curse-Project-ID:' in txt:
+            if TITLE not in txt or TITLE_ZHCN not in txt or '## X-Curse-Project-ID:' in txt:
                 return True
     return False
 

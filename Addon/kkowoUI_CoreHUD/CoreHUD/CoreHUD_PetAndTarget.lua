@@ -135,8 +135,7 @@ end
 local targetPlateState = nil
 local targetPlateEventFrame = nil
 local function GetEUIUnitPlate(unit)
-    local EUI = _G.EllesmereUI
-    local ns = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUINameplates
+    local ns = F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUINameplates") or nil
     local token = unit
     local np = nil
     if _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit then
@@ -193,18 +192,27 @@ local function RestoreTargetPlate(forceIgnoreToken)
 end
 
 local function EnsureTargetPlateCleanup()
-    if targetPlateEventFrame or not _G.CreateFrame then return end
-    targetPlateEventFrame = _G.CreateFrame("Frame")
+    if not _G.CreateFrame then return end
+    if not targetPlateEventFrame then
+        targetPlateEventFrame = _G.CreateFrame("Frame")
+        targetPlateEventFrame:SetScript("OnEvent", function(_, _, removedToken)
+            local st = targetPlateState
+            if not st then return end
+            local tok = F.PlainString(removedToken, nil)
+            if tok and st.token and tok == st.token then
+                -- 副本/野外目标死亡或姓名板被回收复用前立刻还原透明度，防止新怪姓名板永久隐身
+                RestoreTargetPlate(true)
+            end
+        end)
+    end
     targetPlateEventFrame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
-    targetPlateEventFrame:SetScript("OnEvent", function(_, _, removedToken)
-        local st = targetPlateState
-        if not st then return end
-        local tok = F.PlainString(removedToken, nil)
-        if tok and st.token and tok == st.token then
-            -- 副本/野外目标死亡或姓名板被回收复用前立刻还原透明度，防止新怪姓名板永久隐身
-            RestoreTargetPlate(true)
-        end
-    end)
+end
+
+function CH.CleanupTargetPlate()
+    RestoreTargetPlate(true)
+    if targetPlateEventFrame then
+        targetPlateEventFrame:UnregisterAllEvents()
+    end
 end
 
 function CH.SyncTargetPlateVisibility(unit, hide)
@@ -524,7 +532,7 @@ local function AcquirePetFeedButton(index)
 end
 
 local function TogglePetFeedMenu(anchor)
-    if not (_G.UnitExists and _G.UnitExists("pet")) then return end
+    if not UnitExistsSafe("pet") then return end
     if petFeedMenu and petFeedMenu:IsShown() then
         HidePetFeedMenu()
         return
@@ -750,7 +758,7 @@ local function BuildPetHUD()
         defaultY = -241,
         allowShiftDrag = false,
         getInsets = function() return F.Mover.ContentInsets(f, 2) end,
-        isHidden = function() return not (mod._active and mod:GetDB().showPetFrame ~= false and _G.UnitExists and _G.UnitExists("pet")) end,
+        isHidden = function() return not (mod._active and mod:GetDB().showPetFrame ~= false) end,
     })
     f:EnableMouse(false)
 
@@ -927,7 +935,7 @@ local function BuildTopTargetHUD()
         allowShiftDrag = false,
         -- 目标条的头像在左、目标的目标在右、BUFF 在下方，全部属于同一个可拖动整体。
         getInsets = function() return F.Mover.ContentInsets(f, 2) end,
-        isHidden = function() return not (mod._active and CH.GetTargetBarVisible("target")) end,
+        isHidden = function() return not (mod._active and CH.HasAnyTargetBarEnabled()) end,
     })
     f:EnableMouse(false)
 

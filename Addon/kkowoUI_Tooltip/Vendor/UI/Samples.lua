@@ -384,14 +384,14 @@ local TYPES = {
             },
         },
     },
-    { key = "mail", label = "Mail", dataType = "mail", model = "mailModel", first = "mailTitle", noun = "mail",
+    { key = "mail", label = "Mailbox", dataType = "mail", model = "mailModel", first = "mailTitle", noun = "mail",
         noLookup = true, samples = { { label = "Attachments", fields = {
             attachments = {
-                { link = "|cffffffffCooked Crab Claw|r", count = 9, icon = { item = 2682 },
-                    prices = { { left = "Vendor", right = { money = 25 } }, { left = "Auction", right = { money = 97 } } } },
-                { link = "|cff1eff00Pyrite|r", count = 5, icon = { item = 249391 },
-                    prices = { { left = "Vendor", right = { money = 100 } }, { left = "Auction", right = { money = 109 } } } },
-            }, totals = { { left = "Total: 14 items", right = { money = 1418 } } },
+                { link = "|cffffffff" .. L["Cooked Crab Claw"] .. "|r", count = 9, icon = { item = 2682 },
+                    prices = { { left = L["Vendor"], right = { money = 25 } }, { left = L["Auction"], right = { money = 97 } } } },
+                { link = "|cff1eff00" .. L["Pyrite"] .. "|r", count = 5, icon = { item = 249391 },
+                    prices = { { left = L["Vendor"], right = { money = 100 } }, { left = L["Auction"], right = { money = 109 } } } },
+            }, totals = { { left = L["Total: 14 items"], right = { money = 1418 } } },
         } } } },
 }
 -- A client's own parts in the samples (retail's Retail/UI/Samples.lua), each a

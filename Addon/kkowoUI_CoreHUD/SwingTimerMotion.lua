@@ -166,7 +166,7 @@ local function BuildStandalone()
 
     F.Mover.Register({
         key = "SwingTimerHUD",
-        label = "独立极细挥砍计时条",
+        label = "挥砍计时条",
         frame = f,
         order = 16,
         defaultPoint = "CENTER",
@@ -204,10 +204,7 @@ local function IsSafeObj(obj)
 end
 
 local function GetERBSwingCfg()
-    local EUI = _G.EllesmereUI
-    local rb = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIResourceBars
-    local erbObj = rb and rb.ERB
-    local prof = erbObj and erbObj.db and erbObj.db.profile
+    local prof = F.EUI and F.EUI.GetResourceBarsProfile and F.EUI.GetResourceBarsProfile() or nil
     return prof and prof.swingTimer or nil
 end
 
@@ -823,6 +820,8 @@ end
 function mod:OnEnable()
     isAimClass = AIM_CLASSES[F.GetPlayerClass()] == true
     inCombat = (_G.InCombatLockdown and _G.InCombatLockdown()) == true
+    state.moving = false
+    state.autoRepeat = false
     ApplyModeLayout()
     self:RegisterEvent("PLAYER_SWING", function(_, _, duration, swingType)
         local dur = F.PlainNumber(duration, nil)
@@ -869,16 +868,41 @@ function mod:OnEnable()
     end)
     self:RegisterEvent("PLAYER_STARTED_MOVING", function() state.moving = true end)
     self:RegisterEvent("PLAYER_STOPPED_MOVING", function() state.moving = false end)
-    self:RegisterEvent("PLAYER_ENTERING_WORLD", ApplyModeLayout)
+    self:RegisterEvent("PLAYER_DEAD", function()
+        state.moving = false
+        state.autoRepeat = false
+        state.mhE, state.ohE, state.rE = 0, 0, 0
+        MaybeHideIdleStandalone()
+    end)
+    self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
+        state.moving = false
+        state.autoRepeat = false
+        ApplyModeLayout()
+    end)
     if F.Mover and F.Mover.RegisterUnlockCallback then
         F.Mover.RegisterUnlockCallback("kkowoUI_SwingTimerMotion", function(active)
-            if not container then return end
+            if not mod._active then return end
             if active then
-                container:SetScript("OnUpdate", nil)
-            elseif mod._active and mod:GetDB().mode == "standalone" then
+                if mod:GetDB().mode == "standalone" then
+                    BuildStandalone()
+                    container:SetScript("OnUpdate", nil)
+                    if mhBar and mhBar._bar then
+                        mhBar._bar:SetValue(0.65)
+                        if mhBar._flow then mhBar._flow:SetEnabled(false) end
+                    end
+                    if ohBar and ohBar._flow then ohBar._flow:SetEnabled(false) end
+                    if F.Theme and F.Theme.StopFade then F.Theme.StopFade(container, 1) end
+                    container:SetAlpha(1)
+                    container:Show()
+                elseif container then
+                    container:SetScript("OnUpdate", nil)
+                end
+            elseif container and mod:GetDB().mode == "standalone" then
                 local now = GetTime()
                 if state.mhE > now or state.ohE > now or state.rE > now then
                     container:SetScript("OnUpdate", UpdateStandaloneTick)
+                else
+                    MaybeHideIdleStandalone()
                 end
             end
         end)
@@ -890,6 +914,8 @@ function mod:OnDisable()
         F.Mover.RegisterUnlockCallback("kkowoUI_SwingTimerMotion", nil)
     end
     inCombat = false
+    state.moving = false
+    state.autoRepeat = false
     if mhBar and mhBar._flow then mhBar._flow:SetEnabled(false) end
     if ohBar and ohBar._flow then ohBar._flow:SetEnabled(false) end
     if container then
@@ -917,11 +943,11 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         tooltip = "原地增强避免双条重叠，也可切为独立细条支持双持与平射。",
         values = {
             enhance_eui = "原地增强 EUI 挥砍条（推荐·防重复）",
-            standalone  = "独立 4px 极细圆角挥砍条（支持双持）",
+            standalone  = "独立极细圆角挥砍条（支持双持）",
         },
         order = { "enhance_eui", "standalone" },
         getValue = function() return db.mode or "enhance_eui" end,
-        setValue = function(v) db.mode = v; ApplyModeLayout() end,
+        setValue = function(v) db.mode = v; if mod._active then ApplyModeLayout() end end,
     })
     y = y - h
 
@@ -931,14 +957,14 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         min = 3, max = 8, step = 1,
         disabled = function() return db.mode ~= "standalone" end,
         getValue = function() return F.PlainNumber(db.height, 4) or 4 end,
-        setValue = function(v) db.height = math_floor(v + 0.5); ApplyModeLayout() end,
+        setValue = function(v) db.height = math_floor(v + 0.5); if mod._active then ApplyModeLayout() end end,
     }, {
         type = "slider",
         text = "细条宽度",
         min = 140, max = 340, step = 5,
         disabled = function() return db.mode ~= "standalone" end,
         getValue = function() return F.PlainNumber(db.width, 249) or 249 end,
-        setValue = function(v) db.width = math_floor(v + 0.5); ApplyModeLayout() end,
+        setValue = function(v) db.width = math_floor(v + 0.5); if mod._active then ApplyModeLayout() end end,
     })
     y = y - h
 

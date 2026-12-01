@@ -9,12 +9,12 @@ ns.Options = {}
 function ns.Options.register()
     if page then return end
     page = CreateFrame("Frame")
-    page.name = "PrettyTooltip"
+    page.name = L["PrettyTooltip"]
     -- Created hidden, or the settings window never fires OnShow on first open.
     page:Hide()
     local pageTitle = page:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     pageTitle:SetPoint("TOPLEFT", 16, -16)
-    pageTitle:SetText("PrettyTooltip")
+    pageTitle:SetText(L["PrettyTooltip"])
     local subtitle = page:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     subtitle:SetPoint("TOPLEFT", pageTitle, "BOTTOMLEFT", 0, -6)
     subtitle:SetText(L["A full reskin of tooltips. Changes apply the next time a tooltip opens."])

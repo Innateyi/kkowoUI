@@ -619,7 +619,7 @@ local function ShowNearbyBanner(mobName, distYards)
         ST.ApplyText(f._title, 13, 0.96, 0.97, 0.99, 1)
         ST.ApplyText(f._sub, 11, 0.72, 0.76, 0.83, 0.95)
         f._title:SetText(string_format("|cff%s附近已有任务怪|r  |cff556070·|r  %s", hex, tostring(mobName)))
-        f._sub:SetText(string_format("Polestar 导航指向 %d 码外，可直接在附近击杀", math_floor(distYards + 0.5)))
+        f._sub:SetText(string_format("北极星导航指向 %d 码外，可直接在附近击杀", math_floor(distYards + 0.5)))
         if not wasShown then
             f:SetAlpha(0)
             f:Show()
@@ -850,16 +850,16 @@ local function BuildZoneDungeonCardModel(P, c, isPreview)
     local where = {}
     if (c.take or 0) > 0 then
         if c.take == 1 then
-            where[#where + 1] = L["1 quest to pick up"] or "1 个可接任务"
+            where[#where + 1] = rawget(L, "1 quest to pick up") or "1 个可接任务"
         else
-            where[#where + 1] = string_format(L["%d quests to pick up"] or "%d 个可接任务", c.take)
+            where[#where + 1] = string_format(rawget(L, "%d quests to pick up") or "%d 个可接任务", c.take)
         end
     else
         where[#where + 1] = "已到达副本所在地图"
     end
     local range = SafeCall1(P.UI and P.UI.LevelRange, c.minLevel, c.maxLevel)
     if range then
-        where[#where + 1] = string_format(L["Levels %s"] or "等级 %s", range)
+        where[#where + 1] = string_format(rawget(L, "Levels %s") or "等级 %s", range)
     end
     if c.zoneName then
         where[#where + 1] = c.zoneName
@@ -881,11 +881,11 @@ local function BuildZoneDungeonCardModel(P, c, isPreview)
     end
 
     local pickBtn = {
-        label = c.pickLabel or L["Pick up the quests"] or "接取任务",
+        label = c.pickLabel or rawget(L, "Pick up the quests") or "接取任务",
         run = function() return DT and DT.PickUp and DT.PickUp(c.key) end,
     }
     local pageBtn = {
-        label = L["Open in Dungeons"] or "打开副本页",
+        label = rawget(L, "Open in Dungeons") or "打开副本页",
         run = function() return DT and DT.SeePage and DT.SeePage(c.key) end,
     }
     local guideBtn = {
@@ -914,11 +914,11 @@ local function BuildZoneDungeonCardModel(P, c, isPreview)
         run = function()
             mod:GetDB().zoneDungeonAlert = false
             if CT and CT.Hide then CT.Hide() end
-            F.Print("已关闭「进入副本所在地图提醒」，可在 /kk 中随时重新开启。")
+            F.Print("已关闭「入图副本提醒」，可在 /kk 中随时重新开启。")
         end,
     }
     m.later = {
-        label = L["Later"] or "稍后",
+        label = rawget(L, "Later") or "稍后",
         run = function() zoneDismissed[c.key] = GetTime() end,
     }
     return m
@@ -1118,7 +1118,9 @@ local function IsMapPinOwner(owner, wmf)
     while p and depth < 8 do
         if p == wmf then return true end
         if F.IsForbiddenFrame(p) or not p.GetParent then break end
-        p = p:GetParent()
+        local okPar, par = pcall(p.GetParent, p)
+        if not okPar then break end
+        p = par
         depth = depth + 1
     end
     return false
@@ -1130,7 +1132,8 @@ local function GetCachedPlayerWorldPos()
         return cachedPInst, cachedPX, cachedPY
     end
     local CM = _G.C_Map
-    local pMap = F.PlainNumber(CM.GetBestMapForUnit("player"), nil)
+    local okM, rawMap = pcall(CM.GetBestMapForUnit, "player")
+    local pMap = okM and F.PlainNumber(rawMap, nil) or nil
     if not pMap then return nil, nil, nil end
     local okP, pPos = pcall(CM.GetPlayerMapPosition, pMap, "player")
     if not (okP and not F.IsSecret(pPos) and pPos) then return nil, nil, nil end
@@ -1166,7 +1169,7 @@ local function ResolvePinWorldPos(owner, wmf)
     local omStitched = false
     if om and om.IsStitched then
         local okSt, st = pcall(om.IsStitched)
-        omStitched = okSt and st == true
+        omStitched = okSt and (not F.IsSecret(st)) and st == true
     end
     if (not nx or not ny) and overMap and omStitched and om.CursorPosition and om.MapAt then
         local okC, u, v = pcall(om.CursorPosition)
@@ -1227,7 +1230,7 @@ local function AppendPinHoverDistance(tt)
     if pinDistAppended or not (mod._active and mod:GetDB().pinHoverDistance ~= false) then return end
     if F.IsForbiddenFrame(tt) then return end
     local wmf = _G.WorldMapFrame
-    if not (wmf and not F.IsForbiddenFrame(wmf) and wmf:IsShown()) then return end
+    if not F.SafeIsShown(wmf) then return end
     if not (_G.C_Map and _G.C_Map.GetBestMapForUnit and _G.C_Map.GetPlayerMapPosition and _G.C_Map.GetWorldPosFromMapPos) then
         return
     end
@@ -1426,6 +1429,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         type = "toggle",
         text = "仅适级副本",
         tooltip = "只提醒适合当前等级的地下城，避免路过低级图反复弹窗。",
+        disabled = function() return db.zoneDungeonAlert == false end,
         getValue = function() return db.zoneDungeonLevelOnly ~= false end,
         setValue = function(v) db.zoneDungeonLevelOnly = v == true end,
     })
@@ -1446,6 +1450,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             type = "toggle",
             text = "旧版怪点横幅",
             tooltip = "默认关闭（已改用地图图标）；需要顶部文字横幅时再开启。",
+            disabled = function() return db.nearbyQuestMob == false end,
             getValue = function() return db.nearbyMobBanner == true end,
             setValue = function(v)
                 db.nearbyMobBanner = v == true
@@ -1458,12 +1463,14 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             type = "toggle",
             text = "包含团队副本",
             tooltip = "进入熔火之心、黑翼之巢等团本所在地图时一并提醒。",
+            disabled = function() return db.zoneDungeonAlert == false end,
             getValue = function() return db.zoneDungeonIncludeRaids == true end,
             setValue = function(v) db.zoneDungeonIncludeRaids = v == true end,
         }, {
             type = "toggle",
             text = "自动切近怪点",
             tooltip = "附近发现任务怪且 55 码内有备选怪区时自动切换导航点。",
+            disabled = function() return db.nearbyQuestMob == false end,
             getValue = function() return db.autoSnapSpot ~= false end,
             setValue = function(v) db.autoSnapSpot = v == true end,
         })

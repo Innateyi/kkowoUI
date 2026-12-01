@@ -326,14 +326,14 @@ function FieldLog.DumpCLEU(count)
         local e = list[i]
         if e and e.k == "cleu" then
             local d = e.d or {}
-            F.Print(string.format("%s %s src=%s dst=%s id=%s name=%s amt=%s crit=%s",
+            F.Print(string.format("%s %s 来源=%s 目标=%s 编号=%s 技能=%s 数值=%s 暴击=%s",
                 tostring(e.t or "?"), tostring(d.sub or "?"), tostring(d.src or "-"), tostring(d.dst or "-"),
                 tostring(d.id or "-"), tostring(d.name or "-"), tostring(d.amt or "-"), tostring(d.crit or "-")))
             shown = shown + 1
             if shown >= n then break end
         end
     end
-    if shown == 0 then F.Print("（没有 CLEU 记录；先打一只怪触发武器特效）") end
+    if shown == 0 then F.Print("（暂无战斗日志记录；先打一只怪触发武器特效）") end
 end
 
 -- 仅取物品名；副本内可能返回机密值，读不到就留空，绝不影响掷点。
@@ -1450,6 +1450,7 @@ local function EnsureMarkButton()
         if REC.Mark then REC.Mark("") end
     end)
     btn:SetScript("OnDragStart", function(self)
+        if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
         self:StartMoving()
     end)
     btn:SetScript("OnDragStop", function(self)

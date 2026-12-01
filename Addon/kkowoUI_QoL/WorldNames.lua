@@ -122,7 +122,7 @@ local function OnNameSetText(fs, text)
 end
 
 local function HookAndTranslate(fs, zh)
-    if not fs or (fs.IsForbidden and fs:IsForbidden()) then return end
+    if F.IsForbiddenFrame(fs) then return end
     if not hookedFS[fs] then
         local okH = pcall(_G.hooksecurefunc, fs, "SetText", OnNameSetText)
         if okH then hookedFS[fs] = true end
@@ -142,12 +142,12 @@ end
 
 -- 在名牌树里找文字（不分大小写）等于物件英文名的 FontString
 local function FindAndTranslate(root, lcName, zh, depth)
-    if depth > 5 or not root or (root.IsForbidden and root:IsForbidden()) then return 0 end
+    if depth > 5 or F.IsForbiddenFrame(root) then return 0 end
     local hits = 0
     local okR, regs = pcall(GetRegionsRaw, root)
     if okR and type(regs) == "table" then
         for _, r in ipairs(regs) do
-            if r and not (r.IsForbidden and r:IsForbidden()) then
+            if not F.IsForbiddenFrame(r) then
                 local okT, t = pcall(GetTypeRaw, r)
                 if okT and t == "FontString" then
                     local okG, txt = pcall(GetTextRaw, r)
@@ -162,7 +162,7 @@ local function FindAndTranslate(root, lcName, zh, depth)
     local okC, kids = pcall(GetChildrenRaw, root)
     if okC and type(kids) == "table" then
         for _, ch in ipairs(kids) do
-            if ch and not (ch.IsForbidden and ch:IsForbidden()) then
+            if not F.IsForbiddenFrame(ch) then
                 hits = hits + FindAndTranslate(ch, lcName, zh, depth + 1)
             end
         end
@@ -184,13 +184,13 @@ local function TranslatePlate(unit)
     local api = _G.C_NamePlate
     if not (api and api.GetNamePlateForUnit) then return end
     local okP, plate = pcall(api.GetNamePlateForUnit, unit)
-    if not (okP and plate) or (plate.IsForbidden and plate:IsForbidden()) then return end
+    if not okP or F.IsForbiddenFrame(plate) then return end
     local hits = FindAndTranslate(plate, string_lower(name), zh, 0)
     if hits == 0 then
         -- 12.1 名牌树里文字可能读出保密值而匹配不上：直接写暴雪名牌的名字字段
         local okF, fs = pcall(NameFieldRaw, plate)
         local okT, t = pcall(GetTypeRaw, okF and fs or nil)
-        if okF and fs and not (fs.IsForbidden and fs:IsForbidden()) and okT and t == "FontString" then HookAndTranslate(fs, zh) end
+        if okF and not F.IsForbiddenFrame(fs) and okT and t == "FontString" then HookAndTranslate(fs, zh) end
     end
 end
 
@@ -201,17 +201,17 @@ local retryLateQueued = false
 
 local function FlushRetryZero()
     retryZeroQueued = false
-    for u in pairs(retryZeroUnits) do
+    for u in _G.pairs(retryZeroUnits) do
         retryZeroUnits[u] = nil
-        TranslatePlate(u)
+        if mod._active then TranslatePlate(u) end
     end
 end
 
 local function FlushRetryLate()
     retryLateQueued = false
-    for u in pairs(retryLateUnits) do
+    for u in _G.pairs(retryLateUnits) do
         retryLateUnits[u] = nil
-        TranslatePlate(u)
+        if mod._active then TranslatePlate(u) end
     end
 end
 
@@ -242,7 +242,7 @@ local function SweepVisiblePlates()
         local ok, list = pcall(api.GetNamePlates)
         if ok and type(list) == "table" then
             for _, p in ipairs(list) do
-                if p and not (p.IsForbidden and p:IsForbidden()) then
+                if not F.IsForbiddenFrame(p) then
                     local u = F.PlainString(p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit), nil)
                     if u then TranslatePlate(u) end
                 end
@@ -261,5 +261,7 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+    for u in _G.pairs(retryZeroUnits) do retryZeroUnits[u] = nil end
+    for u in _G.pairs(retryLateUnits) do retryLateUnits[u] = nil end
     -- 已替换的名牌在下次被引擎写名字时自然恢复英文（钩子检查 _active）
 end

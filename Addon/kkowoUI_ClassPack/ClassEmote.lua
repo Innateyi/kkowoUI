@@ -50,7 +50,7 @@ local DRINK_SPELL_IDS = {
 local CLASS_PRESETS = {
     PRIEST = {
         drink = {
-            "一位法力仅剩{mana}的疲惫医师开始回蓝，TA看起来对队友的死活并不关心",
+            "一位法力仅剩{mana}的疲惫医师开始回蓝，看起来对队友的死活并不关心",
             "法力只剩{mana}了，默默坐下喝水——现在谁掉血谁自己负责",
             "蓝条见底（{mana}），圣光暂时打烊，请各位施主自求多福",
         },
@@ -106,7 +106,7 @@ local CLASS_PRESETS = {
     },
     SHAMAN = {
         drink = {
-            "一位法力仅剩{mana}的元素萨满坐下喝水，图腾都在替TA叹气",
+            "一位法力仅剩{mana}的元素萨满坐下喝水，图腾都在替主人叹气",
             "蓝量只剩{mana}，元素们拒绝免费加班，先喝两口水",
         },
         utility = {
@@ -232,12 +232,12 @@ local DEFAULT_MACROS = {
 }
 
 local EDIT_CATEGORIES = {
-    { key = "drink",   label = "坐下喝水回蓝（自动带 {mana}）" },
-    { key = "utility", label = "复活 / 拉人 / 开门 / 灵魂石" },
-    { key = "combat",  label = "招牌技能通用兜底文案" },
-    { key = "macro1",  label = "自定义快捷宏 1（/kk emote 1）" },
-    { key = "macro2",  label = "自定义快捷宏 2（/kk emote 2）" },
-    { key = "macro3",  label = "自定义快捷宏 3（/kk emote 3）" },
+    { key = "drink",   label = "坐下喝水回蓝" },
+    { key = "utility", label = "复活与团队功能" },
+    { key = "combat",  label = "招牌技能兜底文案" },
+    { key = "macro1",  label = "快捷宏 1" },
+    { key = "macro2",  label = "快捷宏 2" },
+    { key = "macro3",  label = "快捷宏 3" },
 }
 
 local wasDrinking = false
@@ -398,7 +398,8 @@ local function SendEmoteMessage(text, isManual)
     elseif mode == "instance_emote" then
         if inInst then targetChan = "EMOTE" end
     elseif mode == "emote_only" then
-        if inInst or grpChan then targetChan = "EMOTE" end
+        -- 暴雪 12.x 禁止在野外由非硬件事件调用 SendChatMessage(..., "EMOTE")，仅副本内发 /e
+        if inInst then targetChan = "EMOTE" end
     else
         -- 默认 "smart"：副本内发 /e 橙色表情；野外组队自动切小队/团队；单人不刷屏
         if inInst then
@@ -424,7 +425,7 @@ local function PreviewLocalEmote(text)
         and (first .. " " .. second) or first
     local cls = F.GetPlayerClass()
     local c = _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[cls]
-    local hex = c and string_format("%02x%02x%02x", math_floor(c.r * 255 + 0.5), math_floor(c.g * 255 + 0.5), math_floor(c.b * 255 + 0.5)) or "ffffff"
+    local hex = (c and F.RGBToHex) and F.RGBToHex(c.r, c.g, c.b) or "ffffff"
     local cf = _G.DEFAULT_CHAT_FRAME
     if cf and cf.AddMessage then
         cf:AddMessage(string_format("|cff%s%s|r |cffff8040%s|r", hex, fullName, text))
@@ -447,14 +448,16 @@ local function IsPlayerDrinkingNow()
     if not (CA and CA.GetBuffDataByIndex) then return false end
     for i = 1, 40 do
         local ok, aura = pcall(CA.GetBuffDataByIndex, "player", i)
-        if not ok or F.IsSecret(aura) or type(aura) ~= "table" then break end
-        local sid = F.PlainNumber(aura.spellId, nil)
-        if sid and DRINK_SPELL_IDS[sid] then
-            return true
-        end
-        local name = F.PlainString(aura.name, nil)
-        if name and (name:find("喝水", 1, true) or name:find("饮水", 1, true) or name:find("Drink", 1, true) or name:find("Refreshment", 1, true)) then
-            return true
+        if not ok or type(aura) == "nil" then break end
+        if not F.IsSecret(aura) and type(aura) == "table" then
+            local sid = F.PlainNumber(aura.spellId, nil)
+            if sid and DRINK_SPELL_IDS[sid] then
+                return true
+            end
+            local name = F.PlainString(aura.name, nil)
+            if name and (name:find("喝水", 1, true) or name:find("饮水", 1, true) or name:find("Drink", 1, true) or name:find("Refreshment", 1, true)) then
+                return true
+            end
         end
     end
     return false
@@ -515,30 +518,51 @@ local function IsUtilitySpell(spellName)
     return false
 end
 
-local function OnPlayerSpellSent(_, _, unit, targetName, _, spellID)
+local lastSentTargetBySpell = {}
+
+local function RememberSentTarget(_, _, unit, targetName, _, spellID)
+    if not mod._active or unit ~= "player" then return end
+    local sid = F.PlainNumber(spellID, nil)
+    if not sid then return end
+    local cleanTarget = F.PlainString(targetName, nil)
+    if cleanTarget and cleanTarget ~= "" then
+        if cleanTarget:find("-", 1, true) then
+            cleanTarget = cleanTarget:match("^([^%-]+)") or cleanTarget
+        end
+        lastSentTargetBySpell[sid] = cleanTarget
+    end
+end
+
+local function HandlePlayerSpellConfirmed(_, event, unit, _, spellID)
     if not mod._active or unit ~= "player" then return end
     local sid = F.PlainNumber(spellID, nil)
     if not sid then return end
     local spellName = ResolveSpellName(sid)
     if not spellName or spellName == "" then return end
 
+    local isUtil = IsUtilitySpell(spellName)
+    -- 读条辅助技能（复活/拉人/开门）在 START 触发；瞬发技能在 SUCCEEDED 触发，避免卡 GCD/缺蓝连按刷屏
+    if event == "UNIT_SPELLCAST_START" and not isUtil then return end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" and isUtil and F.UnitIsCasting and F.UnitIsCasting("player", false) then return end
+
     local db = mod:GetDB()
     local preset = GetClassPreset()
-    local cleanTarget = F.PlainString(targetName, nil)
-    if cleanTarget and cleanTarget:find("-", 1, true) then
-        cleanTarget = cleanTarget:match("^([^%-]+)") or cleanTarget
+    local cleanTarget = lastSentTargetBySpell[sid]
+    lastSentTargetBySpell[sid] = nil
+    if (not cleanTarget or cleanTarget == "") and _G.UnitExists then
+        local okE, ex = pcall(_G.UnitExists, "target")
+        if okE and not F.IsSecret(ex) and ex == true and _G.UnitName then
+            local okN, tn = pcall(_G.UnitName, "target")
+            cleanTarget = okN and F.PlainString(tn, nil) or nil
+        end
     end
 
-    -- 优先匹配本职业招牌技能专属文案（若用户自定义了对应分类文案则优先采用用户自定义）
+    -- 优先匹配本职业招牌技能专属文案；仅当没有专属文案时才退回自定义通用兜底文案
     local spellMap = preset.spells
-    local clsCustom = type(db.customLines) == "table" and db.customLines[F.GetPlayerClass()]
     if type(spellMap) == "table" and spellMap[spellName] then
-        local isUtil = IsUtilitySpell(spellName)
         if (isUtil and db.enableUtility ~= false) or (not isUtil and db.enableCombat ~= false) then
             if not IsOnCooldown("spell:" .. spellName) then
-                local customCat = isUtil and "utility" or "combat"
-                local customRaw = type(clsCustom) == "table" and clsCustom[customCat]
-                local pool = (type(customRaw) == "string" and Trim(customRaw) ~= "") and SplitLines(customRaw) or spellMap[spellName]
+                local pool = spellMap[spellName]
                 local tpl = PickRandomLine("spell:" .. spellName, pool)
                 if tpl and SendEmoteMessage(FormatTemplate(tpl, { target = cleanTarget, spell = spellName }), false) then
                     MarkCooldown("spell:" .. spellName)
@@ -549,7 +573,7 @@ local function OnPlayerSpellSent(_, _, unit, targetName, _, spellID)
     end
 
     -- 复活 / 拉人 / 传送门 / 造水糖等辅助技能
-    if db.enableUtility ~= false and IsUtilitySpell(spellName) then
+    if db.enableUtility ~= false and isUtil then
         if not IsOnCooldown("utility:" .. spellName) then
             local lines = GetCategoryLines("utility")
             local tpl = PickRandomLine("utility", lines)
@@ -603,6 +627,10 @@ end
 
 -- 4) 多行自定义文案弹窗编辑器
 local function OpenTextEditor(catKey)
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("|cffe0a24b战斗中无法编辑表情文案，脱战后再试。|r")
+        return
+    end
     if not editorFrame then
         local f = CreateFrame("Frame", "kkowoUI_EmoteEditor", _G.UIParent)
         f:SetSize(460, 260)
@@ -616,7 +644,6 @@ local function OpenTextEditor(catKey)
         f:RegisterForDrag("LeftButton")
         f:SetScript("OnDragStart", f.StartMoving)
         f:SetScript("OnDragStop", f.StopMovingOrSizing)
-        f:HookScript("OnHide", f.StopMovingOrSizing)
         f:Hide()
         F.Theme.StylePanel(f, 0.96, 0.92)
         F.Theme.SetBorderAccent(f, true)
@@ -777,13 +804,23 @@ end
 function mod:OnEnable()
     wasDrinking = false
     self:RegisterUnitEvent("UNIT_AURA", "player", OnPlayerAuraChanged)
-    self:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player", OnPlayerSpellSent)
+    self:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player", RememberSentTarget)
+    self:RegisterUnitEvent("UNIT_SPELLCAST_START", "player", HandlePlayerSpellConfirmed)
+    self:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", HandlePlayerSpellConfirmed)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         wasDrinking = false
     end)
     self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
-        if editorFrame and editorFrame.StopMovingOrSizing then
-            pcall(editorFrame.StopMovingOrSizing, editorFrame)
+        if editorFrame then
+            if editorFrame._eb and editorFrame._eb.ClearFocus then
+                pcall(editorFrame._eb.ClearFocus, editorFrame._eb)
+            end
+            if editorFrame.StopMovingOrSizing then
+                pcall(editorFrame.StopMovingOrSizing, editorFrame)
+            end
+            if editorFrame.Hide then
+                pcall(editorFrame.Hide, editorFrame)
+            end
         end
     end)
 end

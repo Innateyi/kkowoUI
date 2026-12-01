@@ -16,8 +16,8 @@ local CreateFrame = CreateFrame
 local C_Timer = _G.C_Timer
 
 local mod = F.RegisterModule("buffReminder", {
-    title = "脱战 Buff 缺失提醒",
-    desc = "脱战检测缺失的职业常驻 Buff、宠物与副本进食，进战自动隐藏。",
+    title = "脱战增益提醒",
+    desc = "脱战检测缺失的职业常驻增益、宠物与副本进食，进战自动隐藏。",
     group = "combat",
     order = 18,
     defaults = {
@@ -188,6 +188,10 @@ local function ShouldSuppressNow()
         local okM, mnt = pcall(_G.IsMounted)
         if okM and not F.IsSecret(mnt) and mnt == true then return true end
     end
+    if _G.UnitInVehicle then
+        local okV, veh = pcall(_G.UnitInVehicle, "player")
+        if okV and not F.IsSecret(veh) and veh == true then return true end
+    end
     return false
 end
 
@@ -204,26 +208,27 @@ local function ScanPlayerHelpfulAuras()
                 sawSecret = true
                 break
             end
-            if not aura then break end
+            if type(aura) == "nil" then break end
             if F.IsSecret(aura) then
                 sawSecret = true
                 break
             end
-            local sid = F.PlainNumber(aura.spellId, nil)
+            local rawSid = aura.spellId
+            local sid = F.PlainNumber(rawSid, nil)
             local sname = F.PlainString(aura.name, nil)
             if sid then ids[sid] = true end
             if sname then names[#names + 1] = sname end
-            if aura.spellId ~= nil and not sid then sawSecret = true end
+            if type(rawSid) ~= "nil" and not sid then sawSecret = true end
         end
     elseif type(_G.UnitBuff) == "function" then
         for i = 1, 40 do
             local ok, name, _, _, _, _, _, _, _, _, sid = pcall(_G.UnitBuff, "player", i)
-            if not ok or name == nil then break end
+            if not ok or type(name) == "nil" then break end
             local sname = F.PlainString(name, nil)
             local nsid = F.PlainNumber(sid, nil)
             if nsid then ids[nsid] = true end
             if sname then names[#names + 1] = sname end
-            if name ~= nil and not sname then sawSecret = true end
+            if type(name) ~= "nil" and not sname then sawSecret = true end
         end
     end
     return ids, names, sawSecret
@@ -285,7 +290,11 @@ local function EnsureSlot(i)
     btn._edge = edge
 
     local lbl = btn:CreateFontString(nil, "OVERLAY")
-    F.Theme.ApplyFont(lbl, 10, "OUTLINE", 0.98, 0.86, 0.52, 1)
+    if F.StyleTokens and F.StyleTokens.ApplyText then
+        F.StyleTokens.ApplyText(lbl, 10, 0.98, 0.86, 0.52, 1)
+    else
+        F.Theme.ApplyFont(lbl, 10, "", 0.98, 0.86, 0.52, 1)
+    end
     lbl:SetPoint("TOP", btn, "BOTTOM", 0, -2)
     btn._lbl = lbl
 
@@ -297,12 +306,24 @@ local function EnsureBar()
     if barFrame then return barFrame end
     local f = CreateFrame("Frame", MOVER_KEY, _G.UIParent)
     f:SetSize(120, 48)
-    f:SetPoint("CENTER", _G.UIParent, "CENTER", 0, -110)
     f:SetFrameStrata("MEDIUM")
+    f:EnableMouse(false)
     f:Hide()
     barFrame = f
-    if F.Mover and F.Mover.RegisterElement then
-        F.Mover.RegisterElement(MOVER_KEY, f, "脱战 Buff 提醒")
+    if F.Mover and F.Mover.Register then
+        F.Mover.Register({
+            key = MOVER_KEY,
+            label = "脱战增益提醒",
+            frame = f,
+            order = 32,
+            defaultPoint = "CENTER",
+            defaultRelPoint = "CENTER",
+            defaultX = 0,
+            defaultY = -110,
+            isHidden = function() return not mod._active end,
+        })
+    else
+        f:SetPoint("CENTER", _G.UIParent, "CENTER", 0, -110)
     end
     return f
 end
@@ -332,7 +353,7 @@ local function RenderMissing(list)
         slot:ClearAllPoints()
         slot:SetPoint("TOPLEFT", f, "TOPLEFT", (i - 1) * (sz + ICON_GAP), 0)
         slot._tex:SetTexture(item.icon or 134400)
-        slot._lbl:SetText(item.label or "缺Buff")
+        slot._lbl:SetText(item.label or "缺增益")
         slot:Show()
     end
     f:Show()
@@ -426,15 +447,22 @@ function mod:OnEnable()
         if barFrame then barFrame:Hide() end
     end)
     self:RegisterEvent("PLAYER_REGEN_ENABLED", ScheduleRefresh)
+    self:RegisterEvent("PLAYER_DEAD", function()
+        if barFrame then barFrame:Hide() end
+    end)
     self:RegisterEvent("PLAYER_ALIVE", ScheduleRefresh)
     self:RegisterEvent("PLAYER_UNGHOST", ScheduleRefresh)
+    self:RegisterEvent("PLAYER_CONTROL_LOST", ScheduleRefresh)
+    self:RegisterEvent("PLAYER_CONTROL_GAINED", ScheduleRefresh)
+    self:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED", ScheduleRefresh)
+    self:RegisterEvent("WEAPON_ENCHANT_CHANGED", ScheduleRefresh)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", ScheduleRefresh)
-    self:RegisterEvent("UNIT_PET", function(_, _, unit)
-        if unit == "player" then ScheduleRefresh() end
-    end)
-    self:RegisterEvent("UNIT_INVENTORY_CHANGED", function(_, _, unit)
-        if unit == "player" then ScheduleRefresh() end
-    end)
+    self:RegisterUnitEvent("UNIT_PET", "player", ScheduleRefresh)
+    self:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player", ScheduleRefresh)
+    self:RegisterUnitEvent("UNIT_ENTERED_VEHICLE", "player", ScheduleRefresh)
+    self:RegisterUnitEvent("UNIT_EXITED_VEHICLE", "player", ScheduleRefresh)
+    self:RegisterUnitEvent("UNIT_HEALTH", "pet", ScheduleRefresh)
+    self:RegisterUnitEvent("UNIT_FLAGS", "pet", ScheduleRefresh)
     self:RegisterUnitEvent("UNIT_AURA", "player", ScheduleRefresh)
     ScheduleRefresh()
 end
@@ -444,6 +472,7 @@ function mod:OnRefresh()
 end
 
 function mod:OnDisable()
+    pendingTimer = nil
     if F.Mover and F.Mover.RegisterUnlockCallback then
         F.Mover.RegisterUnlockCallback(MOVER_KEY, nil)
     end
@@ -464,7 +493,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "职业常驻 Buff",
+        text = "职业常驻增益",
         tooltip = "脱战检查本职业守护/护甲/智力/韧/爪子/光环等核心常驻增益。",
         getValue = function() return db.checkClassBuff ~= false end,
         setValue = function(v) db.checkClassBuff = v == true; RefreshNow() end,
@@ -472,7 +501,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         type = "toggle",
         text = "宠物与毒药提醒",
         tooltip = "猎人/术士未召宠或宠物阵亡，及盗贼主手缺毒药时提醒。",
-        getValue = function() return db.checkPet ~= false end,
+        getValue = function() return db.checkPet ~= false and db.checkPoison ~= false end,
         setValue = function(v) db.checkPet = v == true; db.checkPoison = v == true; RefreshNow() end,
     })
     y = y - h

@@ -338,7 +338,7 @@ end
 
 function mod:OnEnable()
     local EUI = _G.EllesmereUI
-    if not registered and EUI and EUI.RegisterQuestTrackerRow then
+    if EUI and EUI.RegisterQuestTrackerRow then
         -- 预留 46px 恰好容纳 "+12.5k" 并释放更多任务标题宽度，避免长标题提前折行
         local ok = pcall(EUI.RegisterQuestTrackerRow, F.NAME, RenderRow, 46)
         if ok then
@@ -372,7 +372,26 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
-    for k in pairs(itemRows) do itemRows[k] = nil end
+    -- 先将偏移过的任务道具按钮还原到 EUI 默认右侧位置，再清空 itemRows，避免按钮停在左移态
+    for _, info in pairs(itemRows) do
+        if type(info) == "table" then
+            info.xpShown = false
+        end
+    end
+    SyncAllItemButtons()
+    if not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+        for k in pairs(itemRows) do itemRows[k] = nil end
+    else
+        F.RunOutOfCombat("FUI_QuestXPItemsCleanup", function()
+            if not mod._active then
+                for k in pairs(itemRows) do itemRows[k] = nil end
+            end
+        end)
+    end
+    local EUI = _G.EllesmereUI
+    if registered and EUI and EUI.RegisterQuestTrackerRow then
+        pcall(EUI.RegisterQuestTrackerRow, F.NAME, RenderRow, 0)
+    end
     RefreshRows()
 end
 

@@ -124,8 +124,14 @@ local function FetchCastDurationObj(isChannel, isEmpower)
     return nil
 end
 
+local StopCast
+
 local function UpdateNativeCastText()
     if not (mod._active and castState.active and castState.nativeTimer and overlay) then
+        return false
+    end
+    if not F.UnitIsCasting("player", castState.isChannel) then
+        if StopCast then StopCast(nil, nil) end
         return false
     end
     local d = castState.durationObj
@@ -248,16 +254,12 @@ local ufHooked = setmetatable({}, { __mode = "k" })
 local blizzSuppressed = false
 
 local function GetERBCastCfg()
-    local EUI = _G.EllesmereUI
-    local rb = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIResourceBars
-    local erbObj = rb and rb.ERB
-    local prof = erbObj and erbObj.db and erbObj.db.profile
+    local prof = F.EUI and F.EUI.GetResourceBarsProfile and F.EUI.GetResourceBarsProfile() or nil
     return prof and prof.castBar or nil
 end
 
 local function GetUFPlayerCastbarHost()
-    local EUI = _G.EllesmereUI
-    local uf = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIUnitFrames
+    local uf = F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUIUnitFrames") or nil
     local s = uf and uf.db and uf.db.profile and uf.db.profile.player
     if not (s and s.showPlayerCastbar) then return nil end
     local pf = (uf.frames and uf.frames.player) or _G.EllesmereUIUnitFrames_Player
@@ -632,7 +634,7 @@ local function BuildCastbarOverlay()
     overlay = f
     f._applyMoverPos = F.Mover.Register({
         key = "CastbarOverlay",
-        label = "kkowoUI 圆角施法条",
+        label = "圆角施法条",
         frame = f,
         order = 17,
         defaultPoint = "BOTTOM",
@@ -1191,7 +1193,7 @@ local function StartCast(isChannel, isEmpower, retried)
     end
 end
 
-local function StopCast(feedbackKind, eventCastGUID)
+StopCast = function(feedbackKind, eventCastGUID)
     if castState.secretFallback then
         castState.secretFallback = false
         ApplyHostMute(true)
@@ -1295,13 +1297,13 @@ end
 local function ReadUnitCastNotInterruptible(unit)
     if _G.UnitCastingInfo then
         local ok, n, _, _, _, _, _, _, ni = pcall(_G.UnitCastingInfo, unit)
-        if ok and not F.IsSecret(n) and type(n) ~= "nil" then
+        if ok and type(n) ~= "nil" then
             return true, ni
         end
     end
     if _G.UnitChannelInfo then
         local ok, n, _, _, _, _, _, ni = pcall(_G.UnitChannelInfo, unit)
-        if ok and not F.IsSecret(n) and type(n) ~= "nil" then
+        if ok and type(n) ~= "nil" then
             return true, ni
         end
     end
@@ -1365,25 +1367,17 @@ mod.MaybePlayInterruptSound = MaybePlayInterruptSound
 
 local function UpdateTargetInterruptVisuals()
     local db = mod:GetDB()
-    if not (mod._active and db.enhanceTargetCast ~= false and db.targetInterruptVisual ~= false) then
+    if not (mod._active and db.targetInterruptVisual ~= false) then
         HideTargetInterruptVisuals()
         return
     end
     local cb = GetActiveTargetCastbar()
-    if not cb then
+    if not cb or (F.IsForbiddenFrame and F.IsForbiddenFrame(cb)) then
         HideTargetInterruptVisuals()
         return
     end
-    local name, _, _, _, _, _, _, notInt = nil, nil, nil, nil, nil, nil, nil, nil
-    if _G.UnitCastingInfo then
-        local ok, n, _, _, _, _, _, _, ni = pcall(_G.UnitCastingInfo, "target")
-        if ok and not F.IsSecret(n) and type(n) ~= "nil" then name, notInt = n, ni end
-    end
-    if type(name) == "nil" and _G.UnitChannelInfo then
-        local ok, n, _, _, _, _, _, ni = pcall(_G.UnitChannelInfo, "target")
-        if ok and not F.IsSecret(n) and type(n) ~= "nil" then name, notInt = n, ni end
-    end
-    if type(name) == "nil" then
+    local casting, notInt = ReadUnitCastNotInterruptible("target")
+    if not casting then
         HideTargetInterruptVisuals()
         return
     end
@@ -1410,22 +1404,27 @@ local function UpdateTargetInterruptVisuals()
 end
 
 local function AttachTargetCastSpark()
-    if not mod:GetDB().enhanceTargetCast then
+    local db = mod:GetDB()
+    local cb = GetActiveTargetCastbar()
+    if not cb or (F.IsForbiddenFrame and F.IsForbiddenFrame(cb)) then
         if targetCastSpark then targetCastSpark:SetShown(false) end
         HideTargetInterruptVisuals()
         return
     end
-    local cb = GetActiveTargetCastbar()
-    if cb and cb.GetStatusBarTexture then
+    if db.enhanceTargetCast ~= false and cb.GetStatusBarTexture then
         if not targetCastSpark then
             targetCastSpark = M.AttachEdgeSpark(cb, { width = 14, extraHeight = 4, a = 0.85 })
         end
         targetCastSpark:SyncAnchor()
         targetCastSpark:SetShown(true)
-        if mod:GetDB().targetInterruptVisual ~= false then
-            EnsureTargetCastInterruptVisuals(cb)
-        end
+    elseif targetCastSpark then
+        targetCastSpark:SetShown(false)
+    end
+    if db.targetInterruptVisual ~= false then
+        EnsureTargetCastInterruptVisuals(cb)
         UpdateTargetInterruptVisuals()
+    else
+        HideTargetInterruptVisuals()
     end
 end
 
@@ -1456,7 +1455,7 @@ function mod:OnEnable()
                     -- 解锁预览：显示一条静态示意条，方便在 EUI 解锁模式里拖动摆放
                     overlay:SetScript("OnUpdate", nil)
                     overlay._bar:SetValue(0.6)
-                    overlay._nameFS:SetText("kkowoUI 圆角施法条")
+                    overlay._nameFS:SetText("圆角施法条")
                     overlay._timeFS:SetText("拖动调整位置")
                     PaintCastFillColor()
                     overlay:Show()
@@ -1500,6 +1499,10 @@ function mod:OnEnable()
         local sid = F.PlainNumber(spellID, nil)
         if sid and castState.spellID and sid ~= castState.spellID then return end
         if castState.active and not castState.isChannel then
+            -- 机密施法缺失 spellID/castGUID 时，瞬发法术不得误杀仍在读条的主施法
+            if castState.spellID == nil and castState.castGUID == nil and F.UnitIsCasting("player", false) then
+                return
+            end
             StopCast("success", castGUID)
         end
     end)
@@ -1534,11 +1537,13 @@ function mod:OnEnable()
         targetCastEvFrame:SetScript("OnEvent", function(_, ev)
             if not mod._active then return end
             if ev == "UNIT_SPELLCAST_STOP" or ev == "UNIT_SPELLCAST_CHANNEL_STOP"
+                or ev == "UNIT_SPELLCAST_EMPOWER_STOP"
                 or ev == "UNIT_SPELLCAST_INTERRUPTED" or ev == "UNIT_SPELLCAST_FAILED" then
                 HideTargetInterruptVisuals()
             else
                 UpdateTargetInterruptVisuals()
-                if ev == "UNIT_SPELLCAST_START" or ev == "UNIT_SPELLCAST_CHANNEL_START" then
+                if ev == "UNIT_SPELLCAST_START" or ev == "UNIT_SPELLCAST_CHANNEL_START"
+                    or ev == "UNIT_SPELLCAST_EMPOWER_START" then
                     MaybePlayInterruptSound("target", false)
                 elseif ev == "UNIT_SPELLCAST_INTERRUPTIBLE" then
                     MaybePlayInterruptSound("target", true)
@@ -1548,12 +1553,23 @@ function mod:OnEnable()
     end
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_START", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_CHANNEL_START", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_EMPOWER_START", "target")
+    pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_EMPOWER_STOP", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_INTERRUPTIBLE", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_STOP", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_CHANNEL_STOP", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_INTERRUPTED", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_FAILED", "target")
+
+    local function ClearCastOnStateBreak()
+        if castState.active then
+            StopCast(nil, nil)
+        end
+    end
+    self:RegisterEvent("PLAYER_DEAD", ClearCastOnStateBreak)
+    self:RegisterUnitEvent("UNIT_ENTERED_VEHICLE", "player", ClearCastOnStateBreak)
+    self:RegisterUnitEvent("UNIT_EXITED_VEHICLE", "player", ClearCastOnStateBreak)
 
     -- 焦点施法可打断提示音（独立事件帧，0 CLEU，0 OnUpdate）
     if not focusCastEvFrame then
@@ -1637,7 +1653,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "中球精简条",
         tooltip = "开启后横条收拢为小胶囊；关闭则独立显示完整施法条。",
         getValue = function() return db.compactWithOrb == true end,
-        setValue = function(v) db.compactWithOrb = v == true; RefreshOverlayChrome() end,
+        setValue = function(v) db.compactWithOrb = v == true; if mod._active then RefreshOverlayChrome() end end,
     })
     y = y - h
 
@@ -1647,13 +1663,13 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         tooltip = "完整横条模式下，开启中球时隐藏左侧重复技能图标。",
         disabled = function() return db.compactWithOrb == true end,
         getValue = function() return db.hideIconWhenOrb ~= false end,
-        setValue = function(v) db.hideIconWhenOrb = v == true; RefreshOverlayChrome() end,
+        setValue = function(v) db.hideIconWhenOrb = v == true; if mod._active then RefreshOverlayChrome() end end,
     }, {
         type = "toggle",
         text = "打断高亮边框",
         tooltip = "目标施法可打断时亮青绿边，不可打断时显示灰边锁盾。",
         getValue = function() return db.targetInterruptVisual ~= false end,
-        setValue = function(v) db.targetInterruptVisual = v == true; UpdateTargetInterruptVisuals() end,
+        setValue = function(v) db.targetInterruptVisual = v == true; if mod._active then AttachTargetCastSpark() end end,
     })
     y = y - h
 
@@ -1662,13 +1678,13 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "文字置于条外",
         tooltip = "条外左下显示法术名、右下显示读秒，不遮挡进度条。",
         getValue = function() return db.textOutside ~= false end,
-        setValue = function(v) db.textOutside = v == true; RefreshOverlayChrome() end,
+        setValue = function(v) db.textOutside = v == true; if mod._active then RefreshOverlayChrome() end end,
     }, {
         type = "slider",
         text = "施法条高度",
         min = 10, max = 24, step = 1,
         getValue = function() return F.PlainNumber(db.barHeight, 14) or 14 end,
-        setValue = function(v) db.barHeight = math_floor(v + 0.5); RefreshOverlayChrome() end,
+        setValue = function(v) db.barHeight = math_floor(v + 0.5); if mod._active then RefreshOverlayChrome() end end,
     })
     y = y - h
 
@@ -1681,7 +1697,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         type = "toggle",
         text = "前沿高光光刃",
         getValue = function() return db.showSpark ~= false end,
-        setValue = function(v) db.showSpark = v == true; db.enhanceTargetCast = v == true; RefreshOverlayChrome(); AttachTargetCastSpark() end,
+        setValue = function(v) db.showSpark = v == true; db.enhanceTargetCast = v == true; if mod._active then RefreshOverlayChrome(); AttachTargetCastSpark() end end,
     })
     y = y - h
 

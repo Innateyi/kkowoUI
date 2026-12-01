@@ -111,15 +111,20 @@ local function GetSavedSwapTable()
     return F.charDB.mountSwapSaved
 end
 
-local function IsPlayerMountedSafe()
+local function IsPlayerDeadOrOnTaxi()
     if _G.UnitOnTaxi then
         local okT, onTaxi = pcall(_G.UnitOnTaxi, "player")
-        if okT and not F.IsSecret(onTaxi) and onTaxi == true then return false end
+        if okT and not F.IsSecret(onTaxi) and onTaxi == true then return true end
     end
     if _G.UnitIsDeadOrGhost then
         local okD, dead = pcall(_G.UnitIsDeadOrGhost, "player")
-        if okD and not F.IsSecret(dead) and dead == true then return false end
+        if okD and not F.IsSecret(dead) and dead == true then return true end
     end
+    return false
+end
+
+local function IsPlayerMountedSafe()
+    if IsPlayerDeadOrOnTaxi() then return false end
     if _G.IsMounted then
         local okM, mounted = pcall(_G.IsMounted)
         if okM and not F.IsSecret(mounted) then return mounted == true end
@@ -223,12 +228,12 @@ local function EquipSpeedGearNow()
 
     if db.swapTrinket ~= false then
         local eq13 = GetSlotItemInfo(13)
-        local eq14 = GetSlotItemInfo(SLOT_TRINKET2)
+        local eq14, _, eq14Link = GetSlotItemInfo(SLOT_TRINKET2)
         if not (SPEED_TRINKET_SET[eq13 or 0] or SPEED_TRINKET_SET[eq14 or 0]) then
             for _, tid in ipairs(SPEED_TRINKETS) do
                 local bag, slot = FindBagItem(function(id) return id == tid end)
                 if bag then
-                    if eq14 and not saved[SLOT_TRINKET2] then saved[SLOT_TRINKET2] = eq14 end
+                    if eq14 and not saved[SLOT_TRINKET2] then saved[SLOT_TRINKET2] = eq14Link or eq14 end
                     if EquipBagItemToSlot(bag, slot, SLOT_TRINKET2) then
                         changed = changed + 1
                         swappedIDs[#swappedIDs + 1] = tid
@@ -240,11 +245,11 @@ local function EquipSpeedGearNow()
     end
 
     if db.swapBoots ~= false then
-        local eqID, eqEnch = GetSlotItemInfo(SLOT_FEET)
+        local eqID, eqEnch, eqLink = GetSlotItemInfo(SLOT_FEET)
         if eqEnch ~= ENCHANT_MITHRIL_SPURS then
             local bag, slot, foundID = FindBagItem(function(_, ench) return ench == ENCHANT_MITHRIL_SPURS end)
             if bag then
-                if eqID and not saved[SLOT_FEET] then saved[SLOT_FEET] = eqID end
+                if eqID and not saved[SLOT_FEET] then saved[SLOT_FEET] = eqLink or eqID end
                 if EquipBagItemToSlot(bag, slot, SLOT_FEET) then
                     changed = changed + 1
                     if foundID then swappedIDs[#swappedIDs + 1] = foundID end
@@ -254,11 +259,11 @@ local function EquipSpeedGearNow()
     end
 
     if db.swapGloves ~= false then
-        local eqID, eqEnch = GetSlotItemInfo(SLOT_HANDS)
+        local eqID, eqEnch, eqLink = GetSlotItemInfo(SLOT_HANDS)
         if eqEnch ~= ENCHANT_RIDING_GLOVES then
             local bag, slot, foundID = FindBagItem(function(_, ench) return ench == ENCHANT_RIDING_GLOVES end)
             if bag then
-                if eqID and not saved[SLOT_HANDS] then saved[SLOT_HANDS] = eqID end
+                if eqID and not saved[SLOT_HANDS] then saved[SLOT_HANDS] = eqLink or eqID end
                 if EquipBagItemToSlot(bag, slot, SLOT_HANDS) then
                     changed = changed + 1
                     if foundID then swappedIDs[#swappedIDs + 1] = foundID end
@@ -283,22 +288,43 @@ local function RestoreNormalGearNow()
         F.RunOutOfCombat("kkowoUI_MountSpeedSwap", RestoreNormalGearNow)
         return false
     end
+    -- 死亡、灵魂或飞行路线途中无法换装：保留原装备记录，待复活/落地后再无损还原
+    if IsPlayerDeadOrOnTaxi() then
+        return false
+    end
     local saved = F.charDB and F.charDB.mountSwapSaved
     if type(saved) ~= "table" then return false end
     local restored = 0
     local restoredIDs = {}
     for _, invSlot in ipairs({ SLOT_TRINKET2, SLOT_FEET, SLOT_HANDS }) do
-        local origID = saved[invSlot]
+        local origVal = saved[invSlot]
+        local origLink = type(origVal) == "string" and origVal or nil
+        local origID = type(origVal) == "number" and origVal or (origLink and ParseItemLink(origLink) or nil)
         if type(origID) == "number" and origID > 0 then
-            local curID = GetSlotItemInfo(invSlot)
-            if curID ~= origID then
-                local bag, slot = FindBagItem(function(id) return id == origID end)
-                if bag and EquipBagItemToSlot(bag, slot, invSlot) then
-                    restored = restored + 1
-                    restoredIDs[#restoredIDs + 1] = origID
+            local curID, _, curLink = GetSlotItemInfo(invSlot)
+            local alreadyWearing = (origLink and curLink and curLink == origLink)
+                or ((not origLink) and curID == origID)
+            if alreadyWearing then
+                saved[invSlot] = nil
+            else
+                local bag, slot
+                if origLink then
+                    bag, slot = FindBagItem(function(_, _, lnk) return F.PlainString(lnk, nil) == origLink end)
+                end
+                if not bag then
+                    bag, slot = FindBagItem(function(id) return id == origID end)
+                end
+                if bag then
+                    if EquipBagItemToSlot(bag, slot, invSlot) then
+                        restored = restored + 1
+                        restoredIDs[#restoredIDs + 1] = origID
+                        saved[invSlot] = nil
+                    end
+                else
+                    -- 原装备已不在背包（如已存银行/出售）：清理过期记录避免反复尝试
+                    saved[invSlot] = nil
                 end
             end
-            saved[invSlot] = nil
         end
     end
     if restored > 0 and mountMod._active then
@@ -338,6 +364,14 @@ function mountMod:OnEnable()
         end)
     end)
     self:RegisterEvent("PLAYER_REGEN_ENABLED", function()
+        lastMountedState = nil
+        if mountMod._active then mountMod:SyncMountGear() end
+    end)
+    self:RegisterEvent("PLAYER_ALIVE", function()
+        lastMountedState = nil
+        if mountMod._active then mountMod:SyncMountGear() end
+    end)
+    self:RegisterEvent("PLAYER_UNGHOST", function()
         lastMountedState = nil
         if mountMod._active then mountMod:SyncMountGear() end
     end)
@@ -632,7 +666,7 @@ local function AppendBeastSkillsToTooltip(tooltip)
     local db = beastMod:GetDB()
     local parts = {}
     for _, sk in ipairs(skills) do
-        local tag = (db.showSourceTag == true and sk.verified) and "✓" or ""
+        local tag = (db.showSourceTag == true and sk.verified) and "（已验）" or ""
         parts[#parts + 1] = string_format("%s %d级%s", sk.name, sk.rank, tag)
     end
     pcall(tooltip.AddLine, tooltip, "驯服可学：" .. table_concat(parts, "、"), 0.37, 0.88, 0.65, true)
@@ -660,7 +694,7 @@ function beastMod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
         text = "实测验证标记",
-        tooltip = "在经实测确认可学的技能旁显示 ✓ 标记。",
+        tooltip = "在经实测确认可学的技能旁显示“已验”标记。",
         getValue = function() return db.showSourceTag == true end,
         setValue = function(v) db.showSourceTag = v == true end,
     })

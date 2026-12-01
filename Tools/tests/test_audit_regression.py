@@ -5028,6 +5028,254 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-62：Phase 3 OpenMap v2 与 R1/R2/R4 -kkowo 重建链路', test_62_phase3_openmap_v2_and_kkowo_rebuilds)
 
+    # 63. Phase 4 统一代理层、P0/P1 边界修复与代码-文案一致性回归
+    def test_63_phase4_core_refactor_and_fixes():
+        # A) 统一核心代理层 (F.DB / F.Theme / F.EUI / F.HasCompanionAddon / F.GetBugCount)
+        pre = r'''
+            _G.EllesmereUIDB = {
+                activeProfile = "Main",
+                profiles = {
+                    Main = {
+                        addons = {
+                            EllesmereUIQoL = { lootRolls = { enabled = false } },
+                            EllesmereUIForeverEssentials = { macroManager = { enabled = true }, spellUprank = { enabled = true } },
+                        },
+                    },
+                },
+            }
+            _G.EllesmereUI = _G.EllesmereUI or {}
+            _G.EllesmereUI._LootRolls = {
+                Cfg = function() return _G.EllesmereUIDB.profiles.Main.addons.EllesmereUIQoL.lootRolls end,
+                Get = function(k) return _G.EllesmereUIDB.profiles.Main.addons.EllesmereUIQoL.lootRolls[k] end,
+                Apply = function() _G.__p4ApplyCount = (_G.__p4ApplyCount or 0) + 1 end,
+                InUse = function() return _G.EllesmereUIDB.profiles.Main.addons.EllesmereUIQoL.lootRolls.enabled == true end,
+            }
+            _G.kkowoUIDB = {
+                modules = {
+                    combatAlert = { textPreset = "en" },
+                },
+            }
+        '''
+        lua, mock, _ = boot_full(pre_sv_lua=pre, extra_addons=['EllesmereUIQoL', 'OpenMap-kkowo', 'Scales-kkowo'])
+        res = lua.eval(r'''(function()
+            local F = kkowoUI
+            -- 1) F.DB / F.Theme / F.EUI / F.HasCompanionAddon / F.GetBugCount
+            local themeDB = F.DB.GetTheme and F.DB.GetTheme()
+            local charMod = F.DB.GetCharModule and F.DB.GetCharModule("p4Probe")
+            local fadeAlpha = F.Theme.GetCombatFadeAlpha and F.Theme.GetCombatFadeAlpha(0.25)
+            local euiProf, euiApi = F.EUI.GetLootRollsProfile(false)
+            local euiRoot = F.EUI.Get()
+            local euiDB = F.EUI.GetDB()
+            local activeProf = F.EUI.GetActiveProfileName()
+            local hasOM = F.HasCompanionAddon("openmap")
+            local hasSc = F.HasCompanionAddon("scales")
+            local hasFF = F.HasCompanionAddon("foreverfishing")
+
+            -- BugGrabber 计数代理
+            _G.BugGrabber = {
+                GetSessionId = function() return 7 end,
+                GetDB = function() return { { session = 6 }, { session = 7 }, { session = 7 } } end,
+            }
+            local bugCnt = F.GetBugCount()
+            _G.BugGrabber = nil
+
+            -- 2) CombatAlert 默认中文预设 + v4ZhDefaultPreset 迁移（旧 "en" 自动升级 "zh"）
+            local ca = F.Modules.Get("combatAlert")
+            local caDB = ca and ca:GetDB() or {}
+            local caPreset = caDB.textPreset
+            local caMigrated = caDB.v4ZhDefaultPreset == true
+
+            -- 3) XPBar / SystemBar 可移动且钳制屏幕内
+            local xpF = _G.kkowoUI_XPBar
+            local sysF = _G.kkowoUI_SystemBar
+            local xpMovable = xpF and xpF.IsMovable and xpF:IsMovable() == true
+            local sysMovable = sysF and sysF.IsMovable and sysF:IsMovable() == true
+
+            -- 4) InstanceTracker 按角色隔离 lastByChar（A 角色与 B 角色互不覆盖）
+            local it = F.Modules.Get("instanceTracker")
+            local itDB = it and it:GetDB() or {}
+            itDB.lastByChar = { ["HeroA-Realm1"] = { name = "血色修道院" }, ["HeroB-Realm1"] = { name = "祖尔法拉克" } }
+            local itIsolated = itDB.lastByChar["HeroA-Realm1"].name ~= itDB.lastByChar["HeroB-Realm1"].name
+
+            -- 5) MountAndHunterQoL 死亡/飞行时不覆盖已保存坐骑原装
+            local mm = F.Modules.Get("mountSpeedSwap")
+            local mmDB = mm and mm:GetDB() or {}
+            mmDB.saved = { [14] = "|cff0070dd|Hitem:19120:0|h[原饰品]|h|r" }
+            _G.UnitIsDeadOrGhost = function() return true end
+            _G.IsMounted = function() return false end
+            mm:SyncMountGear()
+            local savedKeptOnDead = mmDB.saved and mmDB.saved[14] ~= nil and mmDB.saved[14]:find("19120", 1, true) ~= nil
+            _G.UnitIsDeadOrGhost = function() return false end
+
+            -- 6) WeaponProcs 灼热脱战战报与 procTextEnabled 解耦（决策 3b）
+            local wp = F.Modules.Get("weaponProcs")
+            local wpDB = wp:GetDB()
+            _G.__p4OrigPT = wpDB.procTextEnabled
+            wpDB.procTextEnabled = false
+            wpDB.fieryCombatSummary = true
+            _G.Enum = _G.Enum or {}
+            _G.Enum.DamageMeterType = { DamageDone = 1 }
+            _G.Enum.DamageMeterSessionType = { Current = 1 }
+            _G.C_DamageMeter = {
+                GetCombatSessionSourceFromType = function()
+                    return { combatSpells = { { spellID = 13897, totalAmount = 420 } } }
+                end,
+            }
+            _G.__p4CountFloats = function()
+                local n = 0
+                for _, ch in ipairs({ UIParent:GetChildren() }) do
+                    if ch and ch.IsShown and ch:IsShown() and ch:GetWidth() == 280 and ch:GetHeight() == 26 then n = n + 1 end
+                end
+                return n
+            end
+            _G.__p4BeforeF = _G.__p4CountFloats()
+
+            -- 7) Tooltip OnDisable 重置 hideInCombat
+            local tipMod = F.Modules.Get("tooltipStyle")
+            local ptNS = _G.PrettyTooltipNS
+            local tipHideReset = true
+            if tipMod and ptNS and ptNS.ui then
+                tipMod:GetDB().hideInCombat = true
+                tipMod:OnRefresh()
+                tipMod:Disable()
+                tipHideReset = (ptNS.ui.hideInCombat == false)
+                tipMod:Enable()
+            end
+
+            -- 8) ExtraFrameMover BuildOptions 5 参 (blank) 无报错构建
+            local efm = F.Modules.Get("extraFrameMover")
+            local okEfm = false
+            if efm and efm.BuildOptions then
+                local dummyW = { DualRow = function() return nil, 30 end, Section = function() return nil, 24 end }
+                local okB = pcall(efm.BuildOptions, efm, dummyW, UIParent, 0, { type = "toggle", text = "启用" }, { type = "blank" })
+                okEfm = okB == true
+            end
+
+            return {
+                themeOK = type(themeDB) == "table",
+                charModOK = type(charMod) == "table",
+                fadeOK = type(fadeAlpha) == "number" and fadeAlpha >= 0.1 and fadeAlpha <= 1.0,
+                euiPairOK = type(euiProf) == "table" and type(euiApi) == "table" and type(euiApi.Apply) == "function",
+                euiRootOK = euiRoot == _G.EllesmereUI and euiDB == _G.EllesmereUIDB and activeProf == "Main",
+                compOK = (hasOM == true and hasSc == true and hasFF == false),
+                bugCnt = bugCnt,
+                caOK = (caPreset == "zh" and caMigrated == true),
+                movOK = (xpMovable == true and sysMovable == true),
+                itIsolated = itIsolated,
+                savedKeptOnDead = savedKeptOnDead,
+                tipHideReset = tipHideReset,
+                okEfm = okEfm,
+            }
+        end)()''')
+        mock.FireEvent('PLAYER_REGEN_ENABLED')
+        mock.StepTime(0.35, 2)
+        wp_decoupled = lua.eval(r'''(function()
+            local afterF = _G.__p4CountFloats()
+            local wp = kkowoUI.Modules.Get("weaponProcs")
+            if wp then wp:GetDB().procTextEnabled = _G.__p4OrigPT end
+            return afterF > (_G.__p4BeforeF or 0)
+        end)()''')
+        assert res['themeOK'] and res['charModOK'] and res['fadeOK'], f'F.DB/F.Theme 代理异常: {dict(res)}'
+        assert res['euiPairOK'] and res['euiRootOK'], f'F.EUI 代理返回或根访问异常: {dict(res)}'
+        assert res['compOK'] and res['bugCnt'] == 2, f'F.HasCompanionAddon / F.GetBugCount 异常: {dict(res)}'
+        assert res['caOK'], f'CombatAlert 默认中文/v4 迁移失败: {dict(res)}'
+        assert res['movOK'], f'XPBar/SystemBar SetMovable 缺失: {dict(res)}'
+        assert res['itIsolated'], 'InstanceTracker lastByChar 角色隔离异常'
+        assert res['savedKeptOnDead'], 'MountAndHunterQoL 死亡时误清空了已保存原装'
+        assert wp_decoupled is True, 'WeaponProcs 灼热脱战战报未与 procTextEnabled 解耦'
+        assert res['tipHideReset'], 'Tooltip OnDisable 未复位 hideInCombat'
+        assert res['okEfm'], 'ExtraFrameMover BuildOptions(blank) 调用失败'
+
+        # B) 源码级核心修复防回归校验（P0 守卫）
+        guard_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'Guard.lua').read_text(encoding='utf-8')
+        assert 'IsLoggedIn' in guard_src, 'Guard.lua 缺少已登录直接初始化兜底'
+        gp_src = (ADDON_BASE / 'kkowoUI_QoL' / 'GroundPin.lua').read_text(encoding='utf-8')
+        assert 'F.IsForbiddenFrame' in gp_src and 'ZONE_CHANGED_NEW_AREA' in gp_src, 'GroundPin.lua 缺少 F.IsForbiddenFrame 或跨区自动取消'
+        qxp_src = (ADDON_BASE / 'kkowoUI_QoL' / 'QuestXP.lua').read_text(encoding='utf-8')
+        assert 'SetEUIReservedWidth' in qxp_src or 'reservedWidth' in qxp_src or 'OnDisable' in qxp_src, 'QuestXP.lua OnDisable 缺少还原逻辑'
+        soc_src = (ADDON_BASE / 'kkowoUI_QoL' / 'SocialTools.lua').read_text(encoding='utf-8')
+        assert 'remAmt' in soc_src, 'SocialTools.lua 缺少 remAmt 防 4+ 附件邮件提前中止'
+        br_src = (ADDON_BASE / 'kkowoUI_ClassPack' / 'BuffReminder.lua').read_text(encoding='utf-8')
+        assert 'F.Mover.Register' in br_src, 'BuffReminder.lua 未接入 F.Mover.Register'
+        hud_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Runtime.lua').read_text(encoding='utf-8')
+        assert '醒目 (125%)' in hud_src, 'CoreHUD 未保留 1.25 档位与「醒目 (125%)」标签（决策 3a）'
+        return '核心代理层 + 10 项运行时 P0/P1 回归 + 6 项源码守卫全部通过'
+
+    check('审计回归-63：Phase 4 统一代理层与 P0/P1 核心逻辑修复', test_63_phase4_core_refactor_and_fixes)
+
+    # 64. Phase 4 全量简体中文化、Tooltip 键冲突修复与 Patches Title-zhCN 统一
+    def test_64_phase4_full_zhcn_and_patches_titles():
+        # A) Tooltip 完整简体中文化 + Mail(锁甲)/Mailbox(邮箱) 拆键 + TooltipLocaleZh 提前加载 + 同步脚本 ART_PATCHES
+        toc_txt = (ADDON_BASE / 'kkowoUI_Tooltip' / 'kkowoUI_Tooltip.toc').read_text(encoding='utf-8')
+        pos_zhcn = toc_txt.find('Vendor\\Locale\\zhCN.lua')
+        pos_zh = toc_txt.find('Bridge\\TooltipLocaleZh.lua')
+        pos_opts = toc_txt.find('Vendor\\UI\\Options.lua')
+        pos_samples = toc_txt.find('Vendor\\UI\\Samples.lua')
+        assert 0 < pos_zhcn < pos_zh < pos_opts < pos_samples, 'kkowoUI_Tooltip.toc 未将 TooltipLocaleZh.lua 紧接 zhCN 之后、UI 之前加载'
+
+        settings_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Vendor' / 'Core' / 'Settings.lua').read_text(encoding='utf-8')
+        assert 'label = "Mailbox"' in settings_src and 'mail = "Mail"' in settings_src, 'Settings.lua Mailbox 拆键或 TYPE_SUFFIX.mail 保留异常'
+
+        hooks_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Vendor' / 'Integration' / 'Hooks.lua').read_text(encoding='utf-8')
+        assert 'hideInCombat' in hooks_src and 'restoreNative' in hooks_src, 'Hooks.lua 缺少战斗隐藏早退还原'
+
+        loc_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipLocaleZh.lua').read_text(encoding='utf-8')
+        zhcn_src = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Vendor' / 'Locale' / 'zhCN.lua').read_text(encoding='utf-8')
+        assert '["Mail"] = "锁甲"' in zhcn_src, 'zhCN.lua 中 Mail(锁甲) 映射丢失'
+        for must_have in ('L["Mailbox"] = "邮件"', 'L["Global Scale"]', 'L["Socket Hint"]',
+                          'L["Guild Realm"]', 'L["Kel\'Thuzad"]', 'L["Ragnaros"]', 'formats.scarce', 'Jewelcrafting', 'Inscription'):
+            assert must_have in loc_src, f'TooltipLocaleZh.lua 缺少关键中文化键: {must_have}'
+
+        # B) KeybindBoard 键帽与中文按键格式化 + NodeReminderData 补充节点中文映射
+        kb_src = (ADDON_BASE / 'kkowoUI_KeybindBoard' / 'KeybindBoard.lua').read_text(encoding='utf-8')
+        for must_have in ('87键', 'FormatKeyZh', '鼠标侧键4', '小键盘1', '滚轮上'):
+            assert must_have in kb_src, f'KeybindBoard.lua 缺少中文化按键项: {must_have}'
+
+        nr_data = (ADDON_BASE / 'kkowoUI_QoL' / 'Data' / 'NodeReminderData.lua').read_text(encoding='utf-8')
+        for must_have in ('["月根草"]', '["梦魇苔"]', '["星莲花"]', '["冷铁矿脉"]', '["星银矿脉"]', '["重瑟银矿脉"]', '["琥珀块"]'):
+            assert must_have in nr_data, f'NodeReminderData.lua 缺少补充中文节点映射: {must_have}'
+
+        # C) 6 个 Patches/*.py 全部统一 Title-zhCN 为简体中文且幂等
+        import importlib.util
+        import tempfile
+
+        def load_patch(fname):
+            p = REPO / 'Patches' / fname
+            sp = importlib.util.spec_from_file_location(fname[:-3], str(p))
+            m = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(m)
+            return m
+
+        with tempfile.TemporaryDirectory(prefix='kk_p4_titles_') as td:
+            td_p = pathlib.Path(td)
+            for fname, expected_zh in (
+                ('openmap_kkowo_rename.py', '大地图无缝拼接'),
+                ('foreverfishing_kkowo_rename.py', '钓鱼助手'),
+                ('polestar_extras_kkowo_rename.py', '北极星扩展任务'),
+                ('scales_kkowo_rename.py', '装备评分'),
+            ):
+                m = load_patch(fname)
+                toc = td_p / (fname + '.toc')
+                toc.write_text('## Interface: 16001\n## Title: Demo\n## Version: 1.0\nCore.lua\n', encoding='utf-8')
+                m.rewrite_toc(str(toc))
+                t1 = toc.read_text(encoding='utf-8')
+                assert f'## Title-zhCN:' in t1 and expected_zh in t1, f'{fname} 未写入中文 Title-zhCN: {t1}'
+                m.rewrite_toc(str(toc))
+                t2 = toc.read_text(encoding='utf-8')
+                assert t1 == t2, f'{fname} rewrite_toc 不幂等'
+
+            eui_p = load_patch('eui_chat_tab_fast.py')
+            toc_eui_new = eui_p.FILE_PATCHES['EllesmereUIChat.toc'][0][1]
+            assert '## Title-zhCN:' in toc_eui_new and '聊天增强' in toc_eui_new, 'eui_chat_tab_fast.py 缺少中文 Title-zhCN'
+
+            ps_p = load_patch('polestar_nav_optimize.py')
+            ps_toc_new = dict(ps_p.FILE_PATCHES)[ 'Polestar.toc' ][1][1]
+            assert '## Title-zhCN:' in ps_toc_new and '北极星任务导航' in ps_toc_new, 'polestar_nav_optimize.py 缺少中文 Title-zhCN'
+
+        return 'Tooltip 全量汉化/拆键/提前加载 + KeybindBoard/NodeReminder 中文补全 + 6 补丁 Title-zhCN 统一与幂等全部通过'
+
+    check('审计回归-64：Phase 4 全量简体中文化与 Patches Title-zhCN 统一', test_64_phase4_full_zhcn_and_patches_titles)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

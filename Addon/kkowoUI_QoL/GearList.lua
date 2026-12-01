@@ -85,7 +85,7 @@ local UpdateAnchor -- 前向声明（刷新时先对齐右缘）
 local function HideCompareTooltips()
     for _, name in ipairs({ "ShoppingTooltip1", "ShoppingTooltip2" }) do
         local st = _G[name]
-        if st and not (st.IsForbidden and st:IsForbidden()) and st.IsShown and st:IsShown() then
+        if not F.IsForbiddenFrame(st) and F.SafeIsShown(st) then
             pcall(st.Hide, st)
         end
     end
@@ -566,7 +566,7 @@ local function IsRightSideTaken(xOffset)
     end
     for _, pos in ipairs({ "center", "right", "doublewide" }) do
         local ok, other = pcall(_G.GetUIPanel, pos)
-        if ok and other and other ~= cf and other.IsShown and other:IsShown() then
+        if ok and other and other ~= cf and not F.IsForbiddenFrame(other) and F.SafeIsShown(other) then
             if al then
                 local bl, br, bt, bb = F.PlainNumber(other:GetLeft(), nil), F.PlainNumber(other:GetRight(), nil),
                     F.PlainNumber(other:GetTop(), nil), F.PlainNumber(other:GetBottom(), nil)
@@ -598,8 +598,8 @@ local function MeasureRightProtrusion(cf)
     local function consider(f)
         if not f or seen[f] or f == panel then return end
         seen[f] = true
-        if f.IsForbidden and f:IsForbidden() then return end
-        if not (f.IsShown and f:IsShown() and f.GetRight and f.GetLeft) then return end
+        if F.IsForbiddenFrame(f) then return end
+        if not (F.SafeIsShown(f) and f.GetRight and f.GetLeft) then return end
         local es = F.PlainNumber(f.GetEffectiveScale and f:GetEffectiveScale(), cfS) or cfS
         local r = F.PlainNumber(f:GetRight(), nil)
         local l = F.PlainNumber(f:GetLeft(), nil)

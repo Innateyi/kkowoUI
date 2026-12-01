@@ -155,13 +155,11 @@ local function RestoreEUIBorder(frame)
 end
 
 local function GetEABNS()
-    local EUI = _G.EllesmereUI
-    return EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIActionBars or nil
+    return F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUIActionBars") or nil
 end
 
 local function GetCDMNS()
-    local EUI = _G.EllesmereUI
-    return EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUICooldownManager or nil
+    return F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUICooldownManager") or nil
 end
 
 local function GetCDMFrameContext(btn)
@@ -538,7 +536,7 @@ local function SetActionIconPressed(btn, pressed, noSpring, source)
         if st.releaseAG then st.releaseAG:Stop() end
         if icon and pts then
             ApplyIconPoints(icon, pts, 0)
-            if (not noSpring) and mod._active and ST.IsFXEnabled("fx_buttonPress") and btn:IsVisible() then
+            if (not noSpring) and mod._active and ST.IsFXEnabled("fx_buttonPress") and F.SafeIsShown(btn) then
                 PlayIconReleaseSpring(icon, st, dip)
                 SetPressSheenActive(btn, st, false, true)
             else
@@ -595,12 +593,7 @@ local function HookButtonPressState(btn)
             btn:HookScript("OnLeave", function(self)
                 local pst = pressState[self]
                 if pst and pst.pressed and pst.pressSource == "mouse" then
-                    local isDown = _G.IsMouseButtonDown
-                    local lDown = isDown and isDown("LeftButton") or false
-                    local rDown = isDown and isDown("RightButton") or false
-                    if not lDown and not rDown then
-                        SetActionIconPressed(self, false)
-                    end
+                    SetActionIconPressed(self, false)
                 end
             end)
         end
@@ -611,7 +604,8 @@ local function HookButtonPressState(btn)
 end
 
 local function TriggerButtonFX(btn, isCDFinish)
-    if not (mod._active and IsSafe(btn) and btn:IsVisible()) then return end
+    if not (mod._active and IsSafe(btn) and F.SafeIsShown(btn)) then return end
+    if M and M.IsUnlockQuiet and M.IsUnlockQuiet() then return end
     if (not isCDFinish) and (skinnedBtns[btn] == "ab") and (not ButtonHasVisibleAction(btn)) then
         return
     end
@@ -1970,7 +1964,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "图标圆角",
         min = 0, max = 10, step = 1,
         getValue = function() return F.PlainNumber(db.iconRadius, 6) or 6 end,
-        setValue = function(v) db.iconRadius = math_floor(v + 0.5); ScanButtons() end,
+        setValue = function(v) db.iconRadius = math_floor(v + 0.5); if mod._active then ScanButtons() end end,
     })
     y = y - h
 
@@ -1979,7 +1973,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "动作条圆角",
         tooltip = "为主动作条、宠物条、姿态条与空格加上圆角细边。",
         getValue = function() return db.roundActionBars ~= false end,
-        setValue = function(v) db.roundActionBars = v == true; ScanButtons() end,
+        setValue = function(v) db.roundActionBars = v == true; if mod._active then ScanButtons() end end,
     }, {
         type = "toggle",
         text = "冷却统计圆角",
@@ -1987,7 +1981,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         setValue = function(v)
             db.roundCooldownManager = v == true
             db.roundDamageMeters = v == true
-            ScanButtons()
+            if mod._active then ScanButtons() end
         end,
     })
     y = y - h
@@ -2002,7 +1996,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         type = "toggle",
         text = "冷却完成脉冲",
         getValue = function() return db.cdFinishPulse ~= false end,
-        setValue = function(v) db.cdFinishPulse = v == true; SyncCooldownEventRegistration() end,
+        setValue = function(v) db.cdFinishPulse = v == true; if mod._active then SyncCooldownEventRegistration() end end,
     })
     y = y - h
 

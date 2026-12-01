@@ -1278,26 +1278,22 @@ do
     local pendingDisableList = {}
 
     local function DisableAddonSafely(addonName)
+        if type(F.SetAddOnEnabledSafely) == "function" then
+            F.SetAddOnEnabledSafely(addonName, false)
+            return
+        end
         local ca = _G.C_AddOns
         local disable = (ca and ca.DisableAddOn) or _G.DisableAddOn
         if not disable then return end
         local getState = ca and ca.GetAddOnEnableState
         local guid = _G.UnitGUID and F.PlainString(_G.UnitGUID("player"), nil) or nil
-        -- 无限服角色名带姓氏，UnitName("player") 会丢失姓氏导致 DisableAddOn(name, player) 静默失效；
-        -- 优先用 UnitGUID("player") 按当前角色停用，若未生效则回退为全局停用（与 EUI 面板一致）
-        if guid then
-            pcall(disable, addonName, guid)
-        end
+        if guid then pcall(disable, addonName, guid) end
         local stillOn = true
         if getState then
-            local ok, st = pcall(getState, addonName)
-            if ok and type(st) == "number" and st == 0 then
-                stillOn = false
-            end
+            local ok, st = pcall(getState, addonName, guid)
+            if ok and type(st) == "number" and st == 0 then stillOn = false end
         end
-        if stillOn then
-            pcall(disable, addonName)
-        end
+        if stillOn then pcall(disable, addonName) end
     end
 
     if _G.StaticPopupDialogs then

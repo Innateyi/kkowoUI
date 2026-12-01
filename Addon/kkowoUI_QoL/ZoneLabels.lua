@@ -1085,7 +1085,7 @@ _G.SlashCmdList.KKOWOUIZLMAP = function(msg)
         F.Print(string_format("已更新区域 %d 偏移：x=%.3f, y=%.3f", id, x, y))
         ScheduleRedraw(true)
     else
-        F.Print("用法：/zlmap <mapID> <x偏移> <y偏移>（例如 /zlmap 1442 0.02 -0.025），或 /zlmap reset 重置。")
+        F.Print("用法：/zlmap <地图编号> <x偏移> <y偏移>（例如 /zlmap 1442 0.02 -0.025），或 /zlmap reset 重置。")
     end
 end
 
@@ -1133,7 +1133,8 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "含区域名色",
+        text = "区域名同步染色",
+        tooltip = "开启后显示区域名称，并按当前等级难度染色。",
         getValue = function() return db.showName ~= false end,
         setValue = function(v) db.showName = v == true; db.colorByDifficulty = v == true; ScheduleRedraw() end,
     }, {

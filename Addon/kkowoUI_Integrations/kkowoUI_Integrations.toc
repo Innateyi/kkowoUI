@@ -1,11 +1,11 @@
 ## Interface: 16001
 ## Title: |cffdca77fkkowoUI|r 生态联动与现代美化
-## Notes: 零补丁 EUI/Polestar/Auctionator/伤害统计美化与运行时修复、角色/训练师/拍卖行/世界刷新现代化、姓名板主城减卡
+## Notes: 零补丁 EUI/北极星/拍卖助手/伤害统计美化与运行时修复、角色/训练师/拍卖行/世界刷新现代化、姓名板主城减卡
 ## Author: Mei
 ## Version: 2.0.0
 ## IconTexture: Interface\AddOns\kkowoUI_Media\Media\Icons\kkowoUI
 ## Dependencies: kkowoUI
-## OptionalDeps: EllesmereUIBlizzardSkin, EllesmereUIDamageMeters, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIResourceBars, EllesmereUIActionBars, EllesmereUICooldownManager, Polestar, Auctionator, Questie, BugSack, GTFO, BigWigs
+## OptionalDeps: EllesmereUIBlizzardSkin, EllesmereUIDamageMeters, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIResourceBars, EllesmereUIActionBars, EllesmereUICooldownManager, EllesmereUIForeverEssentials, EllesmereUIQoL, EllesmereUIChat, Polestar, Auctionator, Questie, BugSack, GTFO, BigWigs, OpenMap-kkowo, OpenMap, Leatrix_Maps
 
 Data\PolestarNamesData.lua
 Data\PolestarGuideData.lua

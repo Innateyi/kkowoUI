@@ -1107,7 +1107,7 @@ local function TargetAlpha()
             inCombat = okC and not F.IsSecret(c) and c == true
         end
         if inCombat then
-            return (F.db and F.db.theme and F.db.theme.combatFadeAlpha) or 0.22
+            return F.Theme and F.Theme.GetCombatFadeAlpha and F.Theme.GetCombatFadeAlpha(0.22) or 0.22
         end
     end
     if isHovered then
@@ -2570,6 +2570,7 @@ local function CreateBar()
         -- SavePosition 内部会过滤 12.x 机密值与非法锚点
         F.DB.SavePosition("ChatBar", pt, rpt, x, y)
     end
+    barFrame._stopFreeDrag = StopFreeBarDrag
 
     -- 创建频道切换按钮
     for i, ch in ipairs(CHANNELS) do
@@ -2930,6 +2931,7 @@ function mod:OnEnable()
         end)
     end)
     self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+        if barFrame and barFrame._stopFreeDrag then barFrame._stopFreeDrag(true) end
         if mod:GetDB().combatFade == true then SyncAlpha(false) end
     end)
     self:RegisterEvent("PLAYER_REGEN_ENABLED", function()
@@ -2943,7 +2945,13 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
-    -- 基类已 UnregisterAllEvents，这里只需同步本地标志
+    -- 基类已 UnregisterAllEvents，这里只需同步本地标志并卸载 EventRegistry 回调
+    if registryRegistered and _G.EventRegistry and _G.EventRegistry.UnregisterCallback then
+        pcall(_G.EventRegistry.UnregisterCallback, _G.EventRegistry, "ChatFrame.OnEditBoxFocusGained", "kkowoUI_ChatBar_FocusIn")
+        pcall(_G.EventRegistry.UnregisterCallback, _G.EventRegistry, "ChatFrame.OnEditBoxFocusLost", "kkowoUI_ChatBar_FocusOut")
+        registryRegistered = false
+    end
+    if barFrame and barFrame._stopFreeDrag then barFrame._stopFreeDrag(true) end
     UnregisterChatBarUnlockListener()
     keywordWatching = false
     lastUnifiedSig = nil
@@ -3105,7 +3113,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
             text = "隐藏登录刷屏",
-            tooltip = "登录 30 秒内隐藏欢迎刷屏，保留报错（日志可在「总控 → 瘦身与高级」或 /kk loginlog 查看）。",
+            tooltip = "登录 30 秒内收起刷屏并保留报错，用 /kk loginlog 查看。",
             getValue = function() return db.loginQuiet ~= false end,
             setValue = function(v)
                 db.loginQuiet = v == true

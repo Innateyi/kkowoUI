@@ -292,11 +292,11 @@ local function IsBobber(objID)
 end
 
 local function ClassifyIcon(unitFrame)
-    if not unitFrame or (unitFrame.IsForbidden and unitFrame:IsForbidden()) then return nil end
+    if F.IsForbiddenFrame(unitFrame) then return nil end
     local soft = unitFrame.SoftTargetFrame
-    if not soft or (soft.IsForbidden and soft:IsForbidden()) then return nil end
+    if F.IsForbiddenFrame(soft) then return nil end
     local icon = soft.Icon
-    if not icon or (icon.IsForbidden and icon:IsForbidden()) then return nil end
+    if F.IsForbiddenFrame(icon) then return nil end
     local okShow, shown = pcall(icon.IsShown, icon)
     if okShow and not F.IsSecret(shown) and not shown then return nil end
     local okTex, tex = pcall(icon.GetTexture, icon)
@@ -444,12 +444,17 @@ local function AcquireMark()
     return f
 end
 
+local function IsUnlockQuiet()
+    return (F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet())
+        or (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked())
+end
+
 local function SetMarkDimmed(m, dimmed)
     if not m then return end
     m.gathering = dimmed and true or nil
     m:SetAlpha(dimmed and 0.25 or 1)
     if m.floatAnim then
-        if dimmed then
+        if dimmed or IsUnlockQuiet() then
             m.floatAnim:Stop()
         elseif m:IsShown() and not m.floatAnim:IsPlaying() then
             m.floatAnim:Play()
@@ -483,7 +488,7 @@ local function EvaluatePlate(unit)
     local getPlate = _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit
     if type(getPlate) ~= "function" then return end
     local okP, plate = pcall(getPlate, unit)
-    if not okP or not plate or (plate.IsForbidden and plate:IsForbidden()) then return end
+    if not okP or F.IsForbiddenFrame(plate) then return end
     if not plate.UnitFrame then
         ReleaseMark(plate)
         return
@@ -554,12 +559,13 @@ local function EvaluatePlate(unit)
     m.gathering = dimmed or nil
     m:SetAlpha(dimmed and 0.25 or 1)
     m:Show()
-    if isNew and not dimmed and m.popIn then
+    local quiet = IsUnlockQuiet()
+    if isNew and not dimmed and not quiet and m.popIn then
         m.popIn:Stop()
         m.popIn:Play()
     end
     if m.floatAnim then
-        if dimmed then
+        if dimmed or quiet then
             m.floatAnim:Stop()
         elseif not m.floatAnim:IsPlaying() then
             m.floatAnim:Play()
@@ -589,7 +595,7 @@ local function UpdateAll()
         if not livePlates[plate] then ReleaseMark(plate) end
     end
     for _, plate in ipairs(list) do
-        if plate and not (plate.IsForbidden and plate:IsForbidden()) then
+        if not F.IsForbiddenFrame(plate) then
             local unit = F.PlainString(plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit), nil)
             if unit then
                 EvaluatePlate(unit)
@@ -646,10 +652,26 @@ end
 function mod:OnEnable()
     ApplyLootSparkleCVar()
     ApplySoftTargetCVars(true)
-    C_Timer.After(4, ApplyLootSparkleCVar)
+    C_Timer.After(4, function()
+        if mod._active then ApplyLootSparkleCVar() end
+    end)
     RefreshQuestObjectives()
     HookPlateDriverOnce()
     UpdateAll()
+
+    if F.Mover and F.Mover.OnUnlockChanged then
+        self._unlockUnreg = F.Mover.OnUnlockChanged(function(unlocked)
+            if not mod._active then return end
+            if unlocked then
+                for _, m in pairs(marks) do
+                    if m.popIn then m.popIn:Stop() end
+                    if m.floatAnim then m.floatAnim:Stop() end
+                end
+            else
+                QueueUpdateAll()
+            end
+        end)
+    end
 
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         HookPlateDriverOnce()
@@ -669,7 +691,9 @@ function mod:OnEnable()
             RefreshQuestObjectives()
             UpdateAll()
         end)
-        C_Timer.After(2.5, UpdateAll)
+        C_Timer.After(2.5, function()
+            if mod._active then UpdateAll() end
+        end)
     end)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
         suppressedNodes = {}
@@ -683,11 +707,14 @@ function mod:OnEnable()
         if type(cvar) == "string" then
             local lc = cvar:lower()
             if lc == "graphicsquality" or lc == "raidgraphicsquality" or lc == "outlinemodeshowlooteffectwhendisabled" then
-                C_Timer.After(1, ApplyLootSparkleCVar)
+                C_Timer.After(1, function()
+                    if mod._active then ApplyLootSparkleCVar() end
+                end)
             end
         end
     end)
     self:RegisterEvent("QUEST_LOG_UPDATE", F.Debounce(0.25, function()
+        if not mod._active then return end
         RefreshQuestObjectives()
         UpdateAll()
     end))
@@ -701,7 +728,7 @@ function mod:OnEnable()
         local getPlate = _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit
         if type(getPlate) == "function" and unit then
             local ok, p = pcall(getPlate, unit)
-            if ok and p and not (p.IsForbidden and p:IsForbidden()) then ReleaseMark(p) end
+            if ok and not F.IsForbiddenFrame(p) then ReleaseMark(p) end
         end
     end)
     -- 采集 / 拾取无闪烁状态机（施法完毕→拾取→物体消失全程无缝衔接，消除多次明暗闪烁）
@@ -884,6 +911,10 @@ local function ResetGatherState()
 end
 
 function mod:OnDisable()
+    if type(self._unlockUnreg) == "function" then
+        self._unlockUnreg()
+        self._unlockUnreg = nil
+    end
     ClearAllMarks()
     ResetGatherState()
     ApplySoftTargetCVars(false)

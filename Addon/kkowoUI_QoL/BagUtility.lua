@@ -1052,6 +1052,17 @@ end
 local vendorToastFrame = nil
 local vendorToastHideGen = 0
 
+local function RegisterVendorToastUnlock()
+    if F.Mover and F.Mover.RegisterUnlockCallback then
+        F.Mover.RegisterUnlockCallback("kkowoUI_VendorToast", function(active)
+            if active and vendorToastFrame then
+                vendorToastHideGen = vendorToastHideGen + 1
+                vendorToastFrame:Hide()
+            end
+        end)
+    end
+end
+
 local function ShowVendorGlassToast(soldCount, totalGain, repairCost, repairFailed)
     local ST = F.StyleTokens
     if not ST then return end
@@ -1075,14 +1086,7 @@ local function ShowVendorGlassToast(soldCount, totalGain, repairCost, repairFail
         f._text = txt
         f:Hide()
         vendorToastFrame = f
-        if F.Mover and F.Mover.RegisterUnlockCallback then
-            F.Mover.RegisterUnlockCallback("kkowoUI_VendorToast", function(active)
-                if active and vendorToastFrame then
-                    vendorToastHideGen = vendorToastHideGen + 1
-                    vendorToastFrame:Hide()
-                end
-            end)
-        end
+        RegisterVendorToastUnlock()
     end
     local parts = {}
     if soldCount > 0 then
@@ -1237,7 +1241,7 @@ end
 
 local function SetLootFrameSilent(silent)
     local lf = _G.LootFrame
-    if not lf then return end
+    if not lf or F.IsForbiddenFrame(lf) then return end
     local canMove = not (lf.IsProtected and lf:IsProtected() and _G.InCombatLockdown and _G.InCombatLockdown())
     -- 绝不修改 LootFrame 缩放（SetScale(0.0001) 会让 EllesmereUI 像素对齐边框按 1/0.0001 算出巨型黑块遮住图标），
     -- 改为保持 1:1 原缩放并无缩放移至屏外 + 禁用鼠标穿透，包满显窗时 100% 像素无损还原
@@ -1269,10 +1273,12 @@ local function SetLootFrameSilent(silent)
         inSilentAlphaSet = true
         pcall(lf.SetAlpha, lf, 0)
         inSilentAlphaSet = false
-        SetFrameMousePass(lf, false)
-        SetFrameMousePass(lf.ScrollBox, false)
-        SetFrameMousePass(lf.ClosePanelButton, false)
-        SetFrameMousePass(lf.TitleContainer, false)
+        if canMove then
+            SetFrameMousePass(lf, false)
+            SetFrameMousePass(lf.ScrollBox, false)
+            SetFrameMousePass(lf.ClosePanelButton, false)
+            SetFrameMousePass(lf.TitleContainer, false)
+        end
         if canMove and lf.ClearAllPoints and lf.SetPoint then
             if lf.SetClampedToScreen then pcall(lf.SetClampedToScreen, lf, false) end
             inSilentPointSet = true
@@ -1314,10 +1320,12 @@ local function SetLootFrameSilent(silent)
         inSilentAlphaSet = true
         pcall(lf.SetAlpha, lf, 1)
         inSilentAlphaSet = false
-        SetFrameMousePass(lf, true)
-        SetFrameMousePass(lf.ScrollBox, true)
-        SetFrameMousePass(lf.ClosePanelButton, true)
-        SetFrameMousePass(lf.TitleContainer, true)
+        if canMove then
+            SetFrameMousePass(lf, true)
+            SetFrameMousePass(lf.ScrollBox, true)
+            SetFrameMousePass(lf.ClosePanelButton, true)
+            SetFrameMousePass(lf.TitleContainer, true)
+        end
     end
 end
 
@@ -1339,7 +1347,7 @@ local function PreArmSilentLoot()
         return
     end
     local lf = _G.LootFrame
-    if not lf or (lf.IsShown and lf:IsShown()) then return end
+    if not lf or F.SafeIsShown(lf) then return end
     lootPreArmed = true
     SetLootFrameSilent(true)
 end
@@ -2265,6 +2273,7 @@ function mod:OnEnable()
     end
     SeedEUIMerchantBulkBuy()
     C_Timer.After(1.0, SeedEUIMerchantBulkBuy)
+    RegisterVendorToastUnlock()
 
     SetupMoneyAlign()
     -- 背包/邮箱等框体可能早于本模块创建，启用时先统一对齐一次
@@ -2436,7 +2445,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         text = "低价值清单",
         buttonText = "立即查看",
         width = 110,
-        tooltip = "立即打开当前背包低价值物品清单。",
+        disabled = function() return db.lowValueHelper ~= true end,
+        tooltip = "立即打开当前背包低价值物品清单（需先开启包满清包清单）。",
         onClick = function() RefreshLVIL(true) end,
     }, blank)
     y = y - h

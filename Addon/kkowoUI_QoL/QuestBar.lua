@@ -210,7 +210,12 @@ local function ToggleCollapseCompleted()
 end
 
 local function SendPartyNotice(msg)
-    if _G.IsInGroup and _G.IsInGroup() then
+    local inGroup = false
+    if type(_G.IsInGroup) == "function" then
+        local okG, g = pcall(_G.IsInGroup)
+        inGroup = okG and not F.IsSecret(g) and g == true
+    end
+    if inGroup then
         local ci = _G.C_ChatInfo
         if ci and ci.InChatMessagingLockdown then
             local okL, locked = pcall(ci.InChatMessagingLockdown)
@@ -222,9 +227,19 @@ local function SendPartyNotice(msg)
         if type(sendFn) ~= "function" then return end
         local chan
         local instCat = _G.LE_PARTY_CATEGORY_INSTANCE
-        if instCat and _G.IsInGroup(instCat) then
+        local inInstGroup = false
+        if instCat and type(_G.IsInGroup) == "function" then
+            local okIG, ig = pcall(_G.IsInGroup, instCat)
+            inInstGroup = okIG and not F.IsSecret(ig) and ig == true
+        end
+        local inRaid = false
+        if not inInstGroup and type(_G.IsInRaid) == "function" then
+            local okR, r = pcall(_G.IsInRaid)
+            inRaid = okR and not F.IsSecret(r) and r == true
+        end
+        if inInstGroup then
             chan = "INSTANCE_CHAT"
-        elseif _G.IsInRaid and _G.IsInRaid() then
+        elseif inRaid then
             chan = "RAID"
         else
             chan = "PARTY"
@@ -574,9 +589,9 @@ local function ApplyDockAndLayout()
         if header.filter then
             HookFilterAnchor(header.filter)
         end
-        if header.filter and header.filter:IsShown() then
+        if F.SafeIsShown(header.filter) then
             barFrame:SetPoint("RIGHT", header.filter, "LEFT", -8, 0)
-        elseif header.count and header.count:IsShown() then
+        elseif F.SafeIsShown(header.count) then
             barFrame:SetPoint("RIGHT", header.count, "LEFT", -10, 0)
         elseif header.toggle then
             barFrame:SetPoint("RIGHT", header.toggle, "LEFT", -10, 0)
@@ -699,7 +714,7 @@ RefreshButtons = function()
         end
     end
     if updateFade then
-        updateFade(F.db and F.db.theme and F.db.theme.combatFadeAlpha or 0.18, 1.0)
+        updateFade(F.Theme and F.Theme.GetCombatFadeAlpha and F.Theme.GetCombatFadeAlpha() or 0.18, 1.0)
     end
 end
 
@@ -732,7 +747,9 @@ local function CreateBar()
     local function AttachFreeDrag(f)
         f:RegisterForDrag("LeftButton")
         f:SetScript("OnDragStart", function()
-            if not isDockedNow and _G.IsShiftKeyDown and _G.IsShiftKeyDown() and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+            if not isDockedNow and _G.IsShiftKeyDown and _G.IsShiftKeyDown()
+                and not (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked())
+                and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
                 freeDragging = true
                 barFrame:StartMoving()
             end

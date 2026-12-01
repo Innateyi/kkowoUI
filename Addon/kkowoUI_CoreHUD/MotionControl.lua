@@ -17,7 +17,6 @@ local MOTION_SUBMODULES = {
     "actionBarMotion",
     "auraBarSkin",
     "nameplateMotion",
-    "keybindBoard",
 }
 
 -- 接入总开关但不随总开关停用主体功能的模块：总开关/强度变动时仅刷新其动效状态
@@ -106,6 +105,10 @@ local function RefreshAllMotion()
 end
 
 local function ResetAllMotionDefaults()
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("战斗中无法重置动效默认设置，请脱战后重试。")
+        return
+    end
     if not (F.db and F.db.modules) then return end
     local keys = { "motionFX" }
     for _, k in ipairs(MOTION_SUBMODULES) do keys[#keys + 1] = k end
@@ -163,8 +166,7 @@ local function ResetAllMotionDefaults()
         SyncSubModules()
     end
     RefreshAllMotion()
-    local EUI = _G.EllesmereUI
-    if EUI and EUI.RefreshPage then pcall(EUI.RefreshPage, EUI, true) end
+    if F.EUI and F.EUI.RefreshPage then F.EUI.RefreshPage(true) end
     F.Print("已恢复动效与圆角默认设置。")
 end
 
@@ -222,11 +224,10 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         width = 110,
         tooltip = "重置动效开关、圆角与坐标，不影响 EUI 配置。",
         onClick = function()
-            local EUI = _G.EllesmereUI
-            if EUI and EUI.ShowConfirmPopup then
-                EUI:ShowConfirmPopup({
-                    title = "重置动效默认",
-                    message = "仅重置 kkowoUI「动效与视觉增强」分区的参数与坐标，不会改动你的 EllesmereUI 原有布局与其它模块。确定继续？",
+            if F.EUI and F.EUI.ShowConfirm then
+                F.EUI.ShowConfirm({
+                    title = "重置圆角与动效",
+                    message = "仅重置「圆角与动效」参数与坐标，不影响 EUI 布局与其它模块。确定继续？",
                     confirmText = "确认恢复",
                     cancelText = "取消",
                     onConfirm = ResetAllMotionDefaults,

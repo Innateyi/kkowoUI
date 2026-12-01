@@ -1685,21 +1685,10 @@ local euiLootLRSamplesHooked = false
 -- RollBars 退役后由这里接管：每次登录按面板开关同步，并把 isHidden 包装成
 -- 「开关开着就参与 mover 构建」，解锁界面才会出现 Loot Rolls 移动框。
 local function EUILootRollsProfile()
-    local EUI = _G.EllesmereUI
-    local api = type(EUI) == "table" and EUI._LootRolls or nil
-    if type(api) == "table" and type(api.Cfg) == "function" then
-        local ok, prof = pcall(api.Cfg)
-        if ok and type(prof) == "table" then return prof, api end
+    if F.EUI and F.EUI.GetLootRollsProfile then
+        return F.EUI.GetLootRollsProfile()
     end
-    local edb = _G.EllesmereUIDB
-    if type(edb) ~= "table" then return nil, api end
-    local profName = (F.PlainString(edb.activeProfile, nil)) or "Default"
-    local profData = type(edb.profiles) == "table" and edb.profiles[profName] or nil
-    local addons = type(profData) == "table" and profData.addons or nil
-    local qol = type(addons) == "table" and addons.EllesmereUIQoL or nil
-    local lr = type(qol) == "table" and qol.lootRolls or nil
-    if type(lr) ~= "table" then return nil, api end
-    return lr, api
+    return nil, nil
 end
 
 function MC.EUILootRollsAvailable()
@@ -1708,16 +1697,17 @@ function MC.EUILootRollsAvailable()
 end
 
 function MC.EUILootRollsEnabled()
+    if F.EUI and F.EUI.IsLootRollsEnabled then
+        return F.EUI.IsLootRollsEnabled()
+    end
     local prof = EUILootRollsProfile()
     return prof ~= nil and prof.enabled == true
 end
 
 -- EUI 掷点列表是否真正接管（enabled 只是存档；InUse 还要求暴雪弹窗路由已关闭且不是手柄界面）
 function MC.EUILootRollsInUse()
-    local _, api = EUILootRollsProfile()
-    if type(api) == "table" and type(api.InUse) == "function" then
-        local ok, v = pcall(api.InUse)
-        if ok and not F.IsSecret(v) then return v == true end
+    if F.EUI and F.EUI.IsLootRollsInUse then
+        return F.EUI.IsLootRollsInUse()
     end
     return nil
 end
@@ -1916,7 +1906,7 @@ local function SkinOneEUILootRow(row, active)
                 irec.hidIconBorder = true
             end
             ST.ClearRoundedMask(iconBtn)
-            ST.MaskTexture(iconBtn, iconTex, iconRad)
+            ST.MaskIcon(iconBtn, iconTex, iconRad)
             ST.ApplyRoundedBorder(iconBtn, iconRad, 0.05, 0.06, 0.09, 0.90, 5)
         else
             ST.ApplyRoundedBorder(iconBtn, 0)

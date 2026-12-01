@@ -65,7 +65,8 @@ function Theme.GetClassColor()
 end
 
 function Theme.GetAccent()
-    local mode = (F.db and F.db.theme and F.db.theme.accentMode) or "class"
+    local themeDB = (F.DB and F.DB.GetTheme and F.DB.GetTheme()) or (F.db and F.db.theme)
+    local mode = (themeDB and themeDB.accentMode) or "class"
     if mode == "class" then
         return Theme.GetClassColor()
     end
@@ -76,6 +77,15 @@ function Theme.GetAccent()
         end
     end
     return Theme.GetClassColor()
+end
+
+function Theme.GetCombatFadeAlpha(fallback)
+    local themeDB = F.db and F.db.theme
+    local a = type(themeDB) == "table" and F.PlainNumber(themeDB.combatFadeAlpha, nil) or nil
+    if a == nil then
+        return fallback or 0.18
+    end
+    return math_max(0, math_min(1, a))
 end
 
 function Theme.GetPanelColor()

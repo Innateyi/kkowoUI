@@ -37,6 +37,7 @@ BACKUP_ROOT = os.environ.get(
     os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'backups')),
 )
 TITLE = '|cffe6b85cOpen|rMap by kkowo'
+TITLE_ZHCN = '|cffe6b85c大地图无缝拼接|r（kkowoUI 版）'
 FALLBACK_VER = '0.8.15-kkowo'
 MARK = 'X-KkowoUI-RenamedFrom'
 DD_META_FILES = ('dd_author.toc', 'addon_version.txt')
@@ -139,7 +140,7 @@ def toc_needs_update(d):
     if os.path.isfile(os.path.join(d, OLD_NAME + '.toc')):
         return True
     txt = open(expected, encoding='utf-8', errors='replace').read()
-    if TITLE not in txt or '## X-Curse-Project-ID:' in txt or ('## ' + MARK) not in txt:
+    if TITLE not in txt or TITLE_ZHCN not in txt or '## X-Curse-Project-ID:' in txt or ('## ' + MARK) not in txt:
         return True
     if '@project-version@' in txt:
         return True
@@ -164,14 +165,17 @@ def rewrite_toc(toc_path):
     raw = open(toc_path, 'rb').read().decode('utf-8-sig')
     crlf = '\r\n' in raw
     lines = raw.replace('\r\n', '\n').split('\n')
-    out, has_mark = [], False
+    out, has_mark, has_zhcn_title = [], False, False
     excl_loc_set = set(EXCLUDE_LOCALES)
     for ln in lines:
         # 跳过已归档的非 zhCN 翻译文件加载行
         m_loc = re.match(r'^\s*Locales[\\/]([^\\\s/]+)', ln)
         if m_loc and m_loc.group(1) in excl_loc_set:
             continue
-        if re.match(r'^## Title(?:-[A-Za-z]{4})?:', ln):
+        if re.match(r'^## Title-zhCN:', ln):
+            ln = f'## Title-zhCN: {TITLE_ZHCN}'
+            has_zhcn_title = True
+        elif re.match(r'^## Title(?:-[A-Za-z]{4})?:', ln):
             key = ln.split(':', 1)[0]
             ln = f'{key}: {TITLE}'
         elif re.match(r'^## Version:', ln):
@@ -186,6 +190,9 @@ def rewrite_toc(toc_path):
         if ln.startswith('## ' + MARK):
             has_mark = True
         out.append(ln)
+    if not has_zhcn_title:
+        idx_t = next((i for i, ln in enumerate(out) if ln.startswith('## Title:')), 0)
+        out.insert(idx_t + 1, f'## Title-zhCN: {TITLE_ZHCN}')
     if not has_mark:
         idx = next((i for i, ln in enumerate(out) if ln.startswith('## Version:')), 0)
         out.insert(idx + 1, f'## {MARK}: {OLD_NAME}')

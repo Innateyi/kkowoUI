@@ -944,6 +944,8 @@ do
     local unclippedNodes = setmetatable({}, { __mode = "k" })
     local hookedWin  = setmetatable({}, { __mode = "k" })
     local hookedSF   = setmetatable({}, { __mode = "k" })
+    local qtTopPadSaved = setmetatable({}, { __mode = "k" })
+    local qtClipHooked = setmetatable({}, { __mode = "k" })
     local skillsBoxHooked = false
     local gossipScrollHooked = false
     local questGreetingFnHooked = false
@@ -1811,23 +1813,23 @@ do
         if IsSafeObj(qt) and qt.GetChildren then
             for _, ch in ipairs({ qt:GetChildren() }) do
                 if IsSafeObj(ch) and ch.GetObjectType and ch:GetObjectType() == "ScrollFrame" then
-                    if not ch._kkTopPadSaved and ch.GetPoint then
+                    if not qtTopPadSaved[ch] and ch.GetPoint then
                         local okP, pt, rel, rpt, x, y = pcall(ch.GetPoint, ch, 1)
                         if okP and pt == "TOPLEFT" and type(y) == "number" then
-                            ch._kkTopPadSaved = { pt, rel, rpt, x or 0, y }
+                            qtTopPadSaved[ch] = { pt, rel, rpt, x or 0, y }
                         end
                     end
-                    local sv = ch._kkTopPadSaved
+                    local sv = qtTopPadSaved[ch]
                     if sv then
                         local _, rel, rpt, ox, oy = sv[1], sv[2], sv[3], sv[4], sv[5]
                         local wantY = want and (oy - 4) or oy
                         pcall(ch.SetPoint, ch, "TOPLEFT", rel, rpt, ox, wantY)
                     end
-                    if not ch._kkClipHooked and ch.HookScript then
-                        ch._kkClipHooked = true
+                    if not qtClipHooked[ch] and ch.HookScript then
+                        qtClipHooked[ch] = true
                         ch:HookScript("OnShow", function()
                             if mod._active and mod:GetDB().harmonyFontGuard ~= false then
-                                local s = ch._kkTopPadSaved
+                                local s = qtTopPadSaved[ch]
                                 if s then pcall(ch.SetPoint, ch, "TOPLEFT", s[2], s[3], s[4], s[5] - 4) end
                             end
                         end)
@@ -2044,9 +2046,17 @@ do
         if not IsSafe(ctrl) then return end
         local inCombat = _G.InCombatLockdown and _G.InCombatLockdown()
         if visible then
-            if not inCombat and ctrl.Show then pcall(ctrl.Show, ctrl) end
             pcall(ctrl.SetAlpha, ctrl, 1)
-            if not inCombat then SetTreeMouse(ctrl, true, 0) end
+            if inCombat then
+                if F.RunOutOfCombat then
+                    F.RunOutOfCombat("kkowoUI_MC_ModelCtrlRestore", function()
+                        SetModelCtrlVisible(ctrl, true)
+                    end)
+                end
+            else
+                if ctrl.Show then pcall(ctrl.Show, ctrl) end
+                SetTreeMouse(ctrl, true, 0)
+            end
         else
             pcall(ctrl.SetAlpha, ctrl, 0)
             if not inCombat then

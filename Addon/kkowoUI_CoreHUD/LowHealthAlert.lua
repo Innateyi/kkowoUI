@@ -264,7 +264,7 @@ local function EvaluateHealth()
 end
 
 function mod:PreviewVignette()
-    if not self._active then return end
+    if not self._active or M.IsUnlockQuiet() then return end
     BuildVignette()
     ApplyVignetteGeom()
     previewGen = previewGen + 1
@@ -272,7 +272,7 @@ function mod:PreviewVignette()
     previewing = true
     SetVignetteActive(true)
     PlayLowHealthAudio()
-    C_Timer.After(2.8, function()
+    C_Timer.After(3.0, function()
         if myGen ~= previewGen then return end
         previewing = false
         isLowNow = false
@@ -291,6 +291,9 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_REGEN_ENABLED", EvaluateHealth)
     self:RegisterEvent("PLAYER_DEAD", EvaluateHealth)
     self:RegisterEvent("PLAYER_ALIVE", EvaluateHealth)
+    self:RegisterEvent("PLAYER_UNGHOST", EvaluateHealth)
+    self:RegisterUnitEvent("UNIT_ENTERED_VEHICLE", "player", EvaluateHealth)
+    self:RegisterUnitEvent("UNIT_EXITED_VEHICLE", "player", EvaluateHealth)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", EvaluateHealth)
     if F.Mover and F.Mover.RegisterUnlockCallback then
         F.Mover.RegisterUnlockCallback("kkowoUI_LowHealthAlert", function(active)
@@ -299,12 +302,15 @@ function mod:OnEnable()
                 previewing = false
                 if pulseAG and pulseAG:IsPlaying() then pulseAG:Stop() end
                 if vignetteFrame then
+                    if F.Theme and F.Theme.StopFade then F.Theme.StopFade(vignetteFrame, 0) end
                     vignetteFrame:SetAlpha(0)
                     vignetteFrame:Hide()
                 end
                 local core = F.Modules.Get("coreHUD")
                 if core and core.SetLowHealthPulse then core:SetLowHealthPulse(false) end
             elseif mod._active then
+                inSecretMode = false
+                isLowNow = false
                 EvaluateHealth()
             end
         end)
@@ -322,6 +328,7 @@ function mod:OnDisable()
     inSecretMode = false
     if pulseAG and pulseAG:IsPlaying() then pulseAG:Stop() end
     if vignetteFrame then
+        if F.Theme and F.Theme.StopFade then F.Theme.StopFade(vignetteFrame, 0) end
         vignetteFrame:SetAlpha(0)
         vignetteFrame:Hide()
     end
@@ -347,7 +354,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v)
             db.threshold = v
             cachedCurve = nil
-            EvaluateHealth()
+            if mod._active then EvaluateHealth() end
         end,
     })
     y = y - h
@@ -356,7 +363,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         type = "toggle",
         text = "仅战斗中触发",
         getValue = function() return db.combatOnly == true end,
-        setValue = function(v) db.combatOnly = v == true; EvaluateHealth() end,
+        setValue = function(v) db.combatOnly = v == true; if mod._active then EvaluateHealth() end end,
     }, {
         type = "toggle",
         text = "低血量音效",
@@ -383,13 +390,13 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             text = "暗角透明度",
             min = 0.25, max = 1.0, step = 0.05,
             getValue = function() return F.PlainNumber(db.maxAlpha, 0.78) or 0.78 end,
-            setValue = function(v) db.maxAlpha = v; ApplyVignetteGeom() end,
+            setValue = function(v) db.maxAlpha = v; if mod._active then ApplyVignetteGeom() end end,
         }, {
             type = "slider",
             text = "暗角宽度",
             min = 80, max = 260, step = 10,
             getValue = function() return F.PlainNumber(db.edgeDepth, 150) or 150 end,
-            setValue = function(v) db.edgeDepth = v; ApplyVignetteGeom() end,
+            setValue = function(v) db.edgeDepth = v; if mod._active then ApplyVignetteGeom() end end,
         })
         curY = curY - rh
 
@@ -399,6 +406,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             getValue = function() return db.pulseBar ~= false end,
             setValue = function(v)
                 db.pulseBar = v == true
+                if not mod._active then return end
                 local core = F.Modules.Get("coreHUD")
                 if core and core.SetLowHealthPulse then
                     core:SetLowHealthPulse(db.pulseBar and (isLowNow or previewing))

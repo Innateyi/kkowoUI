@@ -19,7 +19,8 @@ local mod = F.RegisterModule("combatAlert", {
     defaults = {
         enabled = true,
         alertStyle = "modern", -- "modern" = 现代粗斜体缩放发光 | "classic" = 经典剑盾 | "both" = 剑盾+斜体发光
-        textPreset = "en",     -- "en" = Entering/Leaving Combat | "zh" = 进入/脱离战斗
+        textPreset = "zh",     -- "zh" = 进入/脱离战斗 | "en" = 英文风格
+        v4ZhDefaultPreset = false,
         animation = true,
         text = true,
         sound = false,
@@ -517,6 +518,13 @@ local function EUIHandlesCombatAlert()
 end
 
 function mod:OnEnable()
+    local db = self:GetDB()
+    if not db.v4ZhDefaultPreset then
+        db.v4ZhDefaultPreset = true
+        if not db.textPreset or db.textPreset == "en" then
+            db.textPreset = "zh"
+        end
+    end
     BuildFrames()
     ApplySizes()
     if alertFrame then
@@ -561,7 +569,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     if EUIHandlesCombatAlert() then
         _, h = W:DualRow(parent, y, {
             type = "label",
-            text = "EUI 接管提示",
+            text = "当前由框架接管",
+            tooltip = "已在 EUI 中开启进脱战提示，此处事件监听已自动让位。",
         }, blank)
         y = y - h
     end
@@ -590,11 +599,11 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         type = "dropdown",
         text = "提示文案预设",
         values = {
-            en = "英文（Entering / Leaving Combat）",
-            zh = "中文（进入战斗 / 脱离战斗）",
+            zh = "简体中文（进入战斗 / 脱离战斗）",
+            en = "英文风格（进/脱战英文短语）",
         },
-        order = { "en", "zh" },
-        getValue = function() return db.textPreset or "en" end,
+        order = { "zh", "en" },
+        getValue = function() return db.textPreset or "zh" end,
         setValue = function(v) db.textPreset = v end,
     })
     y = y - h
@@ -621,7 +630,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     local function buildAdv(w, p, curY)
         local _, rh
-        local soundVals = { none = "静音", raidwarn = "团队警报（8959）", ready = "就位确认（8960）" }
+        local soundVals = { none = "静音", raidwarn = "团队警报音效", ready = "就位确认音效" }
         local soundOrd = { "none", "raidwarn", "ready" }
         _, rh = w:DualRow(p, curY, {
             type = "dropdown",

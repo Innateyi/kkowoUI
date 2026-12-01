@@ -670,7 +670,12 @@ local function UpdatePetHUD(instant)
         else
             if ib._unhappyAG and ib._unhappyAG:IsPlaying() then ib._unhappyAG:Stop() end
             ib._unhappyGlow:Hide()
-            if not (ib.IsMouseOver and ib:IsMouseOver()) then
+            local over = false
+            if ib.IsMouseOver then
+                local okOver, isOver = pcall(ib.IsMouseOver, ib)
+                if okOver and not F.IsSecret(isOver) and isOver == true then over = true end
+            end
+            if not over then
                 ST.ApplyRoundedBorder(ib, 5, 0.02, 0.022, 0.03, 0.95, 4)
             end
         end
@@ -1234,7 +1239,8 @@ local function WantClickLayer(key)
     if db.clickableHUD == false then return false end
     if key == "player" then return db.showCoreHUD ~= false end
     if key == "pet" then return db.showPetFrame ~= false end
-    if CH.GetTargetBarVisible then return CH.GetTargetBarVisible("target") == true end
+    -- 目标/目标的目标点击层在战斗中无法动态注册 UnitWatch，只要任意目标类型启用了目标条即常备点击层
+    if CH.HasAnyTargetBarEnabled then return CH.HasAnyTargetBarEnabled() == true end
     return db.enableTopTarget ~= false
 end
 
@@ -1478,6 +1484,8 @@ local function ApplyTargetGeometry(forceStyle)
     if f:IsShown() and UnitExistsSafe("target") then
         UpdateTopTargetHUD(true, false)
     end
+    -- Boss 1.25x 等预设变化后同步脱战点击区尺寸
+    if CH.SyncClickLayers then CH.SyncClickLayers() end
 end
 CH.ApplyTargetGeometry = ApplyTargetGeometry
 
@@ -2346,17 +2354,34 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_STARTED_MOVING", function() swingState.moving = true end)
     self:RegisterEvent("PLAYER_STOPPED_MOVING", function() swingState.moving = false end)
 
-    local function OnZoneOrPetSync()
+    local OnZoneOrPetSync = F.Debounce(0.05, function()
+        if not mod._active then return end
+        swingState.moving = false
         AttachEUITrails()
         ApplyLayoutAndTheme()
         SyncHiddenEUIFrames()
         C_Timer.After(0.15, function() if mod._active then SyncHiddenEUIFrames() end end)
         C_Timer.After(0.65, function() if mod._active then SyncHiddenEUIFrames(); UpdateCombatAuras() end end)
         C_Timer.After(1.50, function() if mod._active then SyncHiddenEUIFrames(); UpdateCombatAuras() end end)
-    end
+    end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", OnZoneOrPetSync)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", OnZoneOrPetSync)
     self:RegisterEvent("PET_BAR_UPDATE", QueuePetHideSync)
+
+    local function OnStateResetRefresh()
+        if not mod._active then return end
+        swingState.moving = false
+        swingState.autoRepeat = false
+        orbState.castActive = false
+        if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
+        if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end
+        UpdateOrbAppearance(false)
+        UpdateIdleFade(false)
+        QueueAuraUpdate()
+    end
+    self:RegisterEvent("PLAYER_DEAD", OnStateResetRefresh)
+    self:RegisterUnitEvent("UNIT_ENTERED_VEHICLE", "player", OnStateResetRefresh)
+    self:RegisterUnitEvent("UNIT_EXITED_VEHICLE", "player", OnStateResetRefresh)
 
     ApplyLayoutAndTheme()
     C_Timer.After(0.8, function()
@@ -2391,6 +2416,7 @@ function mod:OnDisable()
     swingState.ohEnd = 0
     swingState.rEnd = 0
     swingState.autoRepeat = false
+    swingState.moving = false
     trState.tempExpanded = false
     CH.permState.cached = {}
     CH.permState.hasCleanScan = false
@@ -2448,6 +2474,7 @@ function mod:OnDisable()
     end
     if CH.euiTrailPlayer then CH.euiTrailPlayer:SetEnabled(false) end
     if CH.euiTrailTarget then CH.euiTrailTarget:SetEnabled(false) end
+    if CH.CleanupTargetPlate then CH.CleanupTargetPlate() end
     SyncManaRegenSpark()
     SyncEUISmoothing()
     SyncHiddenEUIFrames()
@@ -2686,7 +2713,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             text = rule.label .. "显示",
             tooltip = simpleMode
                 and "仅姓名板：隐藏顶部目标条；姓名板 + 目标条：两者都显示。"
-                or "仅姓名板：隐藏顶部目标条；仅目标条：显示目标条并临时压暗该目标姓名板；两者：同时显示。",
+                or "仅姓名板藏目标条；仅目标条压暗该目标姓名板；两者同时显示。",
             values = simpleMode
                 and { plate = "仅姓名板", both = "姓名板 + 目标条" }
                 or  { plate = "仅姓名板", bar = "仅目标条", both = "姓名板 + 目标条" },
@@ -2697,19 +2724,19 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             end,
             setValue = function(v)
                 db[modeKey] = v
-                ApplyLayoutAndTheme()
+                if mod._active then ApplyLayoutAndTheme() end
             end,
         }, {
             type = "dropdown",
             text = rule.label .. "大小",
             tooltip = "设置该类目标条大小：紧凑、标准、醒目三档。",
-            values = { small = "紧凑 (90%)", std = "标准 (100%)", large = "醒目 (110%)" },
+            values = { small = "紧凑 (90%)", std = "标准 (100%)", large = "醒目 (125%)" },
             order = { "small", "std", "large" },
             disabled = function() return (db[modeKey] or "both") == "plate" end,
             getValue = function() return db[sizeKey] or (rule.suffix == "Boss" and "large" or "std") end,
             setValue = function(v)
                 db[sizeKey] = v
-                ApplyLayoutAndTheme()
+                if mod._active then ApplyLayoutAndTheme() end
             end,
         })
         y = y - h
@@ -2755,16 +2782,16 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "休息指示器",
-        tooltip = "在主城或旅店脱战时，中球亮起星蓝光环与 Zzz 图标。",
+        tooltip = "在主城或旅店脱战时，中球亮起星蓝光环与休眠图标。",
         disabled = function() return db.showOrb == false end,
         getValue = function() return db.restedIndicator ~= false end,
-        setValue = function(v) db.restedIndicator = v == true; if CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end end,
+        setValue = function(v) db.restedIndicator = v == true; if mod._active and CH.UpdateRestedIndicator then CH.UpdateRestedIndicator(false) end end,
     }, {
         type = "toggle",
         text = "超距淡出",
         tooltip = "目标或宠物超出距离时淡至半透明，并显示「超距」标记。",
         getValue = function() return db.rangeFade ~= false end,
-        setValue = function(v) db.rangeFade = v == true; SyncRangeFadeTicker() end,
+        setValue = function(v) db.rangeFade = v == true; if mod._active then SyncRangeFadeTicker() end end,
     })
     y = y - h
 

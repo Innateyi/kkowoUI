@@ -45,29 +45,7 @@ local function OpenOrWarn(addonName, slash, arg, displayName, customFn, keepEUIO
 end
 
 local function GetBugCount()
-    local bg = _G.BugGrabber
-    if type(bg) ~= "table" or type(bg.GetDB) ~= "function" then
-        return nil
-    end
-    local okDB, db = pcall(bg.GetDB, bg)
-    if not (okDB and type(db) == "table") then return nil end
-    local curSid = nil
-    if type(bg.GetSessionId) == "function" then
-        local okS, sid = pcall(bg.GetSessionId, bg)
-        if okS and type(sid) == "number" then
-            curSid = sid
-        end
-    end
-    if not curSid and type(_G.BugGrabberDB) == "table" and type(_G.BugGrabberDB.session) == "number" then
-        curSid = _G.BugGrabberDB.session
-    end
-    local count = 0
-    for _, err in ipairs(db) do
-        if type(err) == "table" and (not curSid or err.session == curSid) then
-            count = count + 1
-        end
-    end
-    return count
+    return F.GetBugCount and F.GetBugCount() or nil
 end
 
 local RETIRED_OVERLAPS = {
@@ -93,15 +71,11 @@ local RETIRED_OVERLAPS = {
 }
 
 local function HasScalesLoaded()
-    return F.IsAddOnLoaded("Scales-kkowo") or F.IsAddOnLoaded("Scales_kkowo") or F.IsAddOnLoaded("Scales")
+    return F.HasCompanionAddon and F.HasCompanionAddon("scales") or false
 end
 
 local function HasOpenMapLoaded()
-    return F.IsAddOnLoaded("OpenMap-kkowo") or F.IsAddOnLoaded("OpenMap")
-end
-
-local function HasForeverFishingLoaded()
-    return F.IsAddOnLoaded("ForeverFishing-kkowo") or F.IsAddOnLoaded("ForeverFishing")
+    return F.HasCompanionAddon and F.HasCompanionAddon("openmap") or false
 end
 
 local function IsKkowoBeamActive()
@@ -109,55 +83,39 @@ local function IsKkowoBeamActive()
     return wa ~= nil and type(wa.IsUsingKkowoBeam) == "function" and wa:IsUsingKkowoBeam() == true
 end
 
--- 经典五人本首领模块在无限服叫 LittleWigs_Forever，正式服叫 LittleWigs_Classic；
--- 体检/对齐必须用同一判定，避免「已装却报缺失」的假红。
 local function HasLittleWigsClassic()
+    if F.HasCompanionAddon then
+        return F.HasCompanionAddon("littlewigs")
+    end
     return F.IsAddOnLoaded("LittleWigs_Classic") or F.IsAddOnLoaded("LittleWigs_Forever")
 end
 
--- EUI QoL 掷点条：RollBars 已移除，EUI lootRolls 关闭时掷点会退回暴雪弹窗，体检与一键对齐需覆盖。
--- 真实存档是 EllesmereUIDB.profiles[活动方案].addons.EllesmereUIQoL.lootRolls
--- （EUI Lite.NewDB("EllesmereUIQoLDB") 的 profile 切片）；EllesmereUIDB.profile 并不存在，
--- 写错层级只会在 EUI 存档里留下垃圾表且开关不生效。优先用 EUI 公开 API，再回退到真实层级。
-local function EUILootRollsApi()
-    local EUI = _G.EllesmereUI
-    local api = type(EUI) == "table" and EUI._LootRolls or nil
-    return type(api) == "table" and api or nil
-end
-
+-- 统一经由 F.EUI 代理读取 EUI._LootRolls 与 EllesmereUIDB.profiles[活动方案].addons.EllesmereUIQoL.lootRolls
 local function EUILootRollsProfile()
-    local api = EUILootRollsApi()
-    if api and type(api.Cfg) == "function" then
-        local ok, prof = pcall(api.Cfg)
-        if ok and type(prof) == "table" then return prof end
+    if F.EUI and F.EUI.GetLootRollsProfile then
+        local prof = F.EUI.GetLootRollsProfile()
+        return prof
+    end
+    local EUI = _G.EllesmereUI
+    local api = EUI and EUI._LootRolls
+    if type(api) == "table" and type(api.Cfg) == "function" then
+        local ok, cfg = pcall(api.Cfg)
+        if ok and type(cfg) == "table" then return cfg end
     end
     local edb = _G.EllesmereUIDB
-    if type(edb) ~= "table" then return nil end
-    local profName = F.PlainString(edb.activeProfile, nil) or "Default"
-    local profData = type(edb.profiles) == "table" and edb.profiles[profName] or nil
-    local addons = type(profData) == "table" and profData.addons or nil
-    local qol = type(addons) == "table" and addons.EllesmereUIQoL or nil
-    if type(qol) == "table" and type(qol.lootRolls) == "table" then return qol.lootRolls end
-    return nil
+    local active = type(edb) == "table" and edb.activeProfile or "Default"
+    local prof = type(edb) == "table" and type(edb.profiles) == "table" and edb.profiles[active]
+    local qol = type(prof) == "table" and type(prof.addons) == "table" and prof.addons.EllesmereUIQoL
+    return type(qol) == "table" and type(qol.lootRolls) == "table" and qol.lootRolls or nil
 end
 
 local function EUILootRollsEnabled()
-    local api = EUILootRollsApi()
-    if api and type(api.Get) == "function" then
-        local ok, v = pcall(api.Get, "enabled")
-        -- 老版本 / 未注册该键时 Get 可能返回 nil：不能据此判死，回退到真实 profile 存档
-        if ok and (not F.IsSecret(v)) and v ~= nil then return v == true end
-    end
-    local lr = EUILootRollsProfile()
-    return type(lr) == "table" and lr.enabled == true
+    return F.EUI and F.EUI.IsLootRollsEnabled and F.EUI.IsLootRollsEnabled() or false
 end
 
--- enabled 只是存档；EUI 还要真的关掉暴雪弹窗路由并避开手柄界面才算接管（InUse）
 local function EUILootRollsInUse()
-    local api = EUILootRollsApi()
-    if api and type(api.InUse) == "function" then
-        local ok, v = pcall(api.InUse)
-        if ok and (not F.IsSecret(v)) then return v == true end
+    if F.EUI and F.EUI.IsLootRollsInUse then
+        return F.EUI.IsLootRollsInUse()
     end
     return nil
 end
@@ -219,7 +177,7 @@ local function CollectHealthReport()
         end
         if F.IsAddOnLoaded("EllesmereUIQoL") then
             if not EUILootRollsEnabled() then
-                configWarnings[#configWarnings + 1] = "EUI 掷点条未开启（掷点会回退暴雪弹窗，EUI 解锁里也看不到 Loot Rolls 移动框）"
+                configWarnings[#configWarnings + 1] = "EUI 掷点条未开启（掷点会退回暴雪弹窗，解锁模式中也无拾取掷点移动框）"
             elseif EUILootRollsInUse() == false then
                 configWarnings[#configWarnings + 1] = "EUI 掷点条已开启但未接管（手柄界面样式或客户端弹窗路由不可用）"
             end
@@ -240,7 +198,7 @@ local function CollectHealthReport()
 
     if (F.IsAddOnLoaded("BigWigs") or F.IsAddOnLoaded("LittleWigs") or F.IsAddOnLoaded("LittleWigs_Forever"))
         and not HasLittleWigsClassic() then
-        configWarnings[#configWarnings + 1] = "已启用 BigWigs/LittleWigs 但缺少 LittleWigs_Classic / LittleWigs_Forever（经典五人本进本将提示缺少插件且无首领计时）"
+        configWarnings[#configWarnings + 1] = "已启用首领警报但缺少经典五人本模块（进五人本将无首领计时）"
     end
 
     return {
@@ -248,8 +206,8 @@ local function CollectHealthReport()
         missingPatches = missingPatches,
         loadedOverlaps = loadedOverlaps,
         configWarnings = configWarnings,
-        tooltipEngine = F.IsAddOnLoaded("kkowoUI_Tooltip") and "kkowoUI_Tooltip（内嵌版）"
-            or (F.IsAddOnLoaded("PrettyTooltip") and "PrettyTooltip（独立版）" or "未启用（回退样式）"),
+        tooltipEngine = F.IsAddOnLoaded("kkowoUI_Tooltip") and "内置提示框引擎"
+            or (F.IsAddOnLoaded("PrettyTooltip") and "独立提示框引擎" or "未启用（原生样式）"),
     }
 end
 
@@ -444,6 +402,10 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         width = 110,
         tooltip = "打开实体键盘拖拽绑键面板，支持按需加载（/kkkeys）。",
         onClick = function()
+            if InCombatLockdown and InCombatLockdown() then
+                F.Print("|cffe0a24b战斗中无法打开可视化键位图，请脱战后再试。|r")
+                return
+            end
             F.LaunchFromEUI(function()
                 local kb = F.EnsureKeybindBoardLoaded and F.EnsureKeybindBoardLoaded() or F.Modules.Get("keybindBoard")
                 if kb and kb.ToggleBoard then kb:ToggleBoard() end
@@ -460,7 +422,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         tooltip = "切换 EUI 与本插件的布局拖动解锁（/kk unlock）。",
         onClick = function()
             if _G.InCombatLockdown and _G.InCombatLockdown() then
-                F.Print("|cffe0a24b[kkowoUI]|r 战斗中无法切换界面自由拖动，请脱战后再试。")
+                F.Print("|cffe0a24b战斗中无法切换界面自由拖动，请脱战后再试。|r")
                 return
             end
             local EUI = _G.EllesmereUI
@@ -473,7 +435,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "界面对齐验收",
         buttonText = "预览",
         width = 110,
-        tooltip = "自动收起设置面板并展示全部条类、目标、宠物与经验条预览（/kktest ui）。",
+        tooltip = "收起设置并预览界面条、目标、宠物与经验条（/kktest ui）。",
         onClick = function()
             local EUI = _G.EllesmereUI
             if EUI and type(EUI.Hide) == "function" then
@@ -486,15 +448,25 @@ function mod:BuildLauncherPage(W, parent, y, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "labeledButton",
-        text = "副本进度与爆本",
+        text = "爆本进度追踪",
         buttonText = "打开",
         width = 110,
-        tooltip = "查看 1 小时 5 次 / 24 小时 30 次爆本配额、跨角色团本进度与快捷重置（/kk inst）。",
+        tooltip = "查看爆本配额、跨角色团本进度与快捷重置（/kk inst）。",
         onClick = function()
+            if InCombatLockdown and InCombatLockdown() then
+                F.Print("|cffe0a24b战斗中无法打开爆本进度追踪，请脱战后再试。|r")
+                return
+            end
             if F.InstanceTracker and type(F.InstanceTracker.TogglePanel) == "function" then
-                F.InstanceTracker.TogglePanel()
+                if type(F.LaunchFromEUI) == "function" then
+                    F.LaunchFromEUI(function()
+                        F.InstanceTracker.TogglePanel()
+                    end, function() return _G.kkowoUI_InstanceTrackerPanel end)
+                else
+                    F.InstanceTracker.TogglePanel()
+                end
             else
-                F.Print("副本进度与爆本计时模块尚未启用。")
+                F.Print("爆本进度追踪模块尚未启用。")
             end
         end,
     }, blank)
@@ -502,7 +474,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
 
     _, h = W:Spacer(parent, y, 8)
     y = y - h
-    _, h = W:SectionHeader(parent, "无限服内置工具（EUI Forever）", y)
+    _, h = W:SectionHeader(parent, "无限服内置工具（EUI）", y)
     y = y - h
 
     _, h = W:DualRow(parent, y, {
@@ -517,7 +489,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
                 return
             end
             if not F.IsAddOnLoaded("EllesmereUIForeverEssentials") then
-                F.Print("未启用 EllesmereUIForeverEssentials，请在插件列表勾选。")
+                F.Print("未启用 EUI 无限服扩展模块，请在插件列表勾选。")
                 return
             end
             local EUI = _G.EllesmereUI
@@ -528,9 +500,9 @@ function mod:BuildLauncherPage(W, parent, y, blank)
                     cfg.enabled = true
                 end
                 if type(mm.Apply) == "function" then pcall(mm.Apply) end
-            elseif type(_G.EllesmereUIDB) == "table" then
-                if type(_G.EllesmereUIDB.macroManager) ~= "table" then _G.EllesmereUIDB.macroManager = {} end
-                _G.EllesmereUIDB.macroManager.enabled = true
+            elseif F.EUI and F.EUI.GetAddonProfile then
+                local cfg = F.EUI.GetAddonProfile("EllesmereUIForeverEssentials", "macroManager", true)
+                if cfg then cfg.enabled = true end
             end
             if EUI and type(EUI.NavigateToElementSettings) == "function" then
                 pcall(EUI.NavigateToElementSettings, EUI, "EllesmereUIForeverEssentials", "Macros")
@@ -540,7 +512,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         end,
     }, {
         type = "labeledButton",
-        text = "EUI 仇恨监视器",
+        text = "EUI 仇恨条",
         buttonText = "打开设置",
         width = 110,
         tooltip = "直达 EUI 无限服内置仇恨条配置与实时预览页。",
@@ -550,7 +522,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
                 return
             end
             if not F.IsAddOnLoaded("EllesmereUIForeverEssentials") then
-                F.Print("未启用 EllesmereUIForeverEssentials，请在插件列表勾选。")
+                F.Print("未启用 EUI 无限服扩展模块，请在插件列表勾选。")
                 return
             end
             local EUI = _G.EllesmereUI
@@ -564,7 +536,7 @@ function mod:BuildLauncherPage(W, parent, y, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "自动升技能等级",
-        tooltip = "EUI Uprank：学到高等级技能后自动替换动作条与宠物栏上的低级技能。",
+        tooltip = "学到高等级技能后，自动替换动作条与宠物栏上的低级技能。",
         disabled = function() return not F.IsAddOnLoaded("EllesmereUIForeverEssentials") end,
         getValue = function()
             local EUI = _G.EllesmereUI
@@ -573,8 +545,8 @@ function mod:BuildLauncherPage(W, parent, y, blank)
                 local ok, v = pcall(up.Get, "enabled")
                 if ok and not F.IsSecret(v) then return v == true end
             end
-            local edb = _G.EllesmereUIDB
-            return type(edb) == "table" and type(edb.spellUprank) == "table" and edb.spellUprank.enabled == true
+            local cfg = F.EUI and F.EUI.GetAddonProfile and F.EUI.GetAddonProfile("EllesmereUIForeverEssentials", "spellUprank", false) or nil
+            return type(cfg) == "table" and cfg.enabled == true
         end,
         setValue = function(v)
             local on = v == true
@@ -584,15 +556,15 @@ function mod:BuildLauncherPage(W, parent, y, blank)
                 local ok, cfg = pcall(up.Cfg)
                 if ok and type(cfg) == "table" then cfg.enabled = on end
                 if type(up.Apply) == "function" then pcall(up.Apply) end
-            elseif type(_G.EllesmereUIDB) == "table" then
-                if type(_G.EllesmereUIDB.spellUprank) ~= "table" then _G.EllesmereUIDB.spellUprank = {} end
-                _G.EllesmereUIDB.spellUprank.enabled = on
+            elseif F.EUI and F.EUI.GetAddonProfile then
+                local cfg = F.EUI.GetAddonProfile("EllesmereUIForeverEssentials", "spellUprank", true)
+                if cfg then cfg.enabled = on end
             end
         end,
     }, {
         type = "toggle",
         text = "空格数字键对话",
-        tooltip = "EUI DialogKeys：与 NPC 交互时按空格接交任务、按 1-9 选择对话与奖励。",
+        tooltip = "与 NPC 对话时按空格接交任务、按 1-9 选择选项与奖励。",
         disabled = function() return not F.IsAddOnLoaded("EllesmereUIQoL") end,
         getValue = function()
             local edb = _G.EllesmereUIDB
@@ -651,9 +623,9 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "无限钓鱼",
         buttonText = "打开",
         width = 110,
-        tooltip = "打开 ForeverFishing 钓鱼主界面与鱼点设置（/fish）。",
+        tooltip = "打开无限钓鱼主界面与鱼点设置（/fish）。",
         onClick = function()
-            local ffAddon = (F.IsAddOnLoaded("ForeverFishing-kkowo") and "ForeverFishing-kkowo") or "ForeverFishing"
+            local ffAddon = (F.ResolveCompanionAddon and F.ResolveCompanionAddon("foreverfishing")) or "ForeverFishing"
             OpenOrWarn(ffAddon, "/fish", "", "无限钓鱼")
         end,
     }, {
@@ -661,9 +633,9 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "无缝大地图",
         buttonText = "打开",
         width = 110,
-        tooltip = "收起设置面板并打开 OpenMap 无缝地图与设置菜单（/openmap）。",
+        tooltip = "收起设置面板并打开无缝大地图菜单（/openmap）。",
         onClick = function()
-            local omAddon = (F.IsAddOnLoaded("OpenMap-kkowo") and "OpenMap-kkowo") or "OpenMap"
+            local omAddon = (F.ResolveCompanionAddon and F.ResolveCompanionAddon("openmap")) or "OpenMap"
             OpenOrWarn(omAddon, "/openmap", "", "无缝大地图", nil, false, function() return _G.WorldMapFrame end, { hideEUI = true })
         end,
     })
@@ -826,8 +798,7 @@ function mod:BuildHealthPage(W, parent, y, blank)
         tooltip = "自动对齐 EUI 拖动、地图光柱与北极星装备评分开关。",
         onClick = function()
             AlignRecommendedSettings()
-            local EUI = _G.EllesmereUI
-            if EUI and EUI.RefreshPage then pcall(EUI.RefreshPage, EUI) end
+            if F.EUI and F.EUI.RefreshPage then F.EUI.RefreshPage() end
         end,
     })
     y = y - h
@@ -835,7 +806,7 @@ function mod:BuildHealthPage(W, parent, y, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "屏蔽缺本提示",
-        tooltip = "未装 LittleWigs_Classic 时隐藏进本缺插件提醒。",
+        tooltip = "未装经典五人本首领模块时，隐藏进本缺插件提醒。",
         getValue = function() return db.muteBigWigsMissingPopup == true end,
         setValue = function(v)
             db.muteBigWigsMissingPopup = v == true

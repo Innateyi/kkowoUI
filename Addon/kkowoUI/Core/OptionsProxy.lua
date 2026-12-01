@@ -69,7 +69,7 @@ F.OPTION_GROUPS = {
     },
     {
         key   = "CombatHUD",
-        title = "战斗 HUD",
+        title = "战斗界面",
         desc  = "双翼与目标、施法与挥砍、动作条、姓名板、标记与冷却预设。",
         pages = { "双翼与目标", "施法与挥砍", "动作条与提醒", "姓名板", "标记与标记条" },
         pageMap = {
@@ -149,18 +149,228 @@ end
 RegisterWithEUI()
 
 -- ---------------------------------------------------------------------------
+-- 统一插件/模块配置与 EllesmereUI 只读/安全访问代理层（Phase 4 统一收口）
+--   • 集中封装 EUI _ModuleNS / 真实 profile.addons.<Addon> 路径、掷点条、资源条、
+--     伴生插件探测与 BugGrabber 计数，消除各模块散落硬编码与误写根表风险。
+-- ---------------------------------------------------------------------------
+function F.IsModuleActive(key)
+    local m = F.Modules and F.Modules.Get and F.Modules.Get(key)
+    if not m then return false end
+    if m.IsEnabled then return m:IsEnabled() == true end
+    return m._active == true
+end
+
+local COMPANION_CANDIDATES = {
+    openmap        = { "OpenMap-kkowo", "OpenMap" },
+    foreverfishing = { "ForeverFishing-kkowo", "ForeverFishing" },
+    scales         = { "Scales-kkowo", "Scales_kkowo", "Scales" },
+    littlewigs     = { "LittleWigs_Classic", "LittleWigs_Forever" },
+    tooltip        = { "kkowoUI_Tooltip", "PrettyTooltip" },
+    sao            = { "SpellActivationOverlay-kkowo", "SpellActivationOverlay" },
+}
+
+function F.ResolveCompanionAddon(kind)
+    local list = COMPANION_CANDIDATES[kind]
+    if not list then return nil end
+    for i = 1, #list do
+        if F.IsAddOnLoaded and F.IsAddOnLoaded(list[i]) then
+            return list[i]
+        end
+    end
+    return nil
+end
+
+function F.HasCompanionAddon(kind)
+    return F.ResolveCompanionAddon(kind) ~= nil
+end
+
+function F.GetBugCount()
+    local bg = _G.BugGrabber
+    if type(bg) ~= "table" or type(bg.GetDB) ~= "function" then
+        return nil
+    end
+    local okDB, db = pcall(bg.GetDB, bg)
+    if not (okDB and type(db) == "table") then return nil end
+    local curSid = nil
+    if type(bg.GetSessionId) == "function" then
+        local okS, sid = pcall(bg.GetSessionId, bg)
+        if okS and not F.IsSecret(sid) and type(sid) == "number" then
+            curSid = sid
+        end
+    end
+    if not curSid and type(_G.BugGrabberDB) == "table" then
+        local s = F.PlainNumber(_G.BugGrabberDB.session, nil)
+        if s then curSid = s end
+    end
+    local count = 0
+    for _, err in ipairs(db) do
+        if type(err) == "table" and (not curSid or err.session == curSid) then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+local EUIProxy = {}
+F.EUI = EUIProxy
+
+function EUIProxy.Get()
+    local e = _G.EllesmereUI
+    return type(e) == "table" and e or nil
+end
+
+function EUIProxy.GetDB()
+    local edb = _G.EllesmereUIDB
+    return type(edb) == "table" and edb or nil
+end
+
+function EUIProxy.GetModuleNS(addonName)
+    local e = EUIProxy.Get()
+    local reg = e and e._ModuleNS
+    return type(reg) == "table" and reg[addonName] or nil
+end
+
+function EUIProxy.GetActiveProfileName()
+    local edb = _G.EllesmereUIDB
+    if type(edb) ~= "table" then return "Default" end
+    return F.PlainString(edb.activeProfile, nil) or "Default"
+end
+
+function EUIProxy.GetAddonProfile(addonName, subKey, create)
+    local edb = _G.EllesmereUIDB
+    if type(edb) ~= "table" then return nil end
+    local profName = EUIProxy.GetActiveProfileName()
+    local profiles = edb.profiles
+    if type(profiles) ~= "table" then
+        if not create then return nil end
+        profiles = {}
+        edb.profiles = profiles
+    end
+    local profData = profiles[profName]
+    if type(profData) ~= "table" then
+        if not create then return nil end
+        profData = {}
+        profiles[profName] = profData
+    end
+    local addons = profData.addons
+    if type(addons) ~= "table" then
+        if not create then return nil end
+        addons = {}
+        profData.addons = addons
+    end
+    local slice = addons[addonName]
+    if type(slice) ~= "table" then
+        if not create then return nil end
+        slice = {}
+        addons[addonName] = slice
+    end
+    if subKey == nil then
+        return slice
+    end
+    local sub = slice[subKey]
+    if type(sub) ~= "table" then
+        if not create then return nil end
+        sub = {}
+        slice[subKey] = sub
+    end
+    return sub
+end
+
+function EUIProxy.GetFeatureCfg(apiKey, addonName, subKey, create)
+    local e = EUIProxy.Get()
+    local api = (e and apiKey) and e[apiKey] or nil
+    if type(api) == "table" and type(api.Cfg) == "function" then
+        local ok, cfg = pcall(api.Cfg)
+        if ok and type(cfg) == "table" then
+            return cfg, api
+        end
+    end
+    local cfg = addonName and EUIProxy.GetAddonProfile(addonName, subKey, create) or nil
+    return cfg, (type(api) == "table" and api or nil)
+end
+
+function EUIProxy.GetLootRollsApi()
+    local e = EUIProxy.Get()
+    local api = e and e._LootRolls
+    return type(api) == "table" and api or nil
+end
+
+function EUIProxy.GetLootRollsProfile(create)
+    return EUIProxy.GetFeatureCfg("_LootRolls", "EllesmereUIQoL", "lootRolls", create)
+end
+
+function EUIProxy.IsLootRollsEnabled()
+    local api = EUIProxy.GetLootRollsApi()
+    if api and type(api.Get) == "function" then
+        local ok, v = pcall(api.Get, "enabled")
+        if ok and (not F.IsSecret(v)) and v ~= nil then
+            return v == true
+        end
+    end
+    local lr = EUIProxy.GetLootRollsProfile(false)
+    return type(lr) == "table" and lr.enabled == true
+end
+
+function EUIProxy.IsLootRollsInUse()
+    local api = EUIProxy.GetLootRollsApi()
+    if api and type(api.InUse) == "function" then
+        local ok, v = pcall(api.InUse)
+        if ok and (not F.IsSecret(v)) then
+            return v == true
+        end
+    end
+    return nil
+end
+
+function EUIProxy.GetResourceBarsProfile()
+    local aceDB = _G._ERB_AceDB
+    local applyFn = _G._ERB_Apply
+    if type(aceDB) == "table" and type(aceDB.profile) == "table" then
+        return aceDB.profile, applyFn
+    end
+    local rbNS = EUIProxy.GetModuleNS("EllesmereUIResourceBars")
+    local ERB = rbNS and rbNS.ERB
+    if ERB and ERB.db and type(ERB.db.profile) == "table" then
+        return ERB.db.profile, function() if ERB.ApplyAll then ERB:ApplyAll() end end
+    end
+    local raw = _G.EllesmereUIResourceBarsDB
+    if type(raw) == "table" and type(raw.profiles) == "table" then
+        local prof = raw.profiles[EUIProxy.GetActiveProfileName()] or raw.profiles.Default
+        if type(prof) == "table" then
+            return prof, applyFn
+        end
+    end
+    return nil, nil
+end
+
+function EUIProxy.RefreshPage(force)
+    local e = EUIProxy.Get()
+    if e and type(e.RefreshPage) == "function" then
+        if force ~= nil then
+            pcall(e.RefreshPage, e, force)
+        else
+            pcall(e.RefreshPage, e)
+        end
+    end
+end
+
+function EUIProxy.ShowConfirm(opts)
+    local e = EUIProxy.Get()
+    if e and type(e.ShowConfirmPopup) == "function" then
+        local ok = pcall(e.ShowConfirmPopup, opts)
+        return ok
+    end
+    return false
+end
+
+-- ---------------------------------------------------------------------------
 -- 跨插件无损虚拟接管（只覆写 EUI 面板呈现层，绝不篡改 EllesmereUIDB 存档）
 --   • 被 kkowoUI / ForeverFishing 接管的 EUI 开关在 EUI 面板中显示为关闭且置灰，
 --     悬停提示接管来源；一旦关闭 kkowoUI 对应模块（或勾选保留 EUI 原生框体），
 --     EUI 面板自动恢复原开关状态与可编辑性。
 --   • 绝不禁用 EUI 施法条宿主（kkowoUI 复用其施法引擎）或 EUI 掷点条（ModernChrome 仅做轻量外观美化）。
 -- ---------------------------------------------------------------------------
-local function IsModActive(key)
-    local m = F.Modules and F.Modules.Get and F.Modules.Get(key)
-    if not m then return false end
-    if m.IsEnabled then return m:IsEnabled() == true end
-    return m._active == true
-end
+local IsModActive = F.IsModuleActive
 
 local function IsCoreHUDTakingOver()
     if not IsModActive("coreHUD") then return false end
@@ -179,11 +389,11 @@ end
 local CORE_HUD_TIP = "已由 kkowoUI「核心双翼」接管，关闭或开启「保留原头像」后恢复。"
 
 local function IsForeverFishingLoaded()
-    return F.IsAddOnLoaded and (F.IsAddOnLoaded("ForeverFishing-kkowo") == true or F.IsAddOnLoaded("ForeverFishing") == true)
+    return F.HasCompanionAddon("foreverfishing")
 end
 
 local function IsOpenMapLoaded()
-    return F.IsAddOnLoaded and (F.IsAddOnLoaded("OpenMap-kkowo") == true or F.IsAddOnLoaded("OpenMap") == true)
+    return F.HasCompanionAddon("openmap")
 end
 
 local EUI_TAKEOVER_RULES = {

@@ -81,8 +81,8 @@ local PRESETS = {
     { key = "untamed",       cat = "weapon", ids = { 23719 }, fallback = "狂野之怒",         item = 19334,                        learnByName = true, color = { 0.94, 0.38, 0.42 }, school = "Physical" },
     { key = "bonereaver",    cat = "weapon", ids = { 21153 }, fallback = "削骨之刃",         item = 17076,                        learnByName = true, color = { 0.78, 0.84, 0.94 }, school = "Physical" },
     { key = "eskhandar",     cat = "weapon", ids = { 22640 }, fallback = "艾斯卡达尔之怒",   item = 18203,                        learnByName = true, color = { 0.86, 0.52, 0.98 }, school = "Physical" },
-    { key = "fiery_weapon",  cat = "weapon", instantProc = true, ids = { 13897 }, fallback = "灼热武器", aliases = { "灼热武器", "烈焰武器", "Fiery Weapon" }, source = "附魔：灼热武器（战斗日志伤害飘字 + 脱战战报）", learnByName = true, color = { 1.00, 0.42, 0.16 }, school = "Fire" },
-    { key = "lifestealing",  cat = "weapon", instantProc = true, ids = { 20004 }, fallback = "生命偷取", aliases = { "生命偷取", "Lifestealing" }, source = "附魔：生命偷取（战斗日志伤害飘字 + 脱战战报）", learnByName = true, color = { 0.78, 0.44, 1.00 }, school = "Shadow" },
+    { key = "fiery_weapon",  cat = "weapon", instantProc = true, ids = { 13897 }, fallback = "灼热武器", aliases = { "灼热武器", "烈焰武器", "Fiery Weapon" }, source = "附魔：灼热武器（野外触发飘字与脱战统计）", learnByName = true, color = { 1.00, 0.42, 0.16 }, school = "Fire" },
+    { key = "lifestealing",  cat = "weapon", instantProc = true, ids = { 20004 }, fallback = "生命偷取", aliases = { "生命偷取", "Lifestealing" }, source = "附魔：生命偷取（脱战伤害统计）", learnByName = true, color = { 0.78, 0.44, 1.00 }, school = "Shadow" },
 
     -- 二、职业触发与爆发特效
     { key = "quickshots",    cat = "class", ids = { 6150 },   fallback = "快速射击", source = "猎人天赋：强化雄鹰守护", classes = { HUNTER = true }, learnByName = true, color = { 0.40, 0.86, 0.98 }, school = "Nature" },
@@ -1270,8 +1270,9 @@ local FLOAT_SCHOOL_RGB = {
     arcane = { 0.76, 0.62, 1.00 },
 }
 
-local function PopProcFloatText(label, r, g, b, fmt, secretArg)
-    if not (mod._active and mod:GetDB().procTextEnabled ~= false) then return false end
+local function PopProcFloatText(label, r, g, b, fmt, secretArg, bypassToggle)
+    if not mod._active then return false end
+    if not bypassToggle and mod:GetDB().procTextEnabled == false then return false end
     if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return false end
     if type(r) == "string" then
         local c = FLOAT_SCHOOL_RGB[r:lower()] or { 1.00, 0.72, 0.28 }
@@ -1337,35 +1338,47 @@ end
 
 local function IsSoloNonFireWithFieryEnchant()
     if mod:GetDB().fierySoloApprox ~= true then return false end
-    if _G.IsInGroup and _G.IsInGroup() then return false end
-    if _G.GetInstanceInfo then
-        local _, iType = _G.GetInstanceInfo()
-        if iType and iType ~= "none" then return false end
+    if type(_G.IsInGroup) == "function" then
+        local okG, inGrp = pcall(_G.IsInGroup)
+        if not okG or F.IsSecret(inGrp) or inGrp == true then return false end
+    end
+    if type(_G.GetInstanceInfo) == "function" then
+        local okI, _, iType = pcall(_G.GetInstanceInfo)
+        local cleanType = okI and F.PlainString(iType, "none") or nil
+        if not okI or not cleanType or cleanType ~= "none" then return false end
     end
     local cls = F.GetPlayerClass()
     if cls == "MAGE" or cls == "WARLOCK" or cls == "SHAMAN" then return false end
-    -- 检测主/副手武器鼠标提示是否含「灼热武器」/「Fiery」永久附魔
+    local now = GetTime()
+    if rt.fieryEnchantCache ~= nil and (now - (rt.fieryEnchantCacheAt or 0)) < 10 then
+        return rt.fieryEnchantCache
+    end
+    -- 检测主/副手武器鼠标提示是否含「灼热武器」/「Fiery」永久附魔（10s 缓存，避免每次火伤重扫）
     local TI = _G.C_TooltipInfo
     if not (TI and TI.GetInventoryItem) then return false end
+    local found = false
     for _, inv in ipairs({ 16, 17 }) do
         local ok, data = pcall(TI.GetInventoryItem, "player", inv)
         if ok and type(data) == "table" and not F.IsSecret(data) and type(data.lines) == "table" then
             for _, ln in ipairs(data.lines) do
                 local t = type(ln) == "table" and F.PlainString(ln.leftText, nil) or nil
                 if t and (t:find("灼热武器", 1, true) or t:find("Fiery Weapon", 1, true) or t:find("烈焰武器", 1, true)) then
-                    return true
+                    found = true
+                    break
                 end
             end
         end
+        if found then break end
     end
-    return false
+    rt.fieryEnchantCache = found
+    rt.fieryEnchantCacheAt = now
+    return found
 end
 
-local lastCombatSummaryAt = 0
 local function ReportPostCombatInstantProcs()
     if not (mod._active and mod:GetDB().fieryCombatSummary ~= false) then return end
     local now = GetTime()
-    if (now - lastCombatSummaryAt) < 1.0 then return end
+    if (now - (rt.lastCombatSummaryAt or 0)) < 1.0 then return end
     local DM = _G.C_DamageMeter
     local EnumDM = _G.Enum and _G.Enum.DamageMeterType
     local EnumSess = _G.Enum and _G.Enum.DamageMeterSessionType
@@ -1381,10 +1394,10 @@ local function ReportPostCombatInstantProcs()
             if info then
                 local total = F.PlainNumber(sp.totalAmount, nil)
                 if total and total > 0 then
-                    lastCombatSummaryAt = now
+                    rt.lastCombatSummaryAt = now
                     local col = info.color
                     local msg = string_format("%s · 本场总伤 %s", info.label, F.FormatShortNumber(total))
-                    PopProcFloatText(msg, col[1], col[2], col[3])
+                    PopProcFloatText(msg, col[1], col[2], col[3], nil, nil, true)
                 end
             end
         end
@@ -1573,10 +1586,19 @@ local function ReleaseEngine()
     end
     for _, cont in ipairs({ c, tc }) do
         if cont then
-            if AK and AK.ReleaseContainer then
-                pcall(AK.ReleaseContainer, cont)
+            local targetCont = cont
+            local function doRelease()
+                local akNow = GetAK()
+                if akNow and akNow.ReleaseContainer then
+                    pcall(akNow.ReleaseContainer, targetCont)
+                elseif targetCont.Hide then
+                    pcall(targetCont.Hide, targetCont)
+                end
+            end
+            if _G.InCombatLockdown and _G.InCombatLockdown() and F.CombatDefer then
+                F.CombatDefer("kkowoUI_WP_Release_" .. tostring(targetCont), doRelease)
             else
-                pcall(cont.Hide, cont)
+                doRelease()
             end
         end
     end
@@ -1661,7 +1683,7 @@ local function EngineInitButton(button, d, style)
         end
         if not okBar then
             engine.barUnsupported = true
-            engine.initErr = "SetDurationBar 不可用（已自动回退扫描模式）"
+            engine.initErr = "原生计时接口不可用（已自动回退扫描模式）"
         end
         local fmt = GetProcDurationFormatter(AK)
         if AK.SetDurationTextSafe and AK.BuildDurationTextOpts then
@@ -1819,7 +1841,7 @@ local function BuildEngine()
         engine.retryOnOOC = nil
         RefreshTargetEngineContainer(true)
         if engine.initErr then
-            F.PrintOnce("kkowoUI_wp_initErr", "|cffe05263武器特效条初始化失败，请 /reload 重试：|r" .. engine.initErr)
+            F.PrintOnce("kkowoUI_wp_initErr", "|cffe05263武器特效条初始化失败，请重载界面重试：|r" .. engine.initErr)
         end
     end
     if mod.SyncEngineVisibility then mod.SyncEngineVisibility() end
@@ -2470,15 +2492,23 @@ local function SyncEngineVisibility()
     if not (c or tc) then return end
     local hide = previewItems ~= nil
     if hide and not engine.hiddenForPreview then
+        if _G.InCombatLockdown and _G.InCombatLockdown() then
+            if F.CombatDefer then F.CombatDefer("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility) end
+            return
+        end
         local okH = true
         if c then okH = pcall(c.Hide, c) and okH end
         if tc then okH = pcall(tc.Hide, tc) and okH end
         if okH then
             engine.hiddenForPreview = true
-        elseif F.RunOutOfCombat then
-            F.RunOutOfCombat("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility)
+        elseif F.CombatDefer then
+            F.CombatDefer("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility)
         end
     elseif not hide and engine.hiddenForPreview then
+        if _G.InCombatLockdown and _G.InCombatLockdown() then
+            if F.CombatDefer then F.CombatDefer("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility) end
+            return
+        end
         local okS = true
         if c then okS = pcall(c.Show, c) and okS end
         if tc then okS = pcall(tc.Show, tc) and okS end
@@ -2486,8 +2516,8 @@ local function SyncEngineVisibility()
             engine.hiddenForPreview = false
             if c and c.UpdateAllAuras then pcall(c.UpdateAllAuras, c) end
             RefreshTargetEngineContainer(true)
-        elseif F.RunOutOfCombat then
-            F.RunOutOfCombat("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility)
+        elseif F.CombatDefer then
+            F.CombatDefer("kkowoUI_WP_SyncEngineVis", SyncEngineVisibility)
         end
     end
 end
@@ -2523,7 +2553,7 @@ function mod:TogglePreview()
         return
     end
     self:SetPreview(not previewOn)
-    F.Print(previewOn and "已开启武器特效示例条，可用 /kk unlock 拖动，再输 /kk wp 关闭。" or "已关闭武器特效计时条示例。")
+    F.Print(previewOn and "已开启武器特效示例条，进战或进入解锁界面时自动收起，再输 /kk wp 关闭。" or "已关闭武器特效计时条示例。")
 end
 
 function mod:DumpDiagnostics()
@@ -2669,11 +2699,11 @@ function mod:AddCustomFromText(text)
     local id = tonumber(text)
     if id then
         id = math_floor(id)
-        if id <= 0 then return false, "请输入有效的正整数法术 ID。" end
+        if id <= 0 then return false, "请输入有效的正整数法术编号。" end
         local inst = INSTANT_DAMAGE_PROCS[id]
         local nm = SpellName(id)
         if not nm then
-            -- 异步预加载未缓存的法术数据，同时立刻入库避免“输入 ID 无效”
+            -- 异步预加载未缓存的法术数据，同时立刻入库避免“输入编号无效”
             local CS = _G.C_Spell
             if CS and type(CS.RequestLoadSpellData) == "function" then
                 pcall(CS.RequestLoadSpellData, id)
@@ -2684,7 +2714,7 @@ function mod:AddCustomFromText(text)
         if ok and inst then
             return true, "已添加直伤武器附魔「" .. inst.label .. "」(" .. id .. ")：该类特效无光环计时条，将通过脱战战报与醒目飘字呈现。"
         elseif ok and nm == ("法术 #" .. tostring(id)) then
-            return true, "已添加法术 ID " .. id .. "（客户端正在异步加载法术名称，就绪后自动更新）。"
+            return true, "已添加法术编号 " .. id .. "（客户端正在异步加载名称，就绪后自动更新）。"
         end
         return ok, msg
     end
@@ -2692,7 +2722,7 @@ function mod:AddCustomFromText(text)
     if sid then return self:AddCustom(sid, text) end
     local ok, msg = self:AddCustom(nil, text)
     if ok then
-        msg = "已按名称添加「" .. text .. "」：下次在脱战（光环可读）时出现会自动识别法术 ID，之后战斗中也能显示。"
+        msg = "已添加「" .. text .. "」，下次脱战触发后自动识别并追踪。"
     end
     return ok, msg
 end
@@ -2906,7 +2936,10 @@ function mod:OnEnable()
     self:RegisterEvent("WEAPON_SLOT_CHANGED", OnEnchantChangedReset)
     self:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player", OnEnchantChangedReset)
     self:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", OnSpellcastSucceeded)
-    self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", OnEnchantChangedReset)
+    self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", function()
+        rt.fieryEnchantCache = nil
+        OnEnchantChangedReset()
+    end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         enchSessionStart = GetTime()
         FullRefresh(true)
@@ -3077,7 +3110,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "toggle",
         text = "显示示例条",
-        tooltip = "显示示例条方便配合 /kk unlock 拖动位置，进战自动关闭。",
+        tooltip = "脱战预览计时条样式，进战或进入解锁模式时自动收起。",
         disabled = function() return not mod._active end,
         getValue = function() return previewOn end,
         setValue = function(v) mod:SetPreview(v == true) end,
@@ -3146,7 +3179,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     end
     _, h = W:DualRow(parent, y, {
         type = "label", text = modeText,
-        tooltip = "仅可追踪提供自身增益的武器特效，如十字军的神圣力量。",
+        tooltip = "支持追踪自身与目标特效、职业触发及武器临时附魔。",
     }, blank)
     y = y - h
 
@@ -3158,7 +3191,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         setValue = function(v) db.procTextEnabled = v == true end,
     }, {
         type = "toggle", text = "灼热脱战战报",
-        tooltip = "脱战时在聊天框汇总灼热武器与生命偷取的本场总伤。",
+        tooltip = "脱战时在人物上方飘字汇总本场灼热与吸血总伤。",
         getValue = function() return db.fieryCombatSummary ~= false end,
         setValue = function(v) db.fieryCombatSummary = v == true end,
     })
@@ -3188,7 +3221,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                 _, h = W:DualRow(parent, y, {
                     type = "toggle",
                     text = ent.label,
-                    tooltip = EntrySourceText(ent) .. "（法术 " .. table.concat(ent.idList, "/") .. "）",
+                    tooltip = EntrySourceText(ent),
                     getValue = function() return db.presetOn[ent.key] ~= false end,
                     setValue = function(v)
                         if v then db.presetOn[ent.key] = nil else db.presetOn[ent.key] = false end

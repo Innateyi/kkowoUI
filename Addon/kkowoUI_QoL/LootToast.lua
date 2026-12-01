@@ -351,6 +351,9 @@ end
 
 ReleaseToast = function(t, skipLayout)
     if not t then return end
+    if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(t) then
+        pcall(GameTooltip.Hide, GameTooltip)
+    end
     t._animIn:Stop()
     t._animOut:Stop()
     t:Hide()
@@ -544,7 +547,7 @@ local LINK_HEX_QUALITY = {
 
 local function FormatItemCount(n) return n > 1 and ("x" .. n) or "x1" end
 local function FormatMoneyRight(c) return "+" .. F.FormatMoney(c) end
-local function FormatXPRight(n) return "+" .. F.FormatShortNumber(n) .. " XP" end
+local function FormatXPRight(n) return "+" .. F.FormatShortNumber(n) .. " 经验" end
 local function FormatRepRight(n) return "+" .. n .. " 声望" end
 
 local function PushToastNow(spec)
@@ -746,7 +749,10 @@ function mod:OnChatLoot(_, text)
         r, g, b = 0.98, 0.84, 0.34
     elseif getQualColor then
         local okQC, qr, qg, qb = pcall(getQualColor, quality)
-        if okQC and qr and qg and qb then r, g, b = qr, qg, qb end
+        qr = okQC and F.PlainNumber(qr, nil) or nil
+        qg = okQC and F.PlainNumber(qg, nil) or nil
+        qb = okQC and F.PlainNumber(qb, nil) or nil
+        if qr and qg and qb then r, g, b = qr, qg, qb end
     end
 
     PushToast({

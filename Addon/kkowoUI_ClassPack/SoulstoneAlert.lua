@@ -1099,7 +1099,7 @@ end
 
 -- 移除 / 更新的光环实例里是否可能含有已追踪的灵魂石（文件级函数，避免每个 UNIT_AURA 新建闭包）
 local function MatchTrackedInstance(idList, unitNeedsInstanceID)
-    if idList == nil then return false end
+    if type(idList) == "nil" then return false end
     if unitNeedsInstanceID then return true end
     if F.IsSecret(idList) or type(idList) ~= "table" then return true end
     for i = 1, #idList do
@@ -1133,7 +1133,7 @@ local function OnUnitAura(_, _, unit, updateInfo)
 
     local relevant = false
     local added = updateInfo.addedAuras
-    if added ~= nil then
+    if type(added) ~= "nil" then
         if F.IsSecret(added) or type(added) ~= "table" then
             relevant = true
         else
@@ -1272,6 +1272,8 @@ local function EnsureContainer()
     container = CreateFrame("Frame", "kkowoUI_SoulstoneAlert", _G.UIParent)
     container:SetSize(mod:GetDB().cardWidth or 248, CARD_HEIGHT)
     container:SetFrameStrata("MEDIUM")
+    container:SetMovable(true)
+    container:SetClampedToScreen(true)
     container:EnableMouse(false)
 
     container:HookScript("OnHide", function(self)
@@ -1280,13 +1282,6 @@ local function EnsureContainer()
             if not (self.IsProtected and self:IsProtected() and _G.InCombatLockdown and _G.InCombatLockdown()) then
                 self:StopMovingOrSizing()
             end
-        end
-    end)
-    container:RegisterEvent("PLAYER_REGEN_DISABLED")
-    container:SetScript("OnEvent", function(self)
-        if self._cardDragging then
-            self._cardDragging = false
-            pcall(self.StopMovingOrSizing, self)
         end
     end)
 
@@ -1424,7 +1419,12 @@ local function CreateCard()
     card._pulseEdges = pulseEdges
     card._pulseAG = pulseAG
     if F.Motion and F.Motion.RegisterLoopAnim then
-        F.Motion.RegisterLoopAnim(pulseAG)
+        F.Motion.RegisterLoopAnim(pulseAG, function()
+            return mod._active == true
+                and F.SafeIsShown(card)
+                and F.SafeIsShown(pulseHost)
+                and not (F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet())
+        end)
     end
 
     -- 图标框（28×28 + 1px 暗框裁边）
@@ -1526,6 +1526,7 @@ local function CreateCard()
     end)
     card:SetScript("OnDragStart", function()
         if _G.IsShiftKeyDown() and container
+            and not (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked())
             and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
             container._cardDragging = true
             container:StartMoving()
@@ -2172,6 +2173,12 @@ local function SyncEventRegistration()
             end
         end)
     end)
+    mod:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+        if container and container._cardDragging then
+            container._cardDragging = false
+            pcall(container.StopMovingOrSizing, container)
+        end
+    end)
     mod:RegisterEvent("PLAYER_REGEN_ENABLED", SchedulePostCombatScan)
     mod:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED", function(_, _, rtype)
         if rtype ~= CHAT_RESTRICTION then
@@ -2403,12 +2410,12 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     })
     y = y - h
 
-    _, h = W:WideDualButton(parent, "预览：正常计时卡", "预览：快到期 + 语音", y,
+    _, h = W:WideDualButton(parent, "预览正常", "预览临期", y,
         function() self:ShowPreview("normal") end,
         function() self:ShowPreview("expiring") end)
     y = y - h
 
-    _, h = W:WideDualButton(parent, "预览：已过期 + 语音", "清除预览 / 停止语音", y,
+    _, h = W:WideDualButton(parent, "预览过期", "清除预览", y,
         function() self:ShowPreview("expired") end,
         function() DismissPreview() end)
     y = y - h
@@ -2433,8 +2440,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             tooltip = "可叠加内置提示音；无语音包时自动改用团队警报音。",
             values = {
                 none     = "无（仅语音 / 静音）",
-                ready    = "就位确认（8960）",
-                raidwarn = "团队警报（8959）",
+                ready    = "就位确认",
+                raidwarn = "团队警报",
             },
             order = { "none", "ready", "raidwarn" },
             getValue = function() return db.soundCue or "none" end,

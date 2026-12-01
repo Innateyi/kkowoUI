@@ -123,10 +123,10 @@ local function FormatBindingKey(rawKey)
     s = s:gsub("CTRL%-", "Ctrl+")
     s = s:gsub("ALT%-", "Alt+")
     s = s:gsub("ESCAPE", "ESC")
-    s = s:gsub("SPACE", "Space")
-    s = s:gsub("NUMPAD", "Num")
+    s = s:gsub("SPACE", "空格")
+    s = s:gsub("NUMPAD", "小键盘")
     s = s:gsub("BUTTON3", "中键")
-    s = s:gsub("BUTTON(%d+)", "M%1")
+    s = s:gsub("BUTTON(%d+)", "鼠标%1")
     return s
 end
 
@@ -738,7 +738,7 @@ local function UpdateHearthstoneBadge()
                 btn._icon:SetAlpha(0.45)
                 if showBadges then
                     btn._badge:SetTextColor(1, 1, 1, 1)
-                    btn._badge:SetText(hsCD >= 60 and (math_floor(hsCD / 60 + 0.5) .. "m") or (math_floor(hsCD) .. "s"))
+                    btn._badge:SetText(hsCD >= 60 and (math_floor(hsCD / 60 + 0.5) .. "分") or (math_floor(hsCD) .. "秒"))
                     btn._badge:Show()
                 else
                     btn._badge:Hide()
@@ -826,7 +826,7 @@ local function UpdateBadges(allowNotify)
                 btn._icon:SetAlpha(0.45)
                 if showBadges then
                     btn._badge:SetTextColor(1, 1, 1, 1)
-                    btn._badge:SetText(hsCD >= 60 and (math_floor(hsCD / 60 + 0.5) .. "m") or (math_floor(hsCD) .. "s"))
+                    btn._badge:SetText(hsCD >= 60 and (math_floor(hsCD / 60 + 0.5) .. "分") or (math_floor(hsCD) .. "秒"))
                     btn._badge:Show()
                 else
                     btn._badge:Hide()
@@ -1028,7 +1028,7 @@ local function ApplyVisuals()
     UpdateTelemetry()
     LayoutBar()
     if updateFade then
-        updateFade(F.db and F.db.theme and F.db.theme.combatFadeAlpha or 0.18, 1.0)
+        updateFade(F.Theme and F.Theme.GetCombatFadeAlpha and F.Theme.GetCombatFadeAlpha() or 0.18, 1.0)
     end
 end
 
@@ -1066,6 +1066,8 @@ local function CreateBar()
     barFrame = CreateFrame("Frame", "kkowoUI_SystemBar", _G.UIParent)
     barFrame:SetSize(420, 26)
     barFrame:SetFrameStrata("MEDIUM")
+    barFrame:SetMovable(true)
+    barFrame:SetClampedToScreen(true)
     barFrame:EnableMouse(true)
     barFrame:HookScript("OnHide", function()
         if barDragging then
@@ -1117,15 +1119,38 @@ local function CreateBar()
                     end
                     return
                 end
-                local inInst, instType = _G.IsInInstance and _G.IsInInstance()
-                if inInst and (instType == "party" or instType == "raid") then
-                    F.Print("|cffe0a24b当前仍在副本内，请离开副本后再重置。|r")
+                if F.IsModuleActive and F.IsModuleActive("instanceTracker")
+                    and F.InstanceTracker and type(F.InstanceTracker.ResetAllInstances) == "function" then
+                    F.InstanceTracker.ResetAllInstances()
                     return
                 end
-                local inGroup = (_G.IsInGroup and _G.IsInGroup()) or (_G.IsInRaid and _G.IsInRaid())
-                if inGroup and _G.UnitIsGroupLeader and not _G.UnitIsGroupLeader("player") then
-                    F.Print("|cffe0a24b仅队长可重置所有副本。|r")
+                if _G.InCombatLockdown and _G.InCombatLockdown() then
+                    F.Print("|cffe0a24b战斗中无法重置副本。|r")
                     return
+                end
+                if type(_G.IsInInstance) == "function" then
+                    local okI, inInst, instType = pcall(_G.IsInInstance)
+                    local cleanType = okI and F.PlainString(instType, "none") or "none"
+                    if okI and (not F.IsSecret(inInst)) and inInst == true and (cleanType == "party" or cleanType == "raid") then
+                        F.Print("|cffe0a24b当前仍在副本内，请离开副本后再重置。|r")
+                        return
+                    end
+                end
+                local inGroup = false
+                if type(_G.IsInGroup) == "function" then
+                    local okG, g = pcall(_G.IsInGroup)
+                    if okG and (not F.IsSecret(g)) and g == true then inGroup = true end
+                end
+                if not inGroup and type(_G.IsInRaid) == "function" then
+                    local okR, r = pcall(_G.IsInRaid)
+                    if okR and (not F.IsSecret(r)) and r == true then inGroup = true end
+                end
+                if inGroup and type(_G.UnitIsGroupLeader) == "function" then
+                    local okL, isLead = pcall(_G.UnitIsGroupLeader, "player")
+                    if okL and (not F.IsSecret(isLead)) and isLead ~= true then
+                        F.Print("|cffe0a24b仅队长可重置所有副本。|r")
+                        return
+                    end
                 end
                 if _G.ResetInstances then
                     pcall(_G.ResetInstances)
@@ -1260,7 +1285,9 @@ local function CreateBar()
     local function AttachBarDrag(sub)
         sub:RegisterForDrag("LeftButton")
         sub:SetScript("OnDragStart", function()
-            if _G.IsShiftKeyDown and _G.IsShiftKeyDown() and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+            if _G.IsShiftKeyDown and _G.IsShiftKeyDown()
+                and not (F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked())
+                and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
                 barDragging = true
                 barFrame:StartMoving()
             end
@@ -1339,7 +1366,7 @@ local function CreateBar()
         GameTooltip:AddLine(" ")
         ShowTopAddonsMemory()
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("左键点击：立即清理 Lua 内存", 0.37, 0.83, 0.65)
+        GameTooltip:AddLine("左键点击：立即清理插件内存", 0.37, 0.83, 0.65)
         GameTooltip:Show()
     end)
     perfBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1355,6 +1382,7 @@ local function CreateBar()
         defaultX = 0,
         defaultY = 4,
         allowShiftDrag = false,
+        isHidden = function() return not mod._active end,
     })
 
     updateFade = F.Theme.AttachCombatFade(barFrame, function()

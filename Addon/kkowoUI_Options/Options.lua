@@ -111,6 +111,7 @@ local function MakeScopedW(W, mod, enableSlot)
             local off = not mod:IsEnabled()
             if btn and btn.SetAlpha then btn:SetAlpha(off and 0.35 or 1) end
             if btn and btn.EnableMouse then btn:EnableMouse(true) end
+            if btn and btn.SetMotionScriptsWhileDisabled then pcall(btn.SetMotionScriptsWhileDisabled, btn, true) end
             if btn and btn.SetEnabled then pcall(btn.SetEnabled, btn, not off) end
         end
         if btn and btn.SetScript then
@@ -337,6 +338,10 @@ UI.SLIM_GROUPS = {
 }
 
 local function ApplyInGameSlim()
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("战斗中无法停用插件，请脱战后再试。")
+        return
+    end
     local disable = (_G.C_AddOns and _G.C_AddOns.DisableAddOn) or _G.DisableAddOn
     local getState = _G.C_AddOns and _G.C_AddOns.GetAddOnEnableState
     local existsFn = _G.C_AddOns and _G.C_AddOns.DoesAddOnExist
@@ -345,6 +350,7 @@ local function ApplyInGameSlim()
         F.Print("|cffe05263当前无法在游戏内停用插件，请退出游戏后运行瘦身脚本。|r")
         return
     end
+    local guid = _G.UnitGUID and F.PlainString(_G.UnitGUID("player"), nil) or nil
     local backup = {}
     local count = 0
     for _, name in ipairs(SLIM_LIST) do
@@ -356,7 +362,7 @@ local function ApplyInGameSlim()
         local wasEnabled = false
         if exists then
             if getState then
-                local ok, st = pcall(getState, name)
+                local ok, st = pcall(getState, name, guid)
                 if ok and type(st) == "number" and st > 0 then wasEnabled = true end
             else
                 wasEnabled = true
@@ -378,6 +384,10 @@ local function ApplyInGameSlim()
 end
 
 local function RestoreInGameSlim()
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("战斗中无法还原插件，请脱战后再试。")
+        return
+    end
     local enable = (_G.C_AddOns and _G.C_AddOns.EnableAddOn) or _G.EnableAddOn
     local saveFn = _G.C_AddOns and _G.C_AddOns.SaveAddOns
     local charBak = F.charDB and type(F.charDB.slimBackup) == "table" and #F.charDB.slimBackup > 0 and F.charDB.slimBackup or nil
@@ -428,6 +438,7 @@ local function PrintHelp(showAll)
     F.Print("常用命令（/kk help all 查看调试命令）：")
     _G.print("  /kk — 打开设置面板")
     _G.print("  /kk keys — 打开键位图")
+    _G.print("  /kk inst — 打开爆本进度追踪面板")
     _G.print("  /kk unlock — 切换界面拖动解锁")
     _G.print("  /kk doctor — 输出综合体检报告")
     _G.print("  /kk status — 查看各模块开关状态")
@@ -438,7 +449,7 @@ local function PrintHelp(showAll)
         _G.print("  /kk harvest [stop|reset] — 采集官方译名与系统设置")
         _G.print("  /kk probe — 开关聊天与标记逐帧探针")
         _G.print("  /kk markcal — 查看头顶标记 1:1 同步说明")
-        _G.print("  /kk auraskin — 只读排查小地图左侧 Buff/Debuff 圆角遮罩状态")
+        _G.print("  /kk auraskin — 只读排查小地图左侧增益与减益圆角遮罩状态")
         _G.print("  /kk selftest — 运行自动化回归自检")
         _G.print("  /kk clickcheck [kk|blizz|eui] — 只读排查隐形挡点击框体（战斗中可用）")
         _G.print("  /kk fade why — 只读排查脱战淡隐各条件读数与阻挡原因（战斗中可用）")
@@ -504,14 +515,14 @@ function UI.HandleSlash(msg)
         if gp and gp.RunNavProbe then
             gp:RunNavProbe()
         else
-            F.Print("未加载鼠标点地插旗（GroundPin）模块。")
+            F.Print("未加载鼠标点地插旗模块。")
         end
     elseif cmd == "groundpin" or cmd == "gp" then
         local gp = F.Modules.Get("groundPin")
         if gp and gp.HandleSlash then
             gp:HandleSlash(rest)
         else
-            F.Print("未加载鼠标点地插旗（GroundPin）模块。")
+            F.Print("未加载鼠标点地插旗模块。")
         end
     elseif cmd == "beam" then
         local wa = F.Modules.Get("waypointAutoTrack")
@@ -640,7 +651,7 @@ function UI.HandleSlash(msg)
         if kb and kb.ToggleBoard then kb:ToggleBoard() end
     elseif cmd == "unlock" then
         if _G.InCombatLockdown and _G.InCombatLockdown() then
-            F.Print("|cffe0a24b[kkowoUI]|r 战斗中无法切换界面自由拖动，请脱战后再试。")
+            F.Print("|cffe0a24b战斗中无法切换界面自由拖动，请脱战后再试。|r")
             return
         end
         local EUI = _G.EllesmereUI

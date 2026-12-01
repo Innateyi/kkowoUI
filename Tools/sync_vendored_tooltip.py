@@ -10,7 +10,7 @@ kkowoUI — MIT 合规 PrettyTooltip 同步器（生成 Addon\kkowoUI_Tooltip）
 设计原则：
   1. 完整保留上游 MIT LICENSE（原样复制至根目录与 Vendor/）并生成 ATTRIBUTION.md 注明来源、版本与改动清单；
   2. 跳过与无限服（16001/camelot）无关的 Retail/ 目录，保持极简纯净；
-  3. 仅在 Vendor/ 中做 5 处可自动复现的极小适配（4 处贴图路径改为动态 ns._artPath + 1 处防双开让位守卫）；
+  3. 仅在 Vendor/ 中做少量可自动复现的极小适配（见 ART_PATCHES：动态贴图路径、双开让位、CJK 排版修正、战斗隐藏与中文化补丁）；
   4. Bridge\Compat.lua 负责检测独立版 PrettyTooltip 防双钩冲突，SavedVariables 沿用 PrettyTooltipDB 零迁移损耗。
 """
 import argparse
@@ -44,27 +44,37 @@ local _G = _G
 ns._addonName = addonName
 ns._artPath = "Interface\\\\AddOns\\\\" .. addonName .. "\\\\Vendor\\\\art\\\\"
 
+local function IsSecret(v)
+    return type(_G.issecretvalue) == "function" and _G.issecretvalue(v) == true
+end
+
 local function IsStandaloneActive()
     local ca = _G.C_AddOns
     local isLoaded = (ca and ca.IsAddOnLoaded) or _G.IsAddOnLoaded
     if type(isLoaded) == "function" then
         local ok, loaded = pcall(isLoaded, "PrettyTooltip")
-        if ok and loaded == true then
+        if ok and not IsSecret(loaded) and loaded == true then
             return true
         end
     end
     local getState = (ca and ca.GetAddOnEnableState) or _G.GetAddOnEnableState
     if type(getState) == "function" then
-        local guid = _G.UnitGUID and _G.UnitGUID("player") or nil
+        local guid = nil
+        if type(_G.UnitGUID) == "function" then
+            local okG, g = pcall(_G.UnitGUID, "player")
+            if okG and not IsSecret(g) and type(g) == "string" and g ~= "" then
+                guid = g
+            end
+        end
         local ok, state
         if guid then
             ok, state = pcall(getState, "PrettyTooltip", guid)
-            if ok and type(state) == "number" and state > 0 then
+            if ok and not IsSecret(state) and type(state) == "number" and state > 0 then
                 return true
             end
         end
         ok, state = pcall(getState, "PrettyTooltip")
-        if ok and type(state) == "number" and state > 0 then
+        if ok and not IsSecret(state) and type(state) == "number" and state > 0 then
             return true
         end
     end
@@ -330,6 +340,86 @@ end''',
             end
         end))''',
     ),
+    (
+        'Panel/Layout.lua',
+        'if not ns.Locale.supported or not (TooltipDataProcessor and Enum and Enum.TooltipDataType) then',
+        'if ns._yielded or not ns.Locale.supported or not (TooltipDataProcessor and Enum and Enum.TooltipDataType) then',
+    ),
+    (
+        'Panel/Layout.lua',
+        '''    panel.host = host
+    panels[tooltip] = panel''',
+        '''    panel.host = host
+    -- 战斗中隐藏提示（kkowoUI 提示框设置）：对 PrettyTooltip 的主卡片同样生效，
+    -- 与原生 GameTooltip 的 hideInCombat 行为保持一致，而不是只隐藏原生提示。
+    if panel.HookScript then
+        panel:HookScript("OnShow", function(self)
+            local ui = ns.ui
+            if ui and ui.hideInCombat and _G.InCombatLockdown and _G.InCombatLockdown() then
+                self:Hide()
+            end
+        end)
+    end
+    panels[tooltip] = panel''',
+    ),
+    (
+        'Integration/Hooks.lua',
+        '''local function update(tooltip, data, model)
+    if not util.canModify(tooltip) or native.isParked(tooltip) then return end''',
+        '''local function update(tooltip, data, model)
+    if not util.canModify(tooltip) or native.isParked(tooltip) then return end
+    if ui.hideInCombat and _G.InCombatLockdown and _G.InCombatLockdown() then
+        restoreNative(tooltip)
+        if tooltip.Hide then pcall(tooltip.Hide, tooltip) end
+        return
+    end''',
+    ),
+    (
+        'Core/Settings.lua',
+        '    { label = "Mail", editor = "mail", restyle = "mailPanels", types = {} },',
+        '    { label = "Mailbox", editor = "mail", restyle = "mailPanels", types = {} },',
+    ),
+    (
+        'UI/Samples.lua',
+        '''    { key = "mail", label = "Mail", dataType = "mail", model = "mailModel", first = "mailTitle", noun = "mail",
+        noLookup = true, samples = { { label = "Attachments", fields = {
+            attachments = {
+                { link = "|cffffffffCooked Crab Claw|r", count = 9, icon = { item = 2682 },
+                    prices = { { left = "Vendor", right = { money = 25 } }, { left = "Auction", right = { money = 97 } } } },
+                { link = "|cff1eff00Pyrite|r", count = 5, icon = { item = 249391 },
+                    prices = { { left = "Vendor", right = { money = 100 } }, { left = "Auction", right = { money = 109 } } } },
+            }, totals = { { left = "Total: 14 items", right = { money = 1418 } } },
+        } } } },''',
+        '''    { key = "mail", label = "Mailbox", dataType = "mail", model = "mailModel", first = "mailTitle", noun = "mail",
+        noLookup = true, samples = { { label = "Attachments", fields = {
+            attachments = {
+                { link = "|cffffffff" .. L["Cooked Crab Claw"] .. "|r", count = 9, icon = { item = 2682 },
+                    prices = { { left = L["Vendor"], right = { money = 25 } }, { left = L["Auction"], right = { money = 97 } } } },
+                { link = "|cff1eff00" .. L["Pyrite"] .. "|r", count = 5, icon = { item = 249391 },
+                    prices = { { left = L["Vendor"], right = { money = 100 } }, { left = L["Auction"], right = { money = 109 } } } },
+            }, totals = { { left = L["Total: 14 items"], right = { money = 1418 } } },
+        } } } },''',
+    ),
+    (
+        'UI/Options.lua',
+        '''    page.name = "PrettyTooltip"
+    -- Created hidden, or the settings window never fires OnShow on first open.
+    page:Hide()
+    local pageTitle = page:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    pageTitle:SetPoint("TOPLEFT", 16, -16)
+    pageTitle:SetText("PrettyTooltip")''',
+        '''    page.name = L["PrettyTooltip"]
+    -- Created hidden, or the settings window never fires OnShow on first open.
+    page:Hide()
+    local pageTitle = page:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    pageTitle:SetPoint("TOPLEFT", 16, -16)
+    pageTitle:SetText(L["PrettyTooltip"])''',
+    ),
+    (
+        'UI/Commands.lua',
+        'print("PrettyTooltip: Pretty panels use frame anchors. Select Blizzard layout in the options to use Blizzard tooltips.")',
+        'print(ns.L["PrettyTooltip: Pretty panels use frame anchors. Select Blizzard layout in the options to use Blizzard tooltips."])',
+    ),
 ]
 
 
@@ -374,8 +464,8 @@ def build_toc(version, vendor_files):
     lines = [
         '## Interface: 16001',
         '## AllowLoadGameType: camelot',
-        '## Title: |cffdca77fkkowoUI|r 悬浮提示引擎 (PrettyTooltip)',
-        f'## Notes: kkowoUI 现代悬浮提示引擎（基于 MIT 开源协议整合 PrettyTooltip v{version}，保留完整原作者署名与 /ptip 样式编辑器）',
+        '## Title: |cffdca77fkkowoUI|r 悬浮提示引擎',
+        f'## Notes: kkowoUI 现代悬浮提示引擎（基于 MIT 协议整合 PrettyTooltip v{version}，保留原作者署名与 /ptip 样式编辑器）',
         '## Author: FallenShard (PrettyTooltip, MIT) & Mei (kkowoUI Integration)',
         f'## Version: {version}-kkowo',
         '## X-License: MIT',
@@ -387,14 +477,19 @@ def build_toc(version, vendor_files):
         r'Bridge\Compat.lua',
         '',
     ]
+    locale_inserted = False
     for entry in vendor_files:
         # 仅保留核心 Locale/English 与 zhCN，过滤其余 8 个外语本地化文件
         low = entry.replace('/', '\\').lower()
         if low.startswith('locale\\') and not any(k in low for k in ('locale.lua', 'english.lua', 'zhcn.lua')):
             continue
         lines.append('Vendor\\' + entry)
+        if low.startswith('locale\\zhcn.lua'):
+            lines.append(r'Bridge\TooltipLocaleZh.lua')
+            locale_inserted = True
     lines.append('')
-    lines.append(r'Bridge\TooltipLocaleZh.lua')
+    if not locale_inserted:
+        lines.append(r'Bridge\TooltipLocaleZh.lua')
     lines.append(r'Bridge\TooltipStyle.lua')
     return '\r\n'.join(lines) + '\r\n'
 
@@ -409,11 +504,12 @@ def build_attribution(version):
 - **License**: MIT License (full text preserved verbatim in [LICENSE](LICENSE) and [Vendor/LICENSE](Vendor/LICENSE))
 
 ## Minimal Integration Adaptations
-To avoid addon folder conflicts with NetEase DD while keeping upstream updates easy to merge, 7 automated adaptations in `Vendor/` are applied by `Tools/sync_vendored_tooltip.py`:
+To avoid addon folder conflicts with NetEase DD while keeping upstream updates easy to merge, {len(ART_PATCHES)} automated adaptations in `Vendor/` are applied by `Tools/sync_vendored_tooltip.py`:
 1. `Vendor/Data/Stats.lua`, `Vendor/Panel/Layout.lua`, `Vendor/Tooltips/Item.lua`, `Vendor/Tooltips/Unit.lua`: resolve `art\\` via `ns._artPath` instead of a hardcoded `Interface\\AddOns\\PrettyTooltip\\art\\` path.
-2. `Vendor/PrettyTooltip.lua`: respect `ns._yielded` set by `Bridge/Compat.lua` if a standalone `PrettyTooltip` addon is loaded or enabled.
-3. `Vendor/Panel/Layout.lua` (2 layout adjustments): CJK multi-line height floor (`GetNumLines`) and 4px column slack for inline `|T|` icons to prevent last-character wrapping.
-4. Retail-only files under upstream `Retail/` are omitted (not loaded on WoW Forever `16001/camelot`).
+2. `Vendor/PrettyTooltip.lua` and `Vendor/Panel/Layout.lua`: respect `ns._yielded` set by `Bridge/Compat.lua` if a standalone `PrettyTooltip` addon is loaded or enabled.
+3. `Vendor/Panel/Layout.lua` and `Vendor/Integration/Hooks.lua`: CJK multi-line height floor (`GetNumLines`), 4px column slack for inline `|T|` icons, idle `OnUpdate` ticker sleep, and `hideInCombat` early exit.
+4. `Vendor/Core/Settings.lua`, `Vendor/UI/Samples.lua`, `Vendor/UI/Options.lua`, `Vendor/UI/Commands.lua`: disambiguate `Mail` (armor) vs `Mailbox` (mail panel) and route hardcoded UI strings through `ns.L`.
+5. Retail-only files under upstream `Retail/` are omitted (not loaded on WoW Forever `16001/camelot`).
 """
 
 
@@ -470,7 +566,7 @@ def main():
         open(os.path.join(bridge_dst, 'Compat.lua'), 'w', encoding='utf-8', newline='\n').write(COMPAT_LUA)
         open(os.path.join(stage_dir, 'kkowoUI_Tooltip.toc'), 'w', encoding='utf-8', newline='').write(build_toc(version, vendor_files))
 
-        # 在暂存目录内应用全部 7 处极小适配：任一锚点失败时 DST_ROOT 纹丝不动（原子化）
+        # 在暂存目录内应用全部极小适配：任一锚点失败时 DST_ROOT 纹丝不动（原子化）
         for rel, old, new in ART_PATCHES:
             p = os.path.join(vendor_dst, *rel.split('/'))
             raw_b = open(p, 'rb').read()

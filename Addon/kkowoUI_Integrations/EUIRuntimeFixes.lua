@@ -38,7 +38,7 @@ local origEUISetCVar = nil
 local wrappedEUISetCVar = nil
 
 local function ShouldGuardFriendlyCVar()
-    if mod._active == false then
+    if F.Modules and F.Modules.IsBooted and F.Modules.IsBooted() and not mod._active then
         return false
     end
     local sv = _G.kkowoUIDB or _G.KkowoUIDB
@@ -522,8 +522,7 @@ end
 local function ClearStaleCDMTargetDebuffOverlays()
     if not mod._active then return end
     if not IsTargetMissingOrDead() then return end
-    local EUI = _G.EllesmereUI
-    local cdmNS = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUICooldownManager
+    local cdmNS = F.EUI and F.EUI.GetModuleNS and F.EUI.GetModuleNS("EllesmereUICooldownManager") or nil
     if type(cdmNS) ~= "table" then return end
 
     local icons = cdmNS.cdmBarIcons
@@ -573,12 +572,25 @@ local function ClearStaleCDMTargetDebuffOverlays()
 end
 mod.ClearStaleCDMTargetDebuffOverlays = ClearStaleCDMTargetDebuffOverlays
 
+local function IsViewingEUIAddon(EUI, needle)
+    if type(EUI) ~= "table" then return false end
+    for _, key in ipairs({ "_activeSection", "_activePage", "_selectedAddon", "_currentAddon", "_selectedKey" }) do
+        local v = F.PlainString(EUI[key], nil)
+        if v and v ~= "" then
+            if v:lower():find(needle, 1, true) then return true end
+            return false
+        end
+    end
+    return true
+end
+
 local cdmGlowHintHooked = setmetatable({}, { __mode = "k" })
 local function AttachCDMGreyGlowHints()
     if not mod._active then return end
     local EUI = _G.EllesmereUI
     local main = EUI and EUI._mainFrame
     if not F.SafeIsShown(main) then return end
+    if not IsViewingEUIAddon(EUI, "cooldown") then return end
     local function ScanForDesaturatedButtons(parent, depth)
         if not IsSafeFrame(parent) or depth > 6 or not parent.GetChildren then return end
         local okC, children = pcall(function() return { parent:GetChildren() } end)
@@ -602,7 +614,7 @@ local function AttachCDMGreyGlowHints()
                             if not mod._active then return end
                             if EUI and type(EUI.ShowWidgetTooltip) == "function" then
                                 pcall(EUI.ShowWidgetTooltip, self,
-                                    "该技能属于无暴雪原生高亮的目标减益/直伤法术（如术士元素诅咒），EUI 条发光不支持编辑。\n建议在 /kk → 战斗 HUD → 武器特效 中启用「目标关键减益」精准追踪，怪物死亡自动 0 秒清零。")
+                                    "该技能属于无暴雪原生高亮的目标减益/直伤法术（如术士元素诅咒），EUI 条发光不支持编辑。\n建议在 /kk → 职业专属 → 武器特效 中启用「目标关键减益」追踪，怪物死亡自动清零。")
                             end
                         end)
                         ch:HookScript("OnLeave", function()
@@ -798,9 +810,11 @@ local function InstallWorldMapZoomInterceptor(sc)
     local rec = wmZoomWrapped[sc]
     if rec and cur == rec.wrapper then return true end
     local orig = (rec and rec.orig) or cur
+    local myRec = { inner = cur, orig = orig }
     local wrapper
     wrapper = function(self, ...)
-        if self ~= sc then return cur(self, ...) end
+        -- 仅当前最新一层包装器执行接管，避免多层重包重复还原
+        if self ~= sc or wmZoomWrapped[sc] ~= myRec then return cur(self, ...) end
         local wmf = _G.WorldMapFrame
         local takeover, wmMod = ShouldTakeOverOpenReset(sc, wmf)
         if not takeover then return cur(self, ...) end
@@ -821,8 +835,9 @@ local function InstallWorldMapZoomInterceptor(sc)
         end
         return r1, r2
     end
+    myRec.wrapper = wrapper
     sc.ResetZoom = wrapper
-    wmZoomWrapped[sc] = { inner = cur, wrapper = wrapper, orig = orig }
+    wmZoomWrapped[sc] = myRec
     return true
 end
 

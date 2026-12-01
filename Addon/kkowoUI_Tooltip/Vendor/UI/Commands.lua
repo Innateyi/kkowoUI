@@ -82,7 +82,7 @@ end
 local function handleCommand(message)
     local wanted = (message or ""):match("^%s*(.-)%s*$"):lower()
     if wanted == "placement" or wanted:match("^placement%s") then
-        print("PrettyTooltip: Pretty panels use frame anchors. Select Blizzard layout in the options to use Blizzard tooltips.")
+        print(ns.L["PrettyTooltip: Pretty panels use frame anchors. Select Blizzard layout in the options to use Blizzard tooltips."])
         return
     end
     -- /ptip perf [ab] [seconds] [label] and /ptip bench [refreshes] [label].

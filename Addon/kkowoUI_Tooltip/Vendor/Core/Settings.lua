@@ -354,7 +354,7 @@ ns.TOOLTIP_TYPES = {
     { label = "Herbs, Ore, Chests, and Other Objects", editor = "object", restyle = "objectPanels",
         cursor = "cursorObjects", types = { "Object" } },
     { label = "Flight Paths", restyle = "taxiPanels", types = {} },
-    { label = "Mail", editor = "mail", restyle = "mailPanels", types = {} },
+    { label = "Mailbox", editor = "mail", restyle = "mailPanels", types = {} },
     { label = "Quests", editor = "quest", restyle = "questPanels", cursor = "cursorQuests", types = { "Quest", "QuestPartyProgress" } },
     { label = "Macros", editor = "macro", restyle = "macroPanels", cursor = "cursorMacros", types = { "Macro" } },
     { label = "Currencies", cursor = "cursorCurrencies", types = { "Currency" } },

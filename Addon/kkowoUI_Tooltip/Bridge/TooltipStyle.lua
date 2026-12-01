@@ -132,12 +132,12 @@ end
 
 local function GetFontScale()
     local db = mod:GetDB()
-    return Clamp(F.PlainNumber(db.fontScale, 0.96), 0.80, 1.40)
+    return Clamp(F.PlainNumber(db.fontScale, 1.00), 0.80, 1.40)
 end
 
 local function GetCardScale()
     local db = mod:GetDB()
-    return Clamp(F.PlainNumber(db.tooltipScale, 0.92), 0.70, 1.30)
+    return Clamp(F.PlainNumber(db.tooltipScale, 0.94), 0.70, 1.30)
 end
 
 local function GetPrettyPadding()
@@ -655,13 +655,18 @@ local function SyncPrettyTooltipSettings()
                 if type(styles[k]) ~= "table" then styles[k] = {} end
                 styles[k].size = sz
             end
-        elseif type(_G.PrettyTooltipDB.styles) == "table" then
+            db.balancedSizesApplied = true
+        elseif db.balancedSizesApplied and type(_G.PrettyTooltipDB.styles) == "table" then
             local styles = _G.PrettyTooltipDB.styles
-            for k in _G.pairs(BALANCED_PRETTY_SIZES) do
-                if type(styles[k]) == "table" then
+            for k, sz in _G.pairs(BALANCED_PRETTY_SIZES) do
+                if type(styles[k]) == "table" and styles[k].size == sz then
                     styles[k].size = nil
                 end
             end
+            db.balancedSizesApplied = false
+        end
+        if type(ptNS) == "table" then
+            ptNS.settingsVersion = (ptNS.settingsVersion or 0) + 1
         end
         if type(_G.EllesmereUIDB) == "table" and _G.EllesmereUIDB.customTooltips == false then
             _G.EllesmereUIDB.customTooltips = true
@@ -669,8 +674,7 @@ local function SyncPrettyTooltipSettings()
     end
 
     -- 同步 EllesmereUIMinimap 的自定义悬浮卡缩放（控制公会/好友/日历/小地图图标提示）
-    local EUI = _G.EllesmereUI
-    local mmNS = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIMinimap
+    local mmNS = F.EUI and F.EUI.GetModuleNS("EllesmereUIMinimap")
     local mmEBS = mmNS and mmNS._internals and mmNS._internals.EBS
     local mp = mmEBS and mmEBS.db and mmEBS.db.profile and mmEBS.db.profile.minimap
     if type(mp) == "table" then
@@ -792,7 +796,7 @@ local function PolishCardFontStrings(frame, depth)
 end
 
 local function GetGlassAlpha()
-    return Clamp(F.PlainNumber(mod:GetDB().glassOpacity, 0.82), 0.50, 0.95)
+    return Clamp(F.PlainNumber(mod:GetDB().glassOpacity, 0.80), 0.50, 0.92)
 end
 
 local function UseFrostedGlass()
@@ -1108,6 +1112,14 @@ end
 
 local function FrostNativeTip(tip)
     if not IsSafeFrame(tip) or tip.IsEmbedded == true then return end
+    if tip == GameTooltip then
+        local a = tip.GetAlpha and F.PlainNumber(tip:GetAlpha(), 1) or 1
+        if a <= 0.05 then return end
+        if type(ptNS) == "table" and type(ptNS.ui) == "table" and type(ptNS.ui.shownPanel) == "function" then
+            local okP, shownP = pcall(ptNS.ui.shownPanel, tip)
+            if okP and shownP then return end
+        end
+    end
     local E = _G.EllesmereUI
     if UseAllPrettyMode() then
         F.Theme.SetFrostedGlassShown(tip, false)
@@ -1257,8 +1269,7 @@ local function IsPanelFamilyAnchor(region)
 end
 
 local function ResolveWidgetAccent(label, text)
-    local EUI = _G.EllesmereUI
-    local ufNS = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIUnitFrames
+    local ufNS = F.EUI and F.EUI.GetModuleNS("EllesmereUIUnitFrames")
     local pf = ufNS and ufNS._internals and ufNS._internals.frames and ufNS._internals.frames.pet
     local isPetHappy = (pf and pf._petHappy and label == pf._petHappy)
     local plain = F.PlainString(text, nil)
@@ -1409,8 +1420,7 @@ local function SkinFriendsTTNow(mmEBS)
 end
 
 local function HookEUIMinimapCards()
-    local EUI = _G.EllesmereUI
-    local mmNS = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIMinimap
+    local mmNS = F.EUI and F.EUI.GetModuleNS("EllesmereUIMinimap")
     local mmI = mmNS and mmNS._internals
     if not mmI then return end
 
@@ -2104,7 +2114,7 @@ local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
     end
     holder:Show()
 
-    if tip == GameTooltip then
+    if tip == GameTooltip and not HasPrettyTooltip() then
         StyleHealthBar(r, g, b)
     end
 end
@@ -2456,8 +2466,11 @@ local function ApplyHideInCombatPreference()
             end
         end
     end
-    if on and _G.InCombatLockdown and _G.InCombatLockdown() and GameTooltip and GameTooltip.Hide then
-        pcall(GameTooltip.Hide, GameTooltip)
+    if on and _G.InCombatLockdown and _G.InCombatLockdown() and GameTooltip then
+        if type(ptNS) == "table" and type(ptNS.Native) == "table" and type(ptNS.Native.restoreNative) == "function" then
+            pcall(ptNS.Native.restoreNative, GameTooltip)
+        end
+        if GameTooltip.Hide then pcall(GameTooltip.Hide, GameTooltip) end
     end
 end
 
@@ -2566,6 +2579,9 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+    if type(ptNS) == "table" and type(ptNS.ui) == "table" then
+        ptNS.ui.hideInCombat = false
+    end
     SuppressEUITooltipConflict(false)
     SetPrettyMoneyWrapper(false)
     RestoreTooltipFontObjects()
@@ -2584,19 +2600,17 @@ function mod:OnDisable()
     for _, name in ipairs(FROST_TIPS) do
         if _G[name] then F.Theme.SetFrostedGlassShown(_G[name], false) end
     end
-    if not HasPrettyTooltip() then
-        for _, name in ipairs(TARGET_TIPS) do
-            local tip = _G[name]
-            local holder = tip and tipSkins[tip]
-            if holder then holder:Hide() end
-            if tip then F.Theme.HidePrettyCardOverlay(tip) end
-            if tip and IsSafeFrame(tip) and tip.NineSlice and tip.NineSlice.SetAlpha then
-                pcall(tip.NineSlice.SetAlpha, tip.NineSlice, 1)
-            end
+    for _, name in ipairs(TARGET_TIPS) do
+        local tip = _G[name]
+        local holder = tip and tipSkins[tip]
+        if holder then holder:Hide() end
+        if tip then F.Theme.HidePrettyCardOverlay(tip) end
+        if tip and IsSafeFrame(tip) and tip.NineSlice and tip.NineSlice.SetAlpha then
+            pcall(tip.NineSlice.SetAlpha, tip.NineSlice, 1)
         end
-        if GameTooltip and GameTooltip.SetScale then
-            pcall(GameTooltip.SetScale, GameTooltip, 1.0)
-        end
+    end
+    if not HasPrettyTooltip() and GameTooltip and GameTooltip.SetScale then
+        pcall(GameTooltip.SetScale, GameTooltip, 1.0)
     end
 end
 
@@ -2722,7 +2736,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "slider",
         text = "字号倍率",
-        tooltip = "同步调节提示框文字大小（默认 0.96），重新悬停生效。",
+        tooltip = "同步调节提示框文字大小（默认 1.00），重新悬停生效。",
         min = 0.80, max = 1.40, step = 0.02,
         getValue = function() return GetFontScale() end,
         setValue = function(v)
@@ -2733,7 +2747,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     }, {
         type = "slider",
         text = "整体缩放",
-        tooltip = "调节提示框整体大小（默认 0.92，1.00 为原尺寸）。",
+        tooltip = "调节提示框整体大小（默认 0.94，1.00 为原尺寸）。",
         min = 0.70, max = 1.30, step = 0.02,
         getValue = function() return GetCardScale() end,
         setValue = function(v)
@@ -2763,6 +2777,9 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             db.glassOpacity = math_max(0.50, math_min(0.92, v))
             if type(_G.PrettyTooltipDB) == "table" then
                 _G.PrettyTooltipDB.backdropAlpha = db.glassOpacity
+            end
+            if type(ptNS) == "table" then
+                ptNS.settingsVersion = (ptNS.settingsVersion or 0) + 1
             end
             RefreshAllEUICards()
             RefreshNativeTipFrost()

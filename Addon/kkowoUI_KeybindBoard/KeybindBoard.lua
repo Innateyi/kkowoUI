@@ -22,7 +22,6 @@ local mod = F.RegisterModule("keybindBoard", {
     desc = "打开实体键盘布局拖拽绑定技能，右键解绑，战斗中自动锁定。",
     group = "motion",
     order = 45,
-    masterKey = "motionFX",
     defaults = {
         enabled = true,
         layout = "75",  -- "60" | "75" | "tkl" | "full"
@@ -46,9 +45,9 @@ end
 
 local MOD_TABS = {
     { prefix = "",            label = "常规" },
-    { prefix = "SHIFT-",      label = "SHIFT" },
-    { prefix = "CTRL-",       label = "CTRL" },
-    { prefix = "ALT-",        label = "ALT" },
+    { prefix = "SHIFT-",      label = "Shift" },
+    { prefix = "CTRL-",       label = "Ctrl" },
+    { prefix = "ALT-",        label = "Alt" },
     { prefix = "SHIFT-CTRL-", label = "S+C" },
     { prefix = "SHIFT-ALT-",  label = "S+A" },
 }
@@ -56,7 +55,7 @@ local MOD_TABS = {
 local LAYOUT_TABS = {
     { id = "60",   label = "60%" },
     { id = "75",   label = "75%" },
-    { id = "tkl",  label = "TKL" },
+    { id = "tkl",  label = "87键" },
     { id = "full", label = "全尺寸" },
 }
 
@@ -88,10 +87,10 @@ local KEY_ROWS = {
         { key = "6", label = "6", w = 1 }, { key = "7", label = "7", w = 1 },
         { key = "8", label = "8", w = 1 }, { key = "9", label = "9", w = 1 },
         { key = "0", label = "0", w = 1 }, { key = "-", label = "-", w = 1 },
-        { key = "=", label = "=", w = 1 }, { key = "BACKSPACE", label = "BS", w = 1.6 },
+        { key = "=", label = "=", w = 1 }, { key = "BACKSPACE", label = "退格", w = 1.6 },
     },
     {
-        { key = "TAB", label = "TAB", w = 1.4 }, { key = "Q", label = "Q", w = 1 },
+        { key = "TAB", label = "Tab", w = 1.4 }, { key = "Q", label = "Q", w = 1 },
         { key = "W", label = "W", w = 1 }, { key = "E", label = "E", w = 1 },
         { key = "R", label = "R", w = 1 }, { key = "T", label = "T", w = 1 },
         { key = "Y", label = "Y", w = 1 }, { key = "U", label = "U", w = 1 },
@@ -100,13 +99,13 @@ local KEY_ROWS = {
         { key = "]", label = "]", w = 1 }, { key = "\\", label = "\\", w = 1.2 },
     },
     {
-        { key = "CAPSLOCK", label = "CAPS", w = 1.7 }, { key = "A", label = "A", w = 1 },
+        { key = "CAPSLOCK", label = "大写", w = 1.7 }, { key = "A", label = "A", w = 1 },
         { key = "S", label = "S", w = 1 }, { key = "D", label = "D", w = 1 },
         { key = "F", label = "F", w = 1 }, { key = "G", label = "G", w = 1 },
         { key = "H", label = "H", w = 1 }, { key = "J", label = "J", w = 1 },
         { key = "K", label = "K", w = 1 }, { key = "L", label = "L", w = 1 },
         { key = ";", label = ";", w = 1 }, { key = "'", label = "'", w = 1 },
-        { key = "ENTER", label = "ENT", w = 1.9 },
+        { key = "ENTER", label = "回车", w = 1.9 },
     },
     {
         { key = "Z", label = "Z", w = 1, offsetX = 1.2 },
@@ -124,15 +123,61 @@ local MOUSE_KEYS = {
     { key = "BUTTON3",        label = "中键",   w = 1.4 },
     { key = "BUTTON4",        label = "侧键4",  w = 1.5 },
     { key = "BUTTON5",        label = "侧键5",  w = 1.5 },
-    { key = "SPACE",          label = "SPACE",  w = 2.6 },
+    { key = "SPACE",          label = "空格",   w = 2.6 },
+}
+
+local NAV_KEYS = {
+    { key = "INSERT",   label = "插入", col = 0, row = 0 },
+    { key = "HOME",     label = "行首", col = 1, row = 0 },
+    { key = "PAGEUP",   label = "上页", col = 2, row = 0 },
+    { key = "DELETE",   label = "删除", col = 0, row = 1 },
+    { key = "END",      label = "行尾", col = 1, row = 1 },
+    { key = "PAGEDOWN", label = "下页", col = 2, row = 1 },
+    { key = "UP",       label = "上",   col = 1, row = 2.6 },
+    { key = "LEFT",     label = "左",   col = 0, row = 3.6 },
+    { key = "DOWN",     label = "下",   col = 1, row = 3.6 },
+    { key = "RIGHT",    label = "右",   col = 2, row = 3.6 },
 }
 
 local NUMPAD_KEYS = {
-    { key = "NUMPAD7", label = "N7" }, { key = "NUMPAD8", label = "N8" }, { key = "NUMPAD9", label = "N9" },
-    { key = "NUMPAD4", label = "N4" }, { key = "NUMPAD5", label = "N5" }, { key = "NUMPAD6", label = "N6" },
-    { key = "NUMPAD1", label = "N1" }, { key = "NUMPAD2", label = "N2" }, { key = "NUMPAD3", label = "N3" },
-    { key = "NUMPAD0", label = "N0" }, { key = "NUMPADDECIMAL", label = "N." }, { key = "NUMPADPLUS", label = "N+" },
+    { key = "NUMPAD7", label = "小7" }, { key = "NUMPAD8", label = "小8" }, { key = "NUMPAD9", label = "小9" },
+    { key = "NUMPAD4", label = "小4" }, { key = "NUMPAD5", label = "小5" }, { key = "NUMPAD6", label = "小6" },
+    { key = "NUMPAD1", label = "小1" }, { key = "NUMPAD2", label = "小2" }, { key = "NUMPAD3", label = "小3" },
+    { key = "NUMPAD0", label = "小0" }, { key = "NUMPADDECIMAL", label = "小." }, { key = "NUMPADPLUS", label = "小+" },
 }
+
+local KEY_TOKEN_ZH = {
+    BACKSPACE = "退格", TAB = "Tab", CAPSLOCK = "大写锁定", ENTER = "回车", SPACE = "空格",
+    MOUSEWHEELUP = "滚轮上", MOUSEWHEELDOWN = "滚轮下",
+    BUTTON3 = "鼠标中键", BUTTON4 = "鼠标侧键4", BUTTON5 = "鼠标侧键5",
+    INSERT = "插入", HOME = "行首", PAGEUP = "上页",
+    DELETE = "删除", END = "行尾", PAGEDOWN = "下页",
+    UP = "方向上", DOWN = "方向下", LEFT = "方向左", RIGHT = "方向右",
+    NUMPAD0 = "小键盘0", NUMPAD1 = "小键盘1", NUMPAD2 = "小键盘2", NUMPAD3 = "小键盘3",
+    NUMPAD4 = "小键盘4", NUMPAD5 = "小键盘5", NUMPAD6 = "小键盘6", NUMPAD7 = "小键盘7",
+    NUMPAD8 = "小键盘8", NUMPAD9 = "小键盘9", NUMPADDECIMAL = "小键盘.", NUMPADPLUS = "小键盘+",
+}
+
+local function FormatKeyZh(fullKey)
+    if type(fullKey) ~= "string" or fullKey == "" then return "" end
+    local rest = fullKey
+    local mods = {}
+    if rest:find("SHIFT%-") then mods[#mods + 1] = "Shift"; rest = rest:gsub("SHIFT%-", "", 1) end
+    if rest:find("CTRL%-") then mods[#mods + 1] = "Ctrl"; rest = rest:gsub("CTRL%-", "", 1) end
+    if rest:find("ALT%-") then mods[#mods + 1] = "Alt"; rest = rest:gsub("ALT%-", "", 1) end
+    local base = KEY_TOKEN_ZH[rest] or rest
+    if #mods > 0 then
+        return table.concat(mods, "+") .. "+" .. base
+    end
+    return base
+end
+
+local CMD_FRIENDLY_ZH = {}
+for _, b in ipairs(BAR_SPECS) do
+    for i = 1, 12 do
+        CMD_FRIENDLY_ZH[b.cmdPrefix .. i] = b.label .. " 第 " .. tostring(i) .. " 格"
+    end
+end
 
 ----------------------------------------------------------------------
 --  动作命令 <-> 槽位/图标解析
@@ -208,7 +253,17 @@ local function ResolveBindingInfo(cmd)
 end
 
 local function GetKeyFriendlyLabel(cmd)
+    cmd = F.PlainString(cmd, nil)
     if not cmd or cmd == "" then return "未绑定" end
+    if CMD_FRIENDLY_ZH[cmd] then return CMD_FRIENDLY_ZH[cmd] end
+    local petIdx = cmd:match("^BONUSACTIONBUTTON(%d+)$")
+    if petIdx then return "宠物栏 第 " .. petIdx .. " 格" end
+    local sp = cmd:match("^SPELL (.+)$")
+    if sp then return "法术：" .. sp end
+    local mc = cmd:match("^MACRO (.+)$")
+    if mc then return "宏：" .. mc end
+    local it = cmd:match("^ITEM (.+)$")
+    if it then return "物品：" .. it end
     local gName = _G["BINDING_NAME_" .. cmd]
     if type(gName) == "string" and gName ~= "" then return gName end
     return cmd
@@ -222,7 +277,15 @@ local function HandleDropOnKey(btn)
         return
     end
     local cursorType, a1, a2, a3
-    if _G.GetCursorInfo then cursorType, a1, a2, a3 = _G.GetCursorInfo() end
+    if _G.GetCursorInfo then
+        local okC, ct, p1, p2, p3 = pcall(_G.GetCursorInfo)
+        if okC then
+            cursorType = F.PlainString(ct, nil)
+            a1 = (not F.IsSecret(p1)) and p1 or nil
+            a2 = (not F.IsSecret(p2)) and p2 or nil
+            a3 = (not F.IsSecret(p3)) and p3 or nil
+        end
+    end
     if not cursorType then return end
 
     local fullKey = currentModPrefix .. btn._baseKey
@@ -252,7 +315,11 @@ local function HandleDropOnKey(btn)
             bound = (ok and res ~= false)
         end
     elseif cursorType == "macro" then
-        local mName = _G.GetMacroInfo and select(1, _G.GetMacroInfo(a1)) or nil
+        local mName
+        if _G.GetMacroInfo and a1 then
+            local okM, nm = pcall(_G.GetMacroInfo, a1)
+            if okM then mName = F.PlainString(nm, nil) end
+        end
         if mName and _G.SetBindingMacro then
             local ok, res = pcall(_G.SetBindingMacro, fullKey, mName)
             bound = (ok and res ~= false)
@@ -285,7 +352,7 @@ local function HandleDropOnKey(btn)
         if _G.ClearCursor then pcall(_G.ClearCursor) end
         SaveCurrentBindings()
         RefreshAllKeys()
-        F.Print("已绑定按键 |cff52d669" .. fullKey .. "|r。")
+        F.Print("已绑定按键 |cff52d669" .. FormatKeyZh(fullKey) .. "|r。")
     end
 end
 
@@ -297,7 +364,7 @@ local function BindSlotToKey(slotCmd, btn)
         if ok and res ~= false then
             SaveCurrentBindings()
             RefreshAllKeys()
-            F.Print("已将 |cff52d669" .. fullKey .. "|r 绑定至动作槽 " .. tostring(slotCmd) .. "。")
+            F.Print("已将 |cff52d669" .. FormatKeyZh(fullKey) .. "|r 绑定至" .. GetKeyFriendlyLabel(slotCmd) .. "。")
         end
     end
 end
@@ -375,12 +442,17 @@ local function CreateKeyButton(parent, baseKey, label, w, h)
                 if ok and res ~= false then
                     SaveCurrentBindings()
                     RefreshAllKeys()
-                    F.Print("已解绑按键 |cffe05263" .. fullKey .. "|r。")
+                    F.Print("已解绑按键 |cffe05263" .. FormatKeyZh(fullKey) .. "|r。")
                 end
             end
             return
         end
-        if _G.GetCursorInfo and _G.GetCursorInfo() then
+        local hasCursor = false
+        if _G.GetCursorInfo then
+            local okC, ct = pcall(_G.GetCursorInfo)
+            hasCursor = okC and type(ct) ~= "nil"
+        end
+        if hasCursor then
             HandleDropOnKey(self)
         elseif pendingSlotCmd then
             local cmd = pendingSlotCmd
@@ -392,7 +464,12 @@ local function CreateKeyButton(parent, baseKey, label, w, h)
     b:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
         local fullKey = currentModPrefix .. self._baseKey
-        local cmd = _G.GetBindingAction and _G.GetBindingAction(fullKey, true) or nil
+        local fullKeyZh = FormatKeyZh(fullKey)
+        local cmd = nil
+        if _G.GetBindingAction then
+            local okA, rawA = pcall(_G.GetBindingAction, fullKey, true)
+            if okA then cmd = F.PlainString(rawA, nil) end
+        end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 6, 0)
         if cmd and cmd ~= "" then
             local _, kind, target = ResolveBindingInfo(cmd)
@@ -405,11 +482,11 @@ local function CreateKeyButton(parent, baseKey, label, w, h)
             else
                 GameTooltip:SetText(GetKeyFriendlyLabel(cmd), 1, 1, 1)
             end
-            GameTooltip:AddDoubleLine("按键", fullKey, 0.65, 0.70, 0.78, 0.32, 0.84, 0.41)
-            GameTooltip:AddDoubleLine("当前命令", cmd, 0.65, 0.70, 0.78, 0.88, 0.90, 0.95)
+            GameTooltip:AddDoubleLine("按键", fullKeyZh, 0.65, 0.70, 0.78, 0.32, 0.84, 0.41)
+            GameTooltip:AddDoubleLine("当前绑定", GetKeyFriendlyLabel(cmd), 0.65, 0.70, 0.78, 0.88, 0.90, 0.95)
             GameTooltip:AddLine("拖入法术/宏/物品覆盖 · 右键一键解绑", 0.56, 0.62, 0.70)
         else
-            GameTooltip:SetText("按键：" .. fullKey, 1, 1, 1)
+            GameTooltip:SetText("按键：" .. fullKeyZh, 1, 1, 1)
             GameTooltip:AddLine("当前未绑定", 0.62, 0.66, 0.72)
             GameTooltip:AddLine("直接从法术书、宏或下方动作条拖放至此完成绑键", 0.32, 0.84, 0.41)
         end
@@ -482,9 +559,17 @@ local function RebuildKeyboardGrid()
         mx = mx + bw + gap
     end
 
-    -- 全尺寸显示右侧小键盘
+    -- 87键与全尺寸显示编辑/方向键区；全尺寸额外显示右侧小键盘
+    local rightBaseX = 14.8 * (unit + gap) + 10
+    if layout == "tkl" or layout == "full" then
+        for _, spec in ipairs(NAV_KEYS) do
+            local b = Acquire(spec.key, spec.label, unit, unit)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", boardFrame._keyArea, "TOPLEFT", rightBaseX + spec.col * (unit + gap), -(38 + spec.row * (unit + gap)))
+        end
+    end
     if layout == "full" then
-        local npX = 14.8 * (unit + gap) + 10
+        local npX = rightBaseX + 3 * (unit + gap) + 12
         local npY = 38
         for idx, spec in ipairs(NUMPAD_KEYS) do
             local col = (idx - 1) % 3
@@ -493,11 +578,13 @@ local function RebuildKeyboardGrid()
             b:ClearAllPoints()
             b:SetPoint("TOPLEFT", boardFrame._keyArea, "TOPLEFT", npX + col * (unit + gap), -(npY + row * (unit + gap)))
         end
-        boardFrame:SetSize(884, 450)
+        boardFrame:SetSize(1034, 468)
+    elseif layout == "tkl" then
+        boardFrame:SetSize(884, 468)
     elseif layout == "60" then
-        boardFrame:SetSize(716, 412)
+        boardFrame:SetSize(716, 430)
     else
-        boardFrame:SetSize(716, 450)
+        boardFrame:SetSize(716, 468)
     end
 end
 
@@ -506,6 +593,11 @@ RefreshAllKeys = function()
     local ar, ag, ab = F.Theme.GetAccent()
     local locked = IsCombatLocked()
     if combatBanner then combatBanner:SetShown(locked) end
+    if boardFrame._keyArea then
+        boardFrame._keyArea:ClearAllPoints()
+        boardFrame._keyArea:SetPoint("TOPLEFT", boardFrame, "TOPLEFT", 18, locked and -90 or -72)
+        boardFrame._keyArea:SetPoint("BOTTOMRIGHT", boardFrame, "BOTTOMRIGHT", -18, 92)
+    end
 
     for _, t in ipairs(modTabButtons) do StylePillBtn(t, t._prefix == currentModPrefix) end
     local curLayout = mod:GetDB().layout or "75"
@@ -734,14 +826,19 @@ local function BuildBoard()
 
         sb:SetScript("OnClick", function(self)
             if IsCombatLocked() then return end
-            if _G.GetCursorInfo and _G.GetCursorInfo() and _G.PlaceAction and self._slot then
+            local hasCursor = false
+            if _G.GetCursorInfo then
+                local okC, ct = pcall(_G.GetCursorInfo)
+                hasCursor = okC and type(ct) ~= "nil"
+            end
+            if hasCursor and _G.PlaceAction and self._slot then
                 pcall(_G.PlaceAction, self._slot)
                 RefreshAllKeys()
                 return
             end
             pendingSlotCmd = (pendingSlotCmd == self._cmd) and nil or self._cmd
             if pendingSlotCmd then
-                F.Print("已选中槽位 " .. tostring(pendingSlotCmd) .. "：请点击上方键盘任意键完成绑定。")
+                F.Print("已选中" .. GetKeyFriendlyLabel(pendingSlotCmd) .. "：请点击上方键盘任意键完成绑定。")
             end
             RefreshAllKeys()
         end)
@@ -755,11 +852,16 @@ local function BuildBoard()
         sb:SetScript("OnEnter", function(self)
             if not (GameTooltip and self._slot) then return end
             GameTooltip:SetOwner(self, "ANCHOR_TOP", 0, 4)
-            if _G.HasAction and _G.HasAction(self._slot) and GameTooltip.SetAction then
+            local hasAct = false
+            if _G.HasAction then
+                local okH, h = pcall(_G.HasAction, self._slot)
+                hasAct = okH and not F.IsSecret(h) and h == true
+            end
+            if hasAct and GameTooltip.SetAction then
                 pcall(GameTooltip.SetAction, GameTooltip, self._slot)
                 GameTooltip:AddLine(" ")
             else
-                GameTooltip:SetText("动作条槽位 #" .. tostring(self._slot), 1, 1, 1)
+                GameTooltip:SetText(GetKeyFriendlyLabel(self._cmd), 1, 1, 1)
             end
             GameTooltip:AddLine("左键选中后点上方键盘绑键 · 也可直接拖入技能", 0.32, 0.84, 0.41)
             GameTooltip:Show()
@@ -852,7 +954,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         values = {
             ["60"]   = "60% 紧凑布局",
             ["75"]   = "75% 含功能区（推荐）",
-            ["tkl"]  = "TKL 标准无小键盘",
+            ["tkl"]  = "87键标准无小键盘",
             ["full"] = "全尺寸含数字小键盘",
         },
         order = { "60", "75", "tkl", "full" },

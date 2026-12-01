@@ -386,7 +386,7 @@ do
     local MODE_ORDER = { "city_hide", "always_hide", "instance_only", "keep" }
     local MODE_LABELS = {
         city_hide     = "主城/休整区自动隐藏",
-        always_hide   = "全局彻底隐藏友方 ID",
+        always_hide   = "全局隐藏友方名字",
         instance_only = "仅副本内显示（主城+野外隐藏）",
         keep          = "不干预（交由游戏与 EUI）",
     }
@@ -412,6 +412,7 @@ do
             target = MODE_ORDER[(idx % #MODE_ORDER) + 1]
         end
         db.friendlyMode = target
+        db.userFriendly = nil
         ClearManualOverrides()
         ApplyAll()
         F.Print("友方玩家名字策略已切换为：|cff5fd3a6" .. (MODE_LABELS[target] or target) .. "|r")
@@ -447,23 +448,27 @@ do
             end
             local db = npMod:GetDB()
 
-            -- 玩家手动改友方名字/姓名板：永久记住，任何切图/快照/EUI 写回都不能覆盖。
-            if IsFriendlyChoiceCVar(cvar) and written ~= nil then
-                RememberFriendlyChoice(db, cvar, written)
-                for _, k in ipairs(AliasesFor(cvar)) do
-                    manualOverrides[k] = (written == "1") or nil
-                end
-                if written == "1" and (db.friendlyMode or "city_hide") ~= "keep" and lastShouldHide then
-                    F.PrintOnce("np_manual_override",
-                        "已保留你手动开启的友方姓名/姓名板设置（本次已暂停主城自动隐藏）。如需永久交由游戏设置管理，请在 /kk → 姓名板与主城减卡优化 选「不干预」，或输入 /kk friendly keep。")
-                end
-                return
-            end
-
             local settingsOpen = F.SafeIsShown(_G.SettingsPanel)
             local euiOpen = F.SafeIsShown(_G.EllesmereUI and _G.EllesmereUI._mainFrame)
             local now = _G.GetTime and _G.GetTime() or 0
             local inGuardWindow = (now <= euiGuardUntil) or euiOpen
+
+            -- 玩家手动改友方名字/姓名板：永久记住；但切图/登录保护窗内 EUI 自动写回 "1" 不记为玩家偏好
+            if IsFriendlyChoiceCVar(cvar) and written ~= nil then
+                if written == "0" or settingsOpen or not inGuardWindow then
+                    RememberFriendlyChoice(db, cvar, written)
+                    for _, k in ipairs(AliasesFor(cvar)) do
+                        manualOverrides[k] = (written == "1") or nil
+                    end
+                    if written == "1" and (db.friendlyMode or "city_hide") ~= "keep" and lastShouldHide then
+                        F.PrintOnce("np_manual_override",
+                            "已保留你手动开启的友方姓名/姓名板设置（本次已暂停主城自动隐藏）。如需永久交由游戏设置管理，请在 /kk → 主城姓名板减卡 选「不干预」，或输入 /kk friendly keep。")
+                    end
+                elseif not manualOverrides[cvar] then
+                    QueueApply()
+                end
+                return
+            end
 
             if settingsOpen or not inGuardWindow then
                 if written ~= nil then
@@ -509,12 +514,12 @@ do
             values = {
                 city_hide     = "主城/休整区自动隐藏（推荐）",
                 instance_only = "仅副本内显示（主城+野外隐藏）",
-                always_hide   = "全局彻底隐藏友方 ID",
+                always_hide   = "全局隐藏友方名字",
                 keep          = "不干预（交由游戏与 EUI）",
             },
             order = { "city_hide", "instance_only", "always_hide", "keep" },
             getValue = function() return db.friendlyMode or "city_hide" end,
-            setValue = function(v) db.friendlyMode = v; ClearManualOverrides(); ApplyAll() end,
+            setValue = function(v) db.friendlyMode = v; db.userFriendly = nil; ClearManualOverrides(); ApplyAll() end,
         })
         y = y - h
 
@@ -536,7 +541,8 @@ do
         _, h = W:DualRow(parent, y, {
             type = "toggle",
             text = "全局藏头衔",
-            tooltip = "在野外与副本也隐藏公会和头衔，需先开启隐藏公会与头衔。",
+            tooltip = "在野外与副本也隐藏公会和头衔，需先开启藏公会头衔。",
+            disabled = function() return db.hideGuildTitle == false end,
             getValue = function() return db.guildTitleAlways == true end,
             setValue = function(v) db.guildTitleAlways = v == true; ClearManualOverrides(); ApplyAll() end,
         }, blank)

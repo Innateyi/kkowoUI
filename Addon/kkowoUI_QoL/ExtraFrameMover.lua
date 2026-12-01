@@ -54,9 +54,21 @@ local function StopAllDrags(savePos)
         local fr = _G[spec.name]
         if fr and draggingFrame[fr] then
             draggingFrame[fr] = nil
-            if IsSafeFrame(fr) and not inCombat then
-                if fr.StopMovingOrSizing then pcall(fr.StopMovingOrSizing, fr) end
-                if savePos and SaveFramePosition then SaveFramePosition(fr, spec.name) end
+            if IsSafeFrame(fr) then
+                if not inCombat then
+                    if fr.StopMovingOrSizing then pcall(fr.StopMovingOrSizing, fr) end
+                    if savePos and SaveFramePosition then SaveFramePosition(fr, spec.name) end
+                else
+                    local targetFrame = fr
+                    local keyName = spec.name
+                    local wantSave = savePos
+                    F.RunOutOfCombat("kkowoUI_EFM_StopDrag_" .. keyName, function()
+                        if IsSafeFrame(targetFrame) and targetFrame.StopMovingOrSizing then
+                            pcall(targetFrame.StopMovingOrSizing, targetFrame)
+                            if wantSave and SaveFramePosition then SaveFramePosition(targetFrame, keyName) end
+                        end
+                    end)
+                end
             end
         end
     end
@@ -118,7 +130,7 @@ local function HookOneFrame(spec)
     hookedFrames[frame] = true
 
     F.RunOutOfCombat("kkowoUI_EFM_" .. key, function()
-        if not IsSafeFrame(frame) then return end
+        if not (mod._active and IsSafeFrame(frame)) then return end
         pcall(frame.SetMovable, frame, true)
         pcall(frame.SetClampedToScreen, frame, true)
         pcall(frame.EnableMouse, frame, true)
@@ -128,6 +140,7 @@ local function HookOneFrame(spec)
 
     frame:HookScript("OnDragStart", function(self)
         if not (mod._active and IsSafeFrame(self)) then return end
+        if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
         if InCombatLockdown and InCombatLockdown() then return end
         local euiDB = _G.EllesmereUIDB
         local noShift = type(euiDB) == "table" and euiDB.shifterNoShift == true
@@ -139,7 +152,17 @@ local function HookOneFrame(spec)
     frame:HookScript("OnDragStop", function(self)
         if not draggingFrame[self] then return end
         draggingFrame[self] = nil
-        if not IsSafeFrame(self) or (InCombatLockdown and InCombatLockdown()) then return end
+        if not IsSafeFrame(self) then return end
+        if InCombatLockdown and InCombatLockdown() then
+            local target = self
+            F.RunOutOfCombat("kkowoUI_EFM_StopDrag_" .. key, function()
+                if IsSafeFrame(target) and target.StopMovingOrSizing then
+                    pcall(target.StopMovingOrSizing, target)
+                    SaveFramePosition(target, key)
+                end
+            end)
+            return
+        end
         pcall(self.StopMovingOrSizing, self)
         SaveFramePosition(self, key)
     end)
@@ -171,7 +194,7 @@ local function HookOneFrame(spec)
     frame:HookScript("OnShow", function(self)
         ApplySavedState(self, key)
         C_Timer.After(0, function()
-            if IsSafeFrame(self) and self.IsShown and self:IsShown() then
+            if mod._active and IsSafeFrame(self) and F.SafeIsShown(self) then
                 ApplySavedState(self, key)
             end
         end)
@@ -214,7 +237,9 @@ function mod:OnEnable()
         ApplySavedState(_G.TradeFrame, "TradeFrame")
     end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
-        C_Timer.After(0.5, HookAll)
+        C_Timer.After(0.5, function()
+            if mod._active then HookAll() end
+        end)
     end)
     self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
         StopAllDrags(true)
@@ -234,7 +259,7 @@ function mod:OnDisable()
     end)
 end
 
-function mod:BuildOptions(W, parent, y, enableSlot)
+function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
     _, h = W:DualRow(parent, y, enableSlot, {
