@@ -96,6 +96,11 @@ function mod:OnEnable()
     HookTrainerFrameIfReady()
     if MC.SkinModernPopups then pcall(MC.SkinModernPopups) end
     RefreshAllModernHUD()
+    -- RollBars 已退役：EUI 掷点列表默认关闭，首次登录把它接上（之后按面板开关走）
+    if MC.SeedEUILootRolls then pcall(MC.SeedEUILootRolls) end
+    C_Timer.After(2, function()
+        if mod._active and MC.SeedEUILootRolls then pcall(MC.SeedEUILootRolls) end
+    end)
     self:RegisterEvent("TRAINER_SHOW", function()
         HookTrainerFrameIfReady()
         BeginTrainerOpenSession(true)
@@ -120,6 +125,8 @@ function mod:OnEnable()
             end
         elseif addonName == "Blizzard_CombatText" then
             HookCombatTextSizing()
+        elseif addonName == "EllesmereUIQoL" then
+            if MC.SeedEUILootRolls then pcall(MC.SeedEUILootRolls) end
         elseif addonName == "Blizzard_AuctionHouseUI" then
             windowPolish.HookAuctionHouse()
         elseif addonName == "Blizzard_MailFrame" then
@@ -193,6 +200,7 @@ function mod:OnEnable()
         pcall(cdmPosGuard.Install)
         pcall(cdmPosGuard.VerifyAll)
         RefreshAllModernHUD()
+        if MC.SeedEUILootRolls then pcall(MC.SeedEUILootRolls) end
         ScheduleBootRefresh(true)
         -- 冲突诊断弹窗只在登录/重载时检查一次，过传送门、副本读条不再重复弹出
         if isInitialLogin or isReloadingUi then
@@ -396,6 +404,29 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
             setValue = function(v)
                 db.skinPopups = v == true
                 if MC.SkinModernPopups then pcall(MC.SkinModernPopups) end
+            end,
+        }, blank)
+        y = y - h
+
+        _, h = W:DualRow(parent, y, {
+            type = "toggle",
+            text = "掷点条（EUI）",
+            tooltip = "位置在 EUI 解锁的「Loot Rolls」；关闭需重载才回暴雪弹窗。",
+            getValue = function()
+                if F.IsAddOnLoaded("EllesmereUIQoL") and MC.EUILootRollsAvailable and MC.EUILootRollsAvailable() then
+                    return MC.EUILootRollsEnabled()
+                end
+                return db.euiLootRolls ~= false
+            end,
+            setValue = function(v)
+                db.euiLootRolls = v == true
+                if not MC.SyncEUILootRolls then return end
+                local ok = MC.SyncEUILootRolls(v == true)
+                if not ok then
+                    F.Print("未找到 EUI 掷点列表，请确认已启用 EllesmereUI QoL。")
+                elseif v ~= true then
+                    F.Print("已关闭 EUI 掷点条；重载界面后恢复暴雪掷点弹窗。")
+                end
             end,
         }, blank)
         y = y - h

@@ -1659,6 +1659,82 @@ local euiLootLRApplyHooked = false
 local euiLootLRStyleHooked = false
 local euiLootLRSamplesHooked = false
 
+-- EUI 的掷点列表默认关闭（EllesmereUIQoL defaults: lootRolls.enabled = false）。
+-- 关闭时既没有 EUI 外观（掷点退回暴雪原生弹窗），它的解锁元素 EUI_LootRolls 也会因
+-- isHidden = not InUse() 从 EUI 解锁模式里整块消失，用户既看不到也拖不动。
+-- RollBars 退役后由这里把 EUI 列表接上：只在首次迁移写一次，之后完全尊重面板开关。
+local function EUILootRollsProfile()
+    local EUI = _G.EllesmereUI
+    local api = type(EUI) == "table" and EUI._LootRolls or nil
+    if type(api) == "table" and type(api.Cfg) == "function" then
+        local ok, prof = pcall(api.Cfg)
+        if ok and type(prof) == "table" then return prof, api end
+    end
+    local edb = _G.EllesmereUIDB
+    if type(edb) ~= "table" then return nil, api end
+    local profName = (F.PlainString(edb.activeProfile, nil)) or "Default"
+    local profData = type(edb.profiles) == "table" and edb.profiles[profName] or nil
+    local addons = type(profData) == "table" and profData.addons or nil
+    local qol = type(addons) == "table" and addons.EllesmereUIQoL or nil
+    local lr = type(qol) == "table" and qol.lootRolls or nil
+    if type(lr) ~= "table" then return nil, api end
+    return lr, api
+end
+
+function MC.EUILootRollsAvailable()
+    local prof = EUILootRollsProfile()
+    return prof ~= nil
+end
+
+function MC.EUILootRollsEnabled()
+    local prof = EUILootRollsProfile()
+    return prof ~= nil and prof.enabled == true
+end
+
+-- EUI 掷点列表是否真正接管（enabled 只是存档；InUse 还要求暴雪弹窗路由已关闭且不是手柄界面）
+function MC.EUILootRollsInUse()
+    local _, api = EUILootRollsProfile()
+    if type(api) == "table" and type(api.InUse) == "function" then
+        local ok, v = pcall(api.InUse)
+        if ok and not F.IsSecret(v) then return v == true end
+    end
+    return nil
+end
+
+function MC.SyncEUILootRolls(want)
+    local db = mod:GetDB()
+    if want == nil then want = db.euiLootRolls ~= false end
+    local prof, api = EUILootRollsProfile()
+    if not prof then return false, "unavailable" end
+    if (prof.enabled == true) == (want == true) then return true, "unchanged" end
+    prof.enabled = want == true
+    local applied = false
+    if type(api) == "table" and type(api.Apply) == "function" then
+        applied = pcall(api.Apply)
+    end
+    if not applied and type(_G._EUI_LootRolls_Apply) == "function" then
+        pcall(_G._EUI_LootRolls_Apply)
+    end
+    return true, want and "enabled" or "disabled"
+end
+
+-- 一次性迁移：只补第一次（euiLootRollsSeeded 为空）。用户之后在面板里关掉，
+-- 再次登录不会被强行打开，避免与 EUI 自己的设置互相拉扯。
+function MC.SeedEUILootRolls()
+    local db = mod:GetDB()
+    if db.euiLootRollsSeeded == true then return end
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.RunOutOfCombat("euiLootRollsSeed", function() MC.SeedEUILootRolls() end)
+        return
+    end
+    if not F.IsAddOnLoaded("EllesmereUIQoL") then return end
+    if not MC.EUILootRollsAvailable() then return end
+    db.euiLootRollsSeeded = true
+    if db.euiLootRolls ~= false then
+        MC.SyncEUILootRolls(true)
+    end
+end
+
 local function SkinOneEUILootRow(row, active)
     if not row or F.IsForbiddenFrame(row) then return end
     local ST = F.StyleTokens

@@ -3522,6 +3522,75 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-46：受限框体 ESC 注册的 IsShown 守卫', test_46_forbidden_frame_escape_close)
 
+    # 47. EUI 掷点列表默认关闭：RollBars 退役后首次登录必须自动接上，
+    #     否则掷点退回暴雪原生弹窗，EUI 解锁里的 Loot Rolls 移动框也会因 isHidden 整块消失。
+    def test_47_eui_lootrolls_seed_and_mover():
+        pre = r'''
+            _G.EllesmereUIDB = {
+                activeProfile = "Default",
+                profiles = { Default = { addons = { EllesmereUIQoL = { lootRolls = { enabled = false } } } } },
+            }
+            _G.EUI_LootRollsApplyCalls = 0
+            _G.EllesmereUI = _G.EllesmereUI or {}
+            _G.EllesmereUI._LootRolls = {
+                Get = function(k) return _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls[k] end,
+                Cfg = function() return _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls end,
+                Apply = function() _G.EUI_LootRollsApplyCalls = _G.EUI_LootRollsApplyCalls + 1 end,
+                InUse = function() return _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls.enabled == true end,
+            }
+        '''
+        lua, mock, _ = boot_full(pre_sv_lua=pre, extra_addons=['EllesmereUIQoL'])
+        res = lua.eval(r'''(function()
+            local lr = _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls
+            local mc = kkowoUI.Modules.Get("modernChrome")
+            local db = mc:GetDB()
+            local seeded = db.euiLootRollsSeeded == true
+            local onAfterSeed = lr.enabled == true
+            local applyAfterSeed = _G.EUI_LootRollsApplyCalls
+            local inUse = _G.EllesmereUI._LootRolls.InUse()
+            -- 面板关闭：写存档 + Apply，之后登录迁移不得再强行打开
+            local okOff, stateOff = kkowoUI._MC.SyncEUILootRolls(false)
+            db.euiLootRolls = false
+            local offEnabled = lr.enabled == false
+            kkowoUI._MC.SeedEUILootRolls()
+            local stillOff = lr.enabled == false
+            -- 面板重新打开：立即恢复
+            local okOn, stateOn = kkowoUI._MC.SyncEUILootRolls(true)
+            local onAgain = lr.enabled == true
+            local polluted = (_G.EllesmereUIDB.profile ~= nil)
+            return { seeded = seeded, onAfterSeed = onAfterSeed, applyAfterSeed = applyAfterSeed,
+                     inUse = inUse, okOff = okOff, stateOff = stateOff, offEnabled = offEnabled,
+                     stillOff = stillOff, okOn = okOn, stateOn = stateOn, onAgain = onAgain,
+                     polluted = polluted }
+        end)()''')
+        assert res['seeded'] is True and res['onAfterSeed'] is True, f'首登未自动接上 EUI 掷点列表: {dict(res)}'
+        assert res['applyAfterSeed'] >= 1, f'接上后未调用 EUI Apply: {dict(res)}'
+        assert res['inUse'] is True, f'EUI InUse 未成立，解锁模式不会出现 Loot Rolls 移动框: {dict(res)}'
+        assert res['offEnabled'] is True and res['stillOff'] is True, f'关闭后仍被登录迁移强开: {dict(res)}'
+        assert res['onAgain'] is True, f'面板重新打开未生效: {dict(res)}'
+        assert res['polluted'] is False, '写入了不存在的 EllesmereUIDB.profile 垃圾层级'
+
+        # EUI QoL 未启用时不得凭空改存档（不把开关写到别的插件身上）
+        lua2, mock2, _ = boot_full(pre_sv_lua=pre)
+        mock2.SetAddonLoaded('EllesmereUIQoL', False)
+        res2 = lua2.eval(r'''(function()
+            local lr = _G.EllesmereUIDB.profiles.Default.addons.EllesmereUIQoL.lootRolls
+            local db = kkowoUI.Modules.Get("modernChrome"):GetDB()
+            -- 清掉登录时的结果，模拟「QoL 未启用 + 首次迁移」
+            lr.enabled = false
+            db.euiLootRollsSeeded = false
+            db.euiLootRolls = true
+            _G.EUI_LootRollsApplyCalls = 0
+            kkowoUI._MC.SeedEUILootRolls()
+            return { enabled = lr.enabled, seeded = db.euiLootRollsSeeded == true,
+                     apply = _G.EUI_LootRollsApplyCalls }
+        end)()''')
+        assert res2['enabled'] is False and res2['seeded'] is False and res2['apply'] == 0, \
+            f'EUI QoL 未启用仍改存档: {dict(res2)}'
+        return 'EUI 掷点条首登接管 / 解锁移动框条件 / 关闭不被强开 / 面板复开 / QoL 未启用零写入 全部通过'
+
+    check('审计回归-47：EUI 掷点条首登接管与解锁移动框', test_47_eui_lootrolls_seed_and_mover)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

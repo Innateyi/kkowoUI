@@ -141,6 +141,16 @@ local function EUILootRollsEnabled()
     return type(lr) == "table" and lr.enabled == true
 end
 
+-- enabled 只是存档；EUI 还要真的关掉暴雪弹窗路由并避开手柄界面才算接管（InUse）
+local function EUILootRollsInUse()
+    local api = EUILootRollsApi()
+    if api and type(api.InUse) == "function" then
+        local ok, v = pcall(api.InUse)
+        if ok and (not F.IsSecret(v)) then return v == true end
+    end
+    return nil
+end
+
 local function CollectHealthReport()
     local patches = F.CheckPatches and F.CheckPatches() or {}
     local missingPatches = {}
@@ -193,8 +203,12 @@ local function CollectHealthReport()
         if edb.merchantBulkBuy ~= true then
             configWarnings[#configWarnings + 1] = "EUI 商人批量购买未开启"
         end
-        if F.IsAddOnLoaded("EllesmereUIQoL") and not EUILootRollsEnabled() then
-            configWarnings[#configWarnings + 1] = "EUI 掷点条未开启（RollBars 已移除，掷点将回退暴雪弹窗）"
+        if F.IsAddOnLoaded("EllesmereUIQoL") then
+            if not EUILootRollsEnabled() then
+                configWarnings[#configWarnings + 1] = "EUI 掷点条未开启（掷点会回退暴雪弹窗，EUI 解锁里也看不到 Loot Rolls 移动框）"
+            elseif EUILootRollsInUse() == false then
+                configWarnings[#configWarnings + 1] = "EUI 掷点条已开启但未接管（手柄界面样式或客户端弹窗路由不可用）"
+            end
         end
     end
     local pdb = _G.PolestarDB
@@ -317,13 +331,30 @@ local function AlignRecommendedSettings()
         end
         if F.IsAddOnLoaded("EllesmereUIQoL") then
             -- RollBars 已移除，掷点美化完全交给 EUI lootRolls；关闭时会退回暴雪弹窗。
-            -- 只在真实存档表可解析时改写，绝不凭空创建 EllesmereUIDB.profile 这类垃圾层级。
-            local lrProf = EUILootRollsProfile()
-            if type(lrProf) == "table" and lrProf.enabled ~= true then
-                lrProf.enabled = true
+            -- 优先走 ModernChrome 的统一接管（同时刷新 kkowoUI 面板开关），
+            -- 再回退到真实存档表，绝不凭空创建 EllesmereUIDB.profile 这类垃圾层级。
+            local mc = F._MC
+            local synced = false
+            if mc and type(mc.SyncEUILootRolls) == "function" then
+                local ok, state = mc.SyncEUILootRolls(true)
+                synced = ok == true and state == "enabled"
+            end
+            if synced then
                 changed = changed + 1
-                local applyRolls = _G._EUI_LootRolls_Apply
-                if type(applyRolls) == "function" then pcall(applyRolls) end
+            else
+                local lrProf = EUILootRollsProfile()
+                if type(lrProf) == "table" and lrProf.enabled ~= true then
+                    lrProf.enabled = true
+                    changed = changed + 1
+                    local applyRolls = _G._EUI_LootRolls_Apply
+                    if type(applyRolls) == "function" then pcall(applyRolls) end
+                end
+            end
+            local mcMod = F.Modules and F.Modules.Get and F.Modules.Get("modernChrome")
+            if mcMod then
+                local mdb = mcMod:GetDB()
+                if mdb.euiLootRolls ~= true then mdb.euiLootRolls = true end
+                mdb.euiLootRollsSeeded = true
             end
         end
     end
