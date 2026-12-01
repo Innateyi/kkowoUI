@@ -155,23 +155,88 @@ local function SyncPolestarMobMarkers(wantOn)
     end
 end
 
+local QUEST_OBJ_RING = { r = 0.99, g = 0.80, b = 0.34, a = 0.92 }
+local QUEST_OBJ_COLOR = { r = 1.0, g = 0.88, b = 0.45, a = 1.0 }
+local QUEST_OBJ_LAYER_OPTS = { world = true, minimap = true, edge = true, scale = 1.15 }
+local NEARBY_MOB_RING = { r = COL_EMERALD[1], g = COL_EMERALD[2], b = COL_EMERALD[3], a = 0.92 }
+local NEARBY_MOB_COLOR = { r = 0.45, g = 0.94, b = 0.72, a = 1.0 }
+local NEARBY_MOB_LAYER_OPTS = { world = true, minimap = true, edge = false, scale = 1.10 }
+
+local objIdsBuf = {}
+local seenCoordBuf = {}
+local objPinsBuf = {}
+local objPinPool = {}
+local lastObjGoalRef = nil
+local lastObjWpMap = nil
+local lastObjWpX = nil
+local lastObjWpY = nil
+local lastObjCodexLoaded = nil
+local lastMobPinMap = nil
+local lastMobPinX = nil
+local lastMobPinY = nil
+local lastMobPinName = nil
+local nearbyMobPinEntry = {
+    map = 0,
+    x = 0,
+    y = 0,
+    icon = "Interface\\AddOns\\Polestar\\Media\\UI\\icon-kill",
+    size = 16,
+    minimapSize = 14,
+    glow = true,
+    ring = NEARBY_MOB_RING,
+    color = NEARBY_MOB_COLOR,
+    tooltip = "",
+}
+local nearbyMobPinsBuf = { nearbyMobPinEntry }
+
 local function ClearCustomPolestarPins(layerName)
     local P = GetPolestar()
     local Pins = P and P.Pins
-    if Pins and type(Pins.ClearLayer) == "function" then
-        if not layerName or layerName == "kkowoQuestObjects" then
-            if lastObjPinSig ~= nil then
-                pcall(Pins.ClearLayer, "kkowoQuestObjects")
-                lastObjPinSig = nil
-            end
-        end
-        if not layerName or layerName == "kkowoNearbyMob" then
-            if lastMobPinSig ~= nil then
-                pcall(Pins.ClearLayer, "kkowoNearbyMob")
-                lastMobPinSig = nil
-            end
+    if not layerName or layerName == "kkowoQuestObjects" then
+        lastObjGoalRef, lastObjWpMap, lastObjWpX, lastObjWpY, lastObjCodexLoaded = nil, nil, nil, nil, nil
+        if Pins and type(Pins.ClearLayer) == "function" and lastObjPinSig ~= nil then
+            pcall(Pins.ClearLayer, "kkowoQuestObjects")
+            lastObjPinSig = nil
         end
     end
+    if not layerName or layerName == "kkowoNearbyMob" then
+        lastMobPinMap, lastMobPinX, lastMobPinY, lastMobPinName = nil, nil, nil, nil
+        if Pins and type(Pins.ClearLayer) == "function" and lastMobPinSig ~= nil then
+            pcall(Pins.ClearLayer, "kkowoNearbyMob")
+            lastMobPinSig = nil
+        end
+    end
+end
+
+local function AppendQuestObjPin(mapID, x, y, f, objLabel)
+    local n = #objPinsBuf
+    if n >= 24 then return end
+    if not (type(mapID) == "number" and mapID > 0 and type(x) == "number" and type(y) == "number") then return end
+    local qx = math_floor(x * 10 + 0.5)
+    local qy = math_floor(y * 10 + 0.5)
+    local key = mapID * 100000000 + qx * 10000 + qy
+    if seenCoordBuf[key] then return end
+    seenCoordBuf[key] = true
+    local idx = n + 1
+    local entry = objPinPool[idx]
+    if not entry then
+        entry = {
+            icon = "Interface\\AddOns\\Polestar\\Media\\UI\\icon-collect",
+            size = 18,
+            minimapSize = 15,
+            glow = true,
+            pulse = true,
+            ring = QUEST_OBJ_RING,
+            color = QUEST_OBJ_COLOR,
+        }
+        objPinPool[idx] = entry
+    end
+    entry.map = mapID
+    entry.x = x
+    entry.y = y
+    entry.f = f
+    entry.tooltip = "任务物品 · " .. objLabel
+    objPinsBuf[idx] = entry
 end
 
 -- 为当前步骤的任务交互物品推送高对比度金边小地图边缘吸附图钉（解决稍远看不清任务物品）
@@ -186,101 +251,93 @@ local function UpdateQuestObjectPins(P, wp, goal)
         ClearCustomPolestarPins("kkowoQuestObjects")
         return
     end
-    local objIds = {}
-    if type(goal.object) == "number" and goal.object > 0 then
-        objIds[#objIds + 1] = goal.object
-    end
     local X = P.Codex
-    if type(goal.item) == "number" and X and X.IsLoaded and X.IsLoaded() and type(X.Item) == "function" then
+    local codexLoaded = (X and X.IsLoaded and X.IsLoaded()) == true
+    -- O(1) 前置短路：目标/坐标/Codex 加载状态均未变化时零表分配、零闭包、零 Codex 查询直接返回
+    if goal == lastObjGoalRef and wp.map == lastObjWpMap and wp.x == lastObjWpX
+        and wp.y == lastObjWpY and codexLoaded == lastObjCodexLoaded then
+        return
+    end
+    lastObjGoalRef = goal
+    lastObjWpMap = wp.map
+    lastObjWpX = wp.x
+    lastObjWpY = wp.y
+    lastObjCodexLoaded = codexLoaded
+
+    for i = #objIdsBuf, 1, -1 do objIdsBuf[i] = nil end
+    if type(goal.object) == "number" and goal.object > 0 then
+        objIdsBuf[#objIdsBuf + 1] = goal.object
+    end
+    if type(goal.item) == "number" and codexLoaded and type(X.Item) == "function" then
         local okI, rec = pcall(X.Item, goal.item)
         if okI and type(rec) == "table" and type(rec.sources) == "table" then
             for _, src in ipairs(rec.sources) do
                 if type(src) == "table" and (src.kind == "object" or src.type == "object") then
                     local oid = tonumber(src.object or src.id)
                     if oid and oid > 0 then
-                        objIds[#objIds + 1] = oid
+                        objIdsBuf[#objIdsBuf + 1] = oid
                     end
                 end
             end
         end
     end
-    if #objIds == 0 and goal.t ~= "interact" then
-        ClearCustomPolestarPins("kkowoQuestObjects")
+    if #objIdsBuf == 0 and goal.t ~= "interact" then
+        if lastObjPinSig ~= nil then
+            pcall(Pins.ClearLayer, "kkowoQuestObjects")
+            lastObjPinSig = nil
+        end
         return
     end
 
     local N = P.Names
     local objLabel = nil
-    if #objIds > 0 and N and type(N.Object) == "function" then
-        local okO, nm = pcall(N.Object, objIds[1])
+    if #objIdsBuf > 0 and N and type(N.Object) == "function" then
+        local okO, nm = pcall(N.Object, objIdsBuf[1])
         nm = okO and F.PlainString(nm, nil) or nil
         if nm and nm ~= "" then objLabel = nm end
     end
     objLabel = objLabel or F.PlainString(goal.objName, nil) or F.PlainString(goal.itemName, nil) or "任务物品"
 
-    local pins = {}
-    local seenCoord = {}
-    local function AddPin(mapID, x, y, f)
-        if #pins >= 24 then return end
-        if not (type(mapID) == "number" and mapID > 0 and type(x) == "number" and type(y) == "number") then return end
-        local key = string_format("%d:%.1f:%.1f", mapID, x, y)
-        if seenCoord[key] then return end
-        seenCoord[key] = true
-        pins[#pins + 1] = {
-            map = mapID,
-            x = x,
-            y = y,
-            f = f,
-            icon = "Interface\\AddOns\\Polestar\\Media\\UI\\icon-collect",
-            size = 18,
-            minimapSize = 15,
-            glow = true,
-            pulse = true,
-            ring = { r = 0.99, g = 0.80, b = 0.34, a = 0.92 },
-            color = { r = 1.0, g = 0.88, b = 0.45, a = 1.0 },
-            tooltip = "任务物品 · " .. objLabel,
-        }
-    end
+    for i = #objPinsBuf, 1, -1 do objPinsBuf[i] = nil end
+    for k in pairs(seenCoordBuf) do seenCoordBuf[k] = nil end
 
     if type(goal.spots) == "table" then
         for _, sp in ipairs(goal.spots) do
             if type(sp) == "table" then
-                AddPin(sp.map or wp.map, sp.x, sp.y, sp.f or wp.f)
+                AppendQuestObjPin(sp.map or wp.map, sp.x, sp.y, sp.f or wp.f, objLabel)
             end
         end
     end
     if wp.map and wp.x and wp.y then
-        AddPin(wp.map, wp.x, wp.y, wp.f)
+        AppendQuestObjPin(wp.map, wp.x, wp.y, wp.f, objLabel)
     end
-    if #pins < 8 and #objIds > 0 and X and X.IsLoaded and X.IsLoaded() and type(X.Object) == "function" then
+    if #objPinsBuf < 8 and #objIdsBuf > 0 and codexLoaded and type(X.Object) == "function" then
         local curMap = wp.map
-        for _, oid in ipairs(objIds) do
+        for _, oid in ipairs(objIdsBuf) do
             local okR, orec = pcall(X.Object, oid)
             local spByMap = okR and type(orec) == "table" and orec.spawns
             local list = type(spByMap) == "table" and curMap and spByMap[curMap]
             if type(list) == "table" then
                 for _, pt in ipairs(list) do
                     if type(pt) == "table" then
-                        AddPin(curMap, pt[1] or pt.x, pt[2] or pt.y, wp.f)
+                        AppendQuestObjPin(curMap, pt[1] or pt.x, pt[2] or pt.y, wp.f, objLabel)
                     end
                 end
             end
         end
     end
 
-    if #pins == 0 then
-        ClearCustomPolestarPins("kkowoQuestObjects")
+    if #objPinsBuf == 0 then
+        if lastObjPinSig ~= nil then
+            pcall(Pins.ClearLayer, "kkowoQuestObjects")
+            lastObjPinSig = nil
+        end
         return
     end
-    local sig = tostring(wp.map or 0) .. ":" .. tostring(objIds[1] or 0) .. ":" .. tostring(#pins) .. ":" .. objLabel
+    local sig = tostring(wp.map or 0) .. ":" .. tostring(objIdsBuf[1] or 0) .. ":" .. tostring(#objPinsBuf) .. ":" .. objLabel
     if sig == lastObjPinSig then return end
     lastObjPinSig = sig
-    pcall(Pins.SetLayer, "kkowoQuestObjects", pins, {
-        world = true,
-        minimap = true,
-        edge = true,
-        scale = 1.15,
-    })
+    pcall(Pins.SetLayer, "kkowoQuestObjects", objPinsBuf, QUEST_OBJ_LAYER_OPTS)
 end
 
 local function UpdateNearbyMobMapPin(P, mobName)
@@ -298,28 +355,21 @@ local function UpdateNearbyMobMapPin(P, mobName)
         px = px * 100
         py = py * 100
     end
-    local sig = string_format("%d:%.1f:%.1f:%s", mapID, px, py, tostring(mobName or ""))
-    if sig == lastMobPinSig then return end
-    lastMobPinSig = sig
-    pcall(Pins.SetLayer, "kkowoNearbyMob", {
-        {
-            map = mapID,
-            x = px,
-            y = py,
-            icon = "Interface\\AddOns\\Polestar\\Media\\UI\\icon-kill",
-            size = 16,
-            minimapSize = 14,
-            glow = true,
-            ring = { r = COL_EMERALD[1], g = COL_EMERALD[2], b = COL_EMERALD[3], a = 0.92 },
-            color = { r = 0.45, g = 0.94, b = 0.72, a = 1.0 },
-            tooltip = "附近任务怪 · " .. tostring(mobName or "任务目标"),
-        },
-    }, {
-        world = true,
-        minimap = true,
-        edge = false,
-        scale = 1.10,
-    })
+    local nm = tostring(mobName or "任务目标")
+    -- 位移阈值 >= 0.4 地图单位（约 12~15 码）才重建图层，避免打怪微动每 0.8s 触发双地图图层重绘
+    if lastMobPinSig ~= nil and mapID == lastMobPinMap and nm == lastMobPinName and lastMobPinX and lastMobPinY then
+        local dx, dy = px - lastMobPinX, py - lastMobPinY
+        if (dx * dx + dy * dy) < 0.16 then
+            return
+        end
+    end
+    lastMobPinMap, lastMobPinX, lastMobPinY, lastMobPinName = mapID, px, py, nm
+    lastMobPinSig = true
+    nearbyMobPinEntry.map = mapID
+    nearbyMobPinEntry.x = px
+    nearbyMobPinEntry.y = py
+    nearbyMobPinEntry.tooltip = "附近任务怪 · " .. nm
+    pcall(Pins.SetLayer, "kkowoNearbyMob", nearbyMobPinsBuf, NEARBY_MOB_LAYER_OPTS)
 end
 
 -- 修复北极星指南框体中文长行与「步骤 X」行距拥挤/裁切问题
@@ -1047,11 +1097,52 @@ end
 -- 提案 #10：世界地图图钉悬停实时距码数（兼容暴雪地图与 OpenMapAPI 无缝拼接地图，12.1 机密安全）
 local pinDistHooked = false
 local pinDistAppended = false
+local pinVec2D = nil
+local cachedPPosAt = -1
+local cachedPInst, cachedPX, cachedPY = nil, nil, nil
 
 local function GetOpenMapAPI()
     local om = _G.OpenMapAPI
     if type(om) == "table" and om.major == 1 then return om end
     return nil
+end
+
+local function IsMapPinOwner(owner, wmf)
+    if type(owner) ~= "table" or F.IsSecret(owner) or F.IsForbiddenFrame(owner) then return false end
+    if owner.normalizedX ~= nil or owner.mapID ~= nil or owner.uiMapID ~= nil
+        or (not F.IsSecret(owner.data) and type(owner.data) == "table") then
+        return true
+    end
+    local p = owner.GetParent and owner:GetParent() or nil
+    local depth = 0
+    while p and depth < 8 do
+        if p == wmf then return true end
+        if F.IsForbiddenFrame(p) or not p.GetParent then break end
+        p = p:GetParent()
+        depth = depth + 1
+    end
+    return false
+end
+
+local function GetCachedPlayerWorldPos()
+    local now = GetTime()
+    if (now - cachedPPosAt) < 0.25 and cachedPInst and cachedPX and cachedPY then
+        return cachedPInst, cachedPX, cachedPY
+    end
+    local CM = _G.C_Map
+    local pMap = F.PlainNumber(CM.GetBestMapForUnit("player"), nil)
+    if not pMap then return nil, nil, nil end
+    local okP, pPos = pcall(CM.GetPlayerMapPosition, pMap, "player")
+    if not (okP and not F.IsSecret(pPos) and pPos) then return nil, nil, nil end
+    local okPW, pInst, pWPos = pcall(CM.GetWorldPosFromMapPos, pMap, pPos)
+    if not (okPW and not F.IsSecret(pWPos) and pWPos and pWPos.GetXY) then return nil, nil, nil end
+    local okPXY, px, py = pcall(pWPos.GetXY, pWPos)
+    pInst = F.PlainNumber(pInst, nil)
+    px = okPXY and F.PlainNumber(px, nil) or nil
+    py = okPXY and F.PlainNumber(py, nil) or nil
+    if not (pInst and px and py) then return nil, nil, nil end
+    cachedPPosAt, cachedPInst, cachedPX, cachedPY = now, pInst, px, py
+    return pInst, px, py
 end
 
 local function ResolvePinWorldPos(owner, wmf)
@@ -1114,7 +1205,16 @@ local function ResolvePinWorldPos(owner, wmf)
         return nil, nil, nil
     end
     if _G.C_Map and _G.C_Map.GetWorldPosFromMapPos and _G.CreateVector2D then
-        local okW, inst, wPos = pcall(_G.C_Map.GetWorldPosFromMapPos, mapID, _G.CreateVector2D(nx, ny))
+        local vec = pinVec2D
+        if vec and type(vec.SetXY) == "function" then
+            vec:SetXY(nx, ny)
+        else
+            vec = _G.CreateVector2D(nx, ny)
+            if type(vec) == "table" and type(vec.SetXY) == "function" then
+                pinVec2D = vec
+            end
+        end
+        local okW, inst, wPos = pcall(_G.C_Map.GetWorldPosFromMapPos, mapID, vec)
         if okW and not F.IsSecret(wPos) and wPos and wPos.GetXY then
             local okXY, wx, wy = pcall(wPos.GetXY, wPos)
             return F.PlainNumber(inst, nil), F.PlainNumber(wx, nil), F.PlainNumber(wy, nil)
@@ -1133,14 +1233,10 @@ local function AppendPinHoverDistance(tt)
     end
     local okO, owner = pcall(tt.GetOwner, tt)
     if not okO or F.IsForbiddenFrame(owner) or owner == _G.UIParent or owner == wmf then return end
-    local pMap = F.PlainNumber(_G.C_Map.GetBestMapForUnit("player"), nil)
-    if not pMap then return end
-    local okP, pPos = pcall(_G.C_Map.GetPlayerMapPosition, pMap, "player")
-    if not (okP and not F.IsSecret(pPos) and pPos) then return end
-    local okPW, pInst, pWPos = pcall(_G.C_Map.GetWorldPosFromMapPos, pMap, pPos)
-    if not (okPW and not F.IsSecret(pWPos) and pWPos and pWPos.GetXY) then return end
-    local okPXY, px, py = pcall(pWPos.GetXY, pWPos)
-    pInst = F.PlainNumber(pInst, nil); px = okPXY and F.PlainNumber(px, nil); py = okPXY and F.PlainNumber(py, nil)
+    -- 先判 owner 是否隶属世界地图/图钉，非地图悬停（技能栏/小地图/任务栏按钮）立即返回零坐标查询
+    if not IsMapPinOwner(owner, wmf) then return end
+
+    local pInst, px, py = GetCachedPlayerWorldPos()
     if not (pInst and px and py) then return end
 
     local tInst, tx, ty = ResolvePinWorldPos(owner, wmf)
@@ -1191,6 +1287,26 @@ local function StopTicker()
     end
 end
 
+-- 副本内彻底停止 0.8s 后台轮询，出本后再自动恢复（副本战斗零开销）
+local function SyncTickerForInstance()
+    if not mod._active then
+        StopTicker()
+        return
+    end
+    local inInst = false
+    if _G.IsInInstance then
+        local okI, res = pcall(_G.IsInInstance)
+        inInst = okI and SafeBool(res)
+    end
+    if inInst then
+        StopTicker()
+        HideNearbyBanner(true)
+        ClearCustomPolestarPins()
+    else
+        StartTicker()
+    end
+end
+
 ----------------------------------------------------------------------
 --  生命周期与 /kk 面板选项
 ----------------------------------------------------------------------
@@ -1207,7 +1323,7 @@ function mod:OnEnable()
     end
     InstallBridges()
     HookPinHoverDistanceOnce()
-    StartTicker()
+    SyncTickerForInstance()
     if not bootSyncDone then
         bootSyncDone = true
         C_Timer.After(1.5, function()
@@ -1223,7 +1339,9 @@ function mod:OnEnable()
         PolishPolestarGuideWrap()
     end
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
+        cachedPPosAt = -1
         lastZoneMap = GetCurrentOutdoorMapID()
+        SyncTickerForInstance()
         C_Timer.After(1.0, function()
             if mod._active then
                 SyncRouteStyle()
@@ -1233,9 +1351,11 @@ function mod:OnEnable()
         end)
     end)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
+        cachedPPosAt = -1
         HideNearbyBanner(true)
         ClearCustomPolestarPins()
         lastMobGoal = nil
+        SyncTickerForInstance()
         ScheduleZoneDungeonCheck(1.2)
     end)
     self:RegisterEvent("PLAYER_CONTROL_GAINED", function()

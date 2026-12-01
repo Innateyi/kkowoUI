@@ -921,6 +921,8 @@ end
 
 -- 脱战 / 过图 / 法术与动作条变动后，把此前因受限态、隐藏或未加载而暂缓的圆角与描边孔洞补挂上
 do
+    local retryTexBuf, retryMaskBuf = {}, {}
+    local retryHoleKeyBuf, retryHoleEntryBuf = {}, {}
     local retry = CreateFrame("Frame")
     retry:RegisterEvent("PLAYER_REGEN_ENABLED")
     retry:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -931,22 +933,40 @@ do
     retry:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
     retry:RegisterEvent("PET_BAR_UPDATE")
     retry:SetScript("OnEvent", function()
-        local list = {}
-        for tex, mask in pairs(stalledMasks) do list[#list + 1] = { tex, mask } end
-        for _, it in ipairs(list) do
-            local tex, mask = it[1], it[2]
-            local h, curMask, ic, kl = ResolveTexTarget(tex)
-            if curMask == mask then
-                stalledMasks[tex] = nil
-                AttachMaskSafely(tex, mask, h, false, ic, kl)
-            else
-                stalledMasks[tex] = nil
+        -- 复用静态缓冲并跳过仍为空槽的图标贴图，彻底消除战斗中 PET_BAR_UPDATE 频繁拷表与唤醒 maskWaitFrame 空转
+        if next(stalledMasks) ~= nil then
+            local n = 0
+            for tex, mask in pairs(stalledMasks) do
+                if not IsEmptyUnassignedTex(tex) then
+                    n = n + 1
+                    retryTexBuf[n] = tex
+                    retryMaskBuf[n] = mask
+                end
+            end
+            for i = 1, n do
+                local tex, mask = retryTexBuf[i], retryMaskBuf[i]
+                retryTexBuf[i], retryMaskBuf[i] = nil, nil
+                local h, curMask, ic, kl = ResolveTexTarget(tex)
+                if curMask == mask then
+                    stalledMasks[tex] = nil
+                    AttachMaskSafely(tex, mask, h, false, ic, kl)
+                else
+                    stalledMasks[tex] = nil
+                end
             end
         end
-        local holes = {}
-        for keyObj, entry in pairs(stalledBorderHoles) do holes[#holes + 1] = { keyObj, entry } end
-        for _, it in ipairs(holes) do
-            RetryStalledBorderHole(it[1], it[2])
+        if next(stalledBorderHoles) ~= nil then
+            local m = 0
+            for keyObj, entry in pairs(stalledBorderHoles) do
+                m = m + 1
+                retryHoleKeyBuf[m] = keyObj
+                retryHoleEntryBuf[m] = entry
+            end
+            for i = 1, m do
+                local keyObj, entry = retryHoleKeyBuf[i], retryHoleEntryBuf[i]
+                retryHoleKeyBuf[i], retryHoleEntryBuf[i] = nil, nil
+                RetryStalledBorderHole(keyObj, entry)
+            end
         end
     end)
 end

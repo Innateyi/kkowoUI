@@ -194,11 +194,46 @@ local function TranslatePlate(unit)
     end
 end
 
+local retryZeroUnits = {}
+local retryLateUnits = {}
+local retryZeroQueued = false
+local retryLateQueued = false
+
+local function FlushRetryZero()
+    retryZeroQueued = false
+    for u in pairs(retryZeroUnits) do
+        retryZeroUnits[u] = nil
+        TranslatePlate(u)
+    end
+end
+
+local function FlushRetryLate()
+    retryLateQueued = false
+    for u in pairs(retryLateUnits) do
+        retryLateUnits[u] = nil
+        TranslatePlate(u)
+    end
+end
+
 local function OnPlateAdded(_, _, unit)
-    TranslatePlate(unit)
-    -- 名牌的名字有时在事件之后才写进去：下一帧和稍后各补一次
-    C_Timer.After(0, function() TranslatePlate(unit) end)
-    C_Timer.After(0.15, function() TranslatePlate(unit) end)
+    local u = F.PlainString(unit, nil)
+    if not (mod._active and u) then return end
+    -- 非游戏物件（全部怪物/NPC/玩家姓名板）在入口直接短路，绝不创建无效定时器与闭包
+    if not _G.UnitIsGameObject then return end
+    local okObj, isObj = pcall(_G.UnitIsGameObject, u)
+    if not okObj or F.IsSecret(isObj) or not isObj then return end
+    TranslatePlate(u)
+    -- 游戏物件名牌文字有时晚一帧写入：经共享脏集合合并补刷，零逐板闭包分配
+    retryZeroUnits[u] = true
+    if not retryZeroQueued then
+        retryZeroQueued = true
+        C_Timer.After(0, FlushRetryZero)
+    end
+    retryLateUnits[u] = true
+    if not retryLateQueued then
+        retryLateQueued = true
+        C_Timer.After(0.15, FlushRetryLate)
+    end
 end
 
 local function SweepVisiblePlates()

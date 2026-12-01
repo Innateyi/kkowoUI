@@ -158,7 +158,18 @@ local engine = {
     gen = 0,
     initErr = nil,
 }
-local rt = { scanPending = false, tick = 0, color = 0 }   -- 轻量运行态：扫描防抖 / tick 累加 / 颜色代数
+local rt = {
+    scanPending = false,
+    tick = 0,
+    color = 0,
+    scanFound = {},
+    scanSeen = {},
+    scanOrder = {},
+    scanPerEntry = {},
+    scanPool = {},
+    lastTargetAlive = nil,
+    flushAuraScan = nil,
+}   -- 轻量运行态：扫描防抖 / tick 累加 / 颜色代数 / 复用扫描缓冲（零顶层 local 增长）
 
 -- CLEU（战斗日志）运行态集中在一个表里，避免继续增加文件顶层 local（Lua 5.1 上限 200）。
 local cleu = {
@@ -1423,15 +1434,17 @@ local function MatchEntryByAlias(name, unit)
     return nil
 end
 
-local function ScanAuras()
-    if AurasRestricted() then return false end
-    local CU = _G.C_UnitAuras
-    local get = CU and CU.GetAuraDataByIndex
-    if not get then return false end
-    local found = {}
-    local seenNow = {}
-
-    local function ScanUnitFilter(unit, filter)
+do
+    local function SortScanFound(a, b)
+        local order = rt.scanOrder
+        local oa, ob = order[a.entry] or 99, order[b.entry] or 99
+        if oa ~= ob then return oa < ob end
+        return a.exp < b.exp
+    end
+    local function ScanUnitFilter(get, unit, filter)
+        local found = rt.scanFound
+        local seenNow = rt.scanSeen
+        local pool = rt.scanPool
         for i = 1, 40 do
             local ok, a = pcall(get, unit, i, filter)
             if not ok then return false end
@@ -1453,38 +1466,60 @@ local function ScanAuras()
                         if not activeAuraSnapshot[snapKey] then
                             TriggerProcFloatIfNew(e, snapKey)
                         end
-                        found[#found + 1] = {
-                            entry = e, label = e.label, colorKey = e.key,
-                            icon = PlainIcon(a.icon) or e.icon,
-                            stacks = F.PlainNumber(a.applications, 0) or 0,
-                            exp = exp, dur = dur,
-                        }
+                        local idx = #found + 1
+                        local item = pool[idx]
+                        if not item then
+                            item = {}
+                            pool[idx] = item
+                        end
+                        item.entry = e
+                        item.label = e.label
+                        item.colorKey = e.key
+                        item.icon = PlainIcon(a.icon) or e.icon
+                        item.stacks = F.PlainNumber(a.applications, 0) or 0
+                        item.exp = exp
+                        item.dur = dur
+                        found[idx] = item
                     end
                 end
             end
         end
         return true
     end
+    rt._sortScanFound = SortScanFound
+    rt._scanUnitFilter = ScanUnitFilter
+end
 
-    if not ScanUnitFilter("player", "HELPFUL") then return false end
+local function ScanAuras()
+    if AurasRestricted() then return false end
+    local CU = _G.C_UnitAuras
+    local get = CU and CU.GetAuraDataByIndex
+    if not get then return false end
+    local found = rt.scanFound
+    local seenNow = rt.scanSeen
+    local order = rt.scanOrder
+    local perEntry = rt.scanPerEntry
+    for i = #found, 1, -1 do found[i] = nil end
+    for k in pairs(seenNow) do seenNow[k] = nil end
+
+    if not rt._scanUnitFilter(get, "player", "HELPFUL") then return false end
     if IsTargetHostileAliveSafe() then
-        ScanUnitFilter("target", "HARMFUL")
+        rt._scanUnitFilter(get, "target", "HARMFUL")
     end
     for k in pairs(activeAuraSnapshot) do
         if not seenNow[k] then activeAuraSnapshot[k] = nil end
     end
     for k in pairs(seenNow) do activeAuraSnapshot[k] = true end
-    -- 兼容模式：按条目顺序排，同一条目最多两条
-    local order = {}
-    for i, e in ipairs(entries) do order[e] = i end
-    table_sort(found, function(a, b)
-        local oa, ob = order[a.entry] or 99, order[b.entry] or 99
-        if oa ~= ob then return oa < ob end
-        return a.exp < b.exp
-    end)
-    for k in pairs(scanItems) do scanItems[k] = nil end
-    local perEntry = {}
-    for _, it in ipairs(found) do
+    -- 兼容模式：按条目顺序排，同一条目最多两条（全复用静态缓冲表，零 GC）
+    for k in pairs(order) do order[k] = nil end
+    for i = 1, #entries do order[entries[i]] = i end
+    if #found > 1 then
+        table_sort(found, rt._sortScanFound)
+    end
+    for i = #scanItems, 1, -1 do scanItems[i] = nil end
+    for k in pairs(perEntry) do perEntry[k] = nil end
+    for i = 1, #found do
+        local it = found[i]
         local n = (perEntry[it.entry] or 0) + 1
         perEntry[it.entry] = n
         if n <= MAX_PER_ENTRY then scanItems[#scanItems + 1] = it end
@@ -2120,10 +2155,18 @@ local function TrackCLEUDebuff(guid, e, now, spellId)
     ClearDetonations(guid, e.key)
     local t = cleu.debuffs[guid]
     if not t then t = {}; cleu.debuffs[guid] = t end
-    t[e.key] = {
-        exp = now + dur, applied = now, dur = dur, sid = spellId,
-        label = e.label, colorKey = e.key, icon = e.icon,
-    }
+    local rec = t[e.key]
+    if not rec then
+        rec = {}
+        t[e.key] = rec
+    end
+    rec.exp = now + dur
+    rec.applied = now
+    rec.dur = dur
+    rec.sid = spellId
+    rec.label = e.label
+    rec.colorKey = e.key
+    rec.icon = e.icon
 end
 
 local function StartDetonation(guid, e, now, spellId)
@@ -2131,12 +2174,19 @@ local function StartDetonation(guid, e, now, spellId)
     local delay = p and F.PlainNumber(p.detonateDelay, 0) or 0
     if delay <= 0 then return end
     local k = guid .. "|" .. e.key
-    cleu.detonations[k] = {
-        destGUID = guid, entryKey = e.key, sid = spellId,
-        label = F.PlainString(p.detonateLabel, nil) or "暗影引爆",
-        colorKey = e.key, icon = e.icon,
-        dur = delay, exp = now + delay,
-    }
+    local d = cleu.detonations[k]
+    if not d then
+        d = {}
+        cleu.detonations[k] = d
+    end
+    d.destGUID = guid
+    d.entryKey = e.key
+    d.sid = spellId
+    d.label = F.PlainString(p.detonateLabel, nil) or "暗影引爆"
+    d.colorKey = e.key
+    d.icon = e.icon
+    d.dur = delay
+    d.exp = now + delay
 end
 
 local function TakeDetonation(destGUID, entryKey, now, spellId, allowTimeFallback)
@@ -2710,14 +2760,16 @@ local function RegisterMovers()
     })
 end
 
+rt.flushAuraScan = function()
+    rt.scanPending = false
+    if not mod._active then return end
+    if ScanAuras() and (not engine.container or not engine.targetContainer) then Wake() end
+end
+
 local function QueueAuraScan()
     if rt.scanPending then return end
     rt.scanPending = true
-    _G.C_Timer.After(0.05, function()
-        rt.scanPending = false
-        if not mod._active then return end
-        if ScanAuras() and (not engine.container or not engine.targetContainer) then Wake() end
-    end)
+    _G.C_Timer.After(0.05, rt.flushAuraScan)
 end
 
 function mod:OnEnable()
@@ -2800,12 +2852,17 @@ function mod:OnEnable()
     end
     self:RegisterUnitEvent("UNIT_AURA", "player", "target", QueueAuraScan)
     self:RegisterEvent("PLAYER_TARGET_CHANGED", function()
+        rt.lastTargetAlive = IsTargetHostileAliveSafe()
         RefreshTargetEngineContainer(true)
         QueueAuraScan()
     end)
     local function OnTargetStateChanged()
+        local alive = IsTargetHostileAliveSafe()
+        -- 战斗中 Boss 每跳掉血都会触发 UNIT_HEALTH：仅存活/敌对态翻转时才刷新容器与重扫光环
+        if alive == rt.lastTargetAlive then return end
+        rt.lastTargetAlive = alive
         RefreshTargetEngineContainer(false)
-        if not IsTargetHostileAliveSafe() then
+        if not alive then
             QueueAuraScan()
         end
     end

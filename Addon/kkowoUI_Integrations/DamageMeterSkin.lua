@@ -578,17 +578,25 @@ end
 mod.ApplyThreatAlwaysShow = ApplyThreatAlwaysShow
 
 
+local function GetFrameRegionsRaw(obj)
+    return { obj:GetRegions() }
+end
+
 local function SkinThreatRow(f, row, rad, rec)
     if type(row) ~= "table" or not row.fill then return end
-    ApplyRoundedStatusBar(row.fill, true, rad, true)
-    if row.bg and ST and ST.MaskTexture then
-        ST.MaskTexture(row, row.bg, rad)
-    end
-    if row.classIcon then
-        ApplyRoundedIcon(row, row.classIcon, true, math_min(rad, 4), 18)
-    end
-    if row.petIcon then
-        ApplyRoundedIcon(row, row.petIcon, true, math_min(rad, 4), 18)
+    local needMask = (row._kkThreatMaskedRad ~= rad)
+    if needMask then
+        row._kkThreatMaskedRad = rad
+        ApplyRoundedStatusBar(row.fill, true, rad, true)
+        if row.bg and ST and ST.MaskTexture then
+            ST.MaskTexture(row, row.bg, rad)
+        end
+        if row.classIcon then
+            ApplyRoundedIcon(row, row.classIcon, true, math_min(rad, 4), 18)
+        end
+        if row.petIcon then
+            ApplyRoundedIcon(row, row.petIcon, true, math_min(rad, 4), 18)
+        end
     end
     -- 隐藏左侧外凸纯白竖条 row.self，替换为圆角条内柔和自身高亮柔边
     if row.self then
@@ -606,7 +614,7 @@ local function SkinThreatRow(f, row, rad, rec)
         if row._kkSelfGlow then
             local own = (row._own == true) or F.SafeIsShown(row.self)
             row._kkSelfGlow:SetShown(own)
-            if ST and ST.MaskTexture then ST.MaskTexture(row.fill, row._kkSelfGlow, rad) end
+            if needMask and ST and ST.MaskTexture then ST.MaskTexture(row.fill, row._kkSelfGlow, rad) end
         end
     end
     if not row._kkThreatRowHooked and row.HookScript then
@@ -635,26 +643,30 @@ local function SkinThreatWindowImpl(f)
         threatWindows[f] = rec
     end
     UpdateThreatDynamicGlass(f)
-    -- 与伤害面板一致：不再额外铺暗色卡，只把 EUI 自己的底图/标题底/描边裁成圆角。
-    -- 底图透明度完全沿用 EUI 仇恨条外观设置（当前存档 bgAlpha=0，即全透明）。
-    if f.bg and ST and ST.MaskTexture then ST.MaskTexture(f, f.bg, rad) end
-    if f.header and f.header.bg and ST and ST.MaskTexture then ST.MaskTexture(f, f.header.bg, rad) end
-    if f.header and f.header.line and ST and ST.MaskTexture then ST.MaskTexture(f, f.header.line, rad) end
-    local borderHost = f.border
-    if borderHost and borderHost.GetRegions and ST and ST.MaskTexture then
-        local ok, regions = pcall(function() return { borderHost:GetRegions() } end)
-        if ok and type(regions) == "table" then
-            for _, region in ipairs(regions) do
-                if region and region.AddMaskTexture then
-                    ST.MaskTexture(f, region, rad)
+    -- 与伤害面板一致：仅在圆角半径变化或未处理过时给底图/标题底/静态描边挂遮罩，消除战斗中每 0.08s 建闭包扫 GetRegions
+    if rec.shellMaskedRad ~= rad then
+        rec.shellMaskedRad = rad
+        if f.bg and ST and ST.MaskTexture then ST.MaskTexture(f, f.bg, rad) end
+        if f.header and f.header.bg and ST and ST.MaskTexture then ST.MaskTexture(f, f.header.bg, rad) end
+        if f.header and f.header.line and ST and ST.MaskTexture then ST.MaskTexture(f, f.header.line, rad) end
+        local borderHost = f.border
+        if borderHost and borderHost.GetRegions and ST and ST.MaskTexture then
+            local ok, regions = pcall(GetFrameRegionsRaw, borderHost)
+            if ok and type(regions) == "table" then
+                for i = 1, #regions do
+                    local region = regions[i]
+                    if region and region.AddMaskTexture then
+                        ST.MaskTexture(f, region, rad)
+                    end
                 end
             end
         end
     end
 
-    rec.rows = {}
-    for _, row in ipairs(f.rows) do
-        SkinThreatRow(f, row, rad, rec)
+    local rowsBuf = rec.rows
+    for i = #rowsBuf, 1, -1 do rowsBuf[i] = nil end
+    for i = 1, #f.rows do
+        SkinThreatRow(f, f.rows[i], rad, rec)
     end
 
     if not rec.hooked and f.HookScript then
@@ -691,6 +703,7 @@ local function UnskinThreatWindows()
             end
         end
         for _, row in ipairs(rec.rows or {}) do
+            row._kkThreatMaskedRad = nil
             if row.fill then ApplyRoundedStatusBar(row.fill, false, 4, false) end
             if ST and ST.ClearRoundedMask then ST.ClearRoundedMask(row) end
             if row.classIcon then ApplyRoundedIcon(row, row.classIcon, false, 4, 18) end
@@ -698,7 +711,11 @@ local function UnskinThreatWindows()
             if row.self and row.self.SetAlpha then pcall(row.self.SetAlpha, row.self, 0.95) end
             if row._kkSelfGlow then row._kkSelfGlow:Hide() end
         end
-        rec.rows = {}
+        rec.shellMaskedRad = nil
+        local rowsBuf = rec.rows
+        if rowsBuf then
+            for i = #rowsBuf, 1, -1 do rowsBuf[i] = nil end
+        end
     end
 end
 

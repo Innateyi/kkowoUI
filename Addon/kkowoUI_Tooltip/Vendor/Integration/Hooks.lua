@@ -420,6 +420,15 @@ local function onTooltipData(dataType, tooltip, data)
         tooltip:HookScript("OnHide", probe("hook OnHide unpark", function(hidden)
             if not panel.fade and not native.hiddenByParent(hidden) then native.unpark(hidden) end
         end))
+        local function panelContentChanged(p)
+            return not p.comparisonPending and not p.restorePending and not p.contentPending
+                and tooltip:IsShown() and p.data and (tooltip:NumLines() ~= p.lineCount
+                or (p.fingerprint and p.fingerprint ~= fingerprint(tooltip, p.data)))
+        end
+        local function deferredContentCheck()
+            if showsDataType(tooltip, panel) and panelContentChanged(panel) then update(tooltip, panel.data) end
+        end
+        local deferredContentCheckProbed = probe("timer content check", deferredContentCheck)
         panel.hooked = true
         panel:SetScript("OnUpdate", probe("panel update", function(self, elapsed)
             if not util.canModify(tooltip) then native.cancelFade(self); self:Hide(); return end
@@ -438,15 +447,8 @@ local function onTooltipData(dataType, tooltip, data)
             self.elapsed = 0
             -- Lines added, or rewritten in place, as the talent window does
             -- after the game fills the tooltip.
-            local function changed()
-                return not self.comparisonPending and not self.restorePending and not self.contentPending
-                    and tooltip:IsShown() and self.data and (tooltip:NumLines() ~= self.lineCount
-                    or (self.fingerprint and self.fingerprint ~= fingerprint(tooltip, self.data)))
-            end
-            if changed() then
-                C_Timer.After(0, probe("timer content check", function()
-                    if showsDataType(tooltip, self) and changed() then update(tooltip, self.data) end
-                end))
+            if panelContentChanged(self) then
+                C_Timer.After(0, deferredContentCheckProbed)
             end
         end))
     end

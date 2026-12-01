@@ -1564,6 +1564,16 @@ local function ReleaseCard(card)
     if card._fadeIn and card._fadeIn:IsPlaying() then card._fadeIn:Stop() end
     card._entry = nil
     card._lastTone = nil
+    card._lastToneState = nil
+    card._lastTonePulse = nil
+    card._lastIcon = nil
+    card._lastDesat = nil
+    card._lastTitle = nil
+    card._lastClass = nil
+    card._lastSubText = nil
+    card._lastSubState = nil
+    card._lastTimeText = nil
+    card._lastTimeState = nil
     card:Hide()
     spareCards[#spareCards + 1] = card
 end
@@ -1758,7 +1768,11 @@ RenderAll = function()
             state, tr, tg, tb, pulsing = "normal", COLOR_WARLOCK[1], COLOR_WARLOCK[2], COLOR_WARLOCK[3], false
         end
 
-        PaintCardTone(card, state, tr, tg, tb, pulsing)
+        if card._lastToneState ~= state or card._lastTonePulse ~= pulsing then
+            card._lastToneState = state
+            card._lastTonePulse = pulsing
+            PaintCardTone(card, state, tr, tg, tb, pulsing)
+        end
 
         -- 卡片按排序复用，同一张卡可能从「已过期」换成常态条目：关点击前先结束进行中的拖动
         local wantClicks = (e.isPreview == true) or state == "expired"
@@ -1768,51 +1782,76 @@ RenderAll = function()
             card:SetMouseClickEnabled(wantClicks)
         end
 
-        card._icon:SetTexture(e.icon or ResolveDefaultIcon())
-        if card._icon.SetDesaturated then
-            card._icon:SetDesaturated(state == "expired")
+        local wantIcon = e.icon or ResolveDefaultIcon()
+        if card._lastIcon ~= wantIcon then
+            card._lastIcon = wantIcon
+            card._icon:SetTexture(wantIcon)
         end
-        if state == "expired" then
-            card._icon:SetVertexColor(1.0, 0.52, 0.56, 0.90)
-        else
-            card._icon:SetVertexColor(1, 1, 1, 1)
+        local wantDesat = (state == "expired")
+        if card._lastDesat ~= wantDesat then
+            card._lastDesat = wantDesat
+            if card._icon.SetDesaturated then
+                card._icon:SetDesaturated(wantDesat)
+            end
+            if wantDesat then
+                card._icon:SetVertexColor(1.0, 0.52, 0.56, 0.90)
+            else
+                card._icon:SetVertexColor(1, 1, 1, 1)
+            end
         end
 
-        local cr, cg, cb = GetClassRGB(e.class)
         local title = e.name or "队友"
         if e.isPreview then
             title = title .. " |cff8f96a3[预览]|r"
         elseif e.isSelf then
             title = title .. " |cff8f96a3(自己)|r"
         end
-        card._nameFS:SetText(title)
-        card._nameFS:SetTextColor(cr, cg, cb, 1)
+        if card._lastTitle ~= title or card._lastClass ~= e.class then
+            card._lastTitle = title
+            card._lastClass = e.class
+            local cr, cg, cb = GetClassRGB(e.class)
+            card._nameFS:SetText(title)
+            card._nameFS:SetTextColor(cr, cg, cb, 1)
+        end
 
         local subText = BuildSubtitle(e, state, bag)
-        card._subFS:SetText(subText)
-        if state == "expired" or state == "urgent" then
-            card._subFS:SetTextColor(1.0, 0.62, 0.66, 0.98)
-        elseif state == "warn" then
-            card._subFS:SetTextColor(0.98, 0.84, 0.50, 0.98)
-        else
-            card._subFS:SetTextColor(0.66, 0.70, 0.76, 0.92)
+        if card._lastSubText ~= subText or card._lastSubState ~= state then
+            card._lastSubText = subText
+            card._lastSubState = state
+            card._subFS:SetText(subText)
+            if state == "expired" or state == "urgent" then
+                card._subFS:SetTextColor(1.0, 0.62, 0.66, 0.98)
+            elseif state == "warn" then
+                card._subFS:SetTextColor(0.98, 0.84, 0.50, 0.98)
+            else
+                card._subFS:SetTextColor(0.66, 0.70, 0.76, 0.92)
+            end
         end
 
         if state == "expired" then
-            card._timeFS:SetText("已过期")
-            card._timeFS:SetTextColor(COLOR_DANGER[1], COLOR_DANGER[2], COLOR_DANGER[3], 1)
+            if card._lastTimeText ~= "已过期" or card._lastTimeState ~= state then
+                card._lastTimeText = "已过期"
+                card._lastTimeState = state
+                card._timeFS:SetText("已过期")
+                card._timeFS:SetTextColor(COLOR_DANGER[1], COLOR_DANGER[2], COLOR_DANGER[3], 1)
+            end
             card._nativeTimer = false
             card._armedExp = nil
             card._bar:SetMinMaxValues(0, 1)
             card._bar:SetValue(0)
         else
-            card._timeFS:SetText(FormatClock(rem))
-            if state == "urgent" then
-                card._timeFS:SetTextColor(COLOR_DANGER[1], COLOR_DANGER[2], COLOR_DANGER[3], 1)
-            elseif state == "warn" then
-                card._timeFS:SetTextColor(COLOR_WARN[1], COLOR_WARN[2], COLOR_WARN[3], 1)
-            else
-                card._timeFS:SetTextColor(0.95, 0.96, 0.98, 1)
+            local clockStr = FormatClock(rem)
+            if card._lastTimeText ~= clockStr or card._lastTimeState ~= state then
+                card._lastTimeText = clockStr
+                card._lastTimeState = state
+                card._timeFS:SetText(clockStr)
+                if state == "urgent" then
+                    card._timeFS:SetTextColor(COLOR_DANGER[1], COLOR_DANGER[2], COLOR_DANGER[3], 1)
+                elseif state == "warn" then
+                    card._timeFS:SetTextColor(COLOR_WARN[1], COLOR_WARN[2], COLOR_WARN[3], 1)
+                else
+                    card._timeFS:SetTextColor(0.95, 0.96, 0.98, 1)
+                end
             end
             local wantNative = F.StyleTokens and F.StyleTokens.IsFXEnabled and F.StyleTokens.IsFXEnabled("fx_timerBars")
             if wantNative and F.Motion and F.Motion.ArmClientTimerBar then
@@ -1853,21 +1892,27 @@ end
 ----------------------------------------------------------------------
 --  按需倒计时驱动（空闲时完全停止，零后台 CPU）
 ----------------------------------------------------------------------
+local slowTickToggle = false
+
 local function OnTick()
     local now = GetTime()
     local db = mod:GetDB()
     local warnSec = F.PlainNumber(db.warnSeconds, 180)
     local urgentVoiceSec = math_min(30, math_floor(warnSec * 0.5))
     local stateChanged = false
+    local minRem = 1e9
+    local anyExpired = false
 
     for guid, e in pairs(tracked) do
         if e.expiredState then
+            anyExpired = true
             if now >= (e.expiredHoldUntil or 0) then
                 tracked[guid] = nil
                 stateChanged = true
             end
         else
             local rem = (e.expireAt or 0) - now
+            if rem < minRem then minRem = rem end
             if rem <= 0 then
                 -- 到点时按 GUID 核验目标单位是否死亡（防止团本换队导致 e.unit 指向他人）
                 local isDead = false
@@ -1909,11 +1954,32 @@ local function OnTick()
         local p = previewEntries[i]
         if now >= (p.previewEndsAt or 0) then
             table_remove(previewEntries, i)
+            stateChanged = true
         end
     end
 
     if stateChanged then
         SaveTrackedToCharDB()
+    end
+
+    -- 全部卡片均处于远预警安全期且已启用原生客户端计时条时，降频至 1 Hz 刷新文字
+    local allNativeCalm = (not stateChanged) and (not anyExpired) and (#previewEntries == 0)
+        and (minRem > warnSec + 2) and (#activeCards > 0)
+    if allNativeCalm then
+        for i = 1, #activeCards do
+            if not activeCards[i]._nativeTimer then
+                allNativeCalm = false
+                break
+            end
+        end
+    end
+    if allNativeCalm then
+        slowTickToggle = not slowTickToggle
+        if slowTickToggle then
+            return
+        end
+    else
+        slowTickToggle = false
     end
 
     RenderAll()
@@ -2181,6 +2247,11 @@ function mod:OnThemeChanged()
             F.Theme.ApplyFont(c._subFS, 10, "")
             F.Theme.ApplyFont(c._timeFS, 15, "")
             c._lastTone = nil
+            c._lastToneState = nil
+            c._lastTonePulse = nil
+            c._lastTitle = nil
+            c._lastSubText = nil
+            c._lastTimeText = nil
         end
     end
     restyle(activeCards)

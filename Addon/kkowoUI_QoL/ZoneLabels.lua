@@ -16,6 +16,7 @@ local ipairs, math_abs, math_floor, math_max, math_sqrt, pairs, pcall, setmetata
 local string_format = string.format
 local CreateFrame = CreateFrame
 local C_Timer = C_Timer
+local InCombatLockdown = InCombatLockdown
 
 local ST = F.StyleTokens
 
@@ -170,8 +171,45 @@ local overlayLayer = nil
 local bottomBar = nil
 local labelPool = {}
 local routePinPool = {}
+local labelsShown = false
+local routesShown = false
 local hookedMap = false
 local hookedTooltip = false
+local themeGen = 0
+local lastRedrawSig = nil
+local zoneLevelCache = {}
+
+local BOTTOM_BAR_OPTS = {
+    radius = 6,
+    alpha = 0.86,
+    haloAlpha = 0.12,
+    haloSpread = 8,
+    headerTopAlpha = 0.24,
+    headerBottomAlpha = 0.00,
+}
+local ROUTE_PIN_OPTS = {
+    radius = 6,
+    alpha = 0.88,
+    haloAlpha = 0.14,
+    haloSpread = 8,
+    headerTopAlpha = 0.26,
+    headerBottomAlpha = 0.00,
+}
+local PLATFORM_BANNER_OPTS = {
+    alpha = 0.88,
+    haloAlpha = 0.16,
+    haloSpread = 12,
+    headerTopAlpha = 0.28,
+    headerBottomAlpha = 0.00,
+}
+local NP_BADGE_OPTS = {
+    radius = 6,
+    alpha = 0.86,
+    haloAlpha = 0.15,
+    haloSpread = 10,
+    headerTopAlpha = 0.28,
+    headerBottomAlpha = 0.00,
+}
 
 local platformBanner = nil
 local npBadgeMap = setmetatable({}, { __mode = "k" })
@@ -179,20 +217,31 @@ local hookedNP = setmetatable({}, { __mode = "k" })
 local npBadgeList = {}
 
 local function GetZoneLevels(mapID, name)
-    local data = F.ZoneLevelData
-    if not data then return nil end
-    if mapID and data.overrides[mapID] then
-        return data.overrides[mapID][1], data.overrides[mapID][2]
-    end
-    if mapID and _G.C_Map and _G.C_Map.GetMapLevels then
-        local ok, lo, hi = pcall(_G.C_Map.GetMapLevels, mapID)
-        if ok and type(lo) == "number" and lo > 0 and type(hi) == "number" and hi > 0 then
-            return lo, hi
+    if mapID then
+        local cached = zoneLevelCache[mapID]
+        if cached ~= nil then
+            if cached == false then return nil end
+            return cached[1], cached[2]
         end
     end
-    if name and data.byName[name] then
-        return data.byName[name][1], data.byName[name][2]
+    local data = F.ZoneLevelData
+    if not data then return nil end
+    local lo, hi = nil, nil
+    if mapID and data.overrides[mapID] then
+        lo, hi = data.overrides[mapID][1], data.overrides[mapID][2]
+    elseif mapID and _G.C_Map and _G.C_Map.GetMapLevels then
+        local ok, rLo, rHi = pcall(_G.C_Map.GetMapLevels, mapID)
+        if ok and type(rLo) == "number" and rLo > 0 and type(rHi) == "number" and rHi > 0 then
+            lo, hi = rLo, rHi
+        end
     end
+    if not (lo and hi) and name and data.byName[name] then
+        lo, hi = data.byName[name][1], data.byName[name][2]
+    end
+    if mapID then
+        zoneLevelCache[mapID] = (lo and hi) and { lo, hi } or false
+    end
+    if lo and hi then return lo, hi end
     return nil
 end
 
@@ -211,12 +260,16 @@ local function DifficultyHex(lo, hi)
 end
 
 local function HideAllLabels()
+    if not labelsShown then return end
+    labelsShown = false
     for _, fs in ipairs(labelPool) do
         fs:Hide()
     end
 end
 
 local function HideAllRoutePins()
+    if not routesShown then return end
+    routesShown = false
     for _, pin in ipairs(routePinPool) do
         pin:Hide()
         if pin._line then pin._line:Hide() end
@@ -273,14 +326,7 @@ end
 local function PaintBottomBarOverlay()
     if not bottomBar then return end
     local ic = ST.COLORS.info
-    F.Theme.PaintPrettyCardOverlay(bottomBar, ic[1], ic[2], ic[3], 14, {
-        radius = 6,
-        alpha = 0.86,
-        haloAlpha = 0.12,
-        haloSpread = 8,
-        headerTopAlpha = 0.24,
-        headerBottomAlpha = 0.00,
-    })
+    F.Theme.PaintPrettyCardOverlay(bottomBar, ic[1], ic[2], ic[3], 14, BOTTOM_BAR_OPTS)
 end
 
 local function UpdateBottomHoverBar()
@@ -364,7 +410,7 @@ local function UpdateBottomHoverBar()
         bottomBar:Show()
         local tw = F.PlainNumber(bottomBar.text:GetStringWidth(), 100) or 100
         bottomBar:SetSize(math_max(100, math_floor(tw + 26)), 24)
-        PaintBottomBarOverlay()
+        -- 悬停条底板颜色恒为 ST.COLORS.info，创建/换主题时已绘好，切区只更新尺寸与文本，避免 12.5Hz 重复重绘
     end
 end
 
@@ -412,6 +458,7 @@ local function RedrawTransportMapPins(mapID, cw, ch)
     local routes = TRANSPORT_MAP_ROUTES[mapID]
     if not routes then return end
 
+    routesShown = true
     for i, r in ipairs(routes) do
         local pin = AcquireRoutePin(i)
         local px = (r.x / 100) * cw
@@ -421,21 +468,17 @@ local function RedrawTransportMapPins(mapID, cw, ch)
         local cr, cg, cb = r.color[1], r.color[2], r.color[3]
         local hex = F.RGBToHex(cr, cg, cb)
 
-        ST.ApplyText(pin._txt, 11, 0.95, 0.96, 0.98, 1)
+        if pin._kkThemeGen ~= themeGen then
+            pin._kkThemeGen = themeGen
+            ST.ApplyText(pin._txt, 11, 0.95, 0.96, 0.98, 1)
+        end
         pin._txt:SetText(string_format("|cff9aa4b2%s|r |cff556070·|r |cff%s%s|r", r.kind, hex, r.shortDest or r.dest))
         pin:Show()
         local tw = F.PlainNumber(pin._txt:GetStringWidth(), 82) or 82
         pin:SetSize(math_max(84, math_floor(tw + 20)), 22)
         pin:ClearAllPoints()
         pin:SetPoint("CENTER", overlayLayer, "TOPLEFT", bx, by)
-        F.Theme.PaintPrettyCardOverlay(pin, cr, cg, cb, 14, {
-            radius = 6,
-            alpha = 0.88,
-            haloAlpha = 0.14,
-            haloSpread = 8,
-            headerTopAlpha = 0.26,
-            headerBottomAlpha = 0.00,
-        })
+        F.Theme.PaintPrettyCardOverlay(pin, cr, cg, cb, 14, ROUTE_PIN_OPTS)
 
         pin._anchorDot:SetVertexColor(cr, cg, cb, 0.92)
         pin._anchorDot:ClearAllPoints()
@@ -449,9 +492,10 @@ local function RedrawTransportMapPins(mapID, cw, ch)
     end
 end
 
-local function RedrawMapLabels()
+local function RedrawMapLabels(force)
     ResetHoverCache()
     if not mod._active then
+        lastRedrawSig = nil
         HideAllLabels()
         HideAllRoutePins()
         if bottomBar then bottomBar:Hide() end
@@ -464,8 +508,6 @@ local function RedrawMapLabels()
     if not EnsureMapLayers() then
         return
     end
-    HideAllLabels()
-    HideAllRoutePins()
 
     -- 与 OpenMap 无缝地图直接兼容：拼接态下提升层级并在无缝画布下交由 OpenMap 原生区域等级避免叠字，底部悬停条照常工作
     local om = _G.OpenMapAPI
@@ -475,11 +517,16 @@ local function RedrawMapLabels()
         omStitched = okSt and st == true
     end
     if omStitched and overlayLayer and om.ArtTopLevel then
+        HideAllLabels()
+        HideAllRoutePins()
+        lastRedrawSig = "om_stitched"
         local okTop, rawTop = pcall(om.ArtTopLevel)
         local artTop = okTop and F.PlainNumber(rawTop, 0) or 0
         if artTop > 0 then
             local curLvl = F.PlainNumber(overlayLayer.GetFrameLevel and overlayLayer:GetFrameLevel(), 10) or 10
-            overlayLayer:SetFrameLevel(math_max(curLvl, artTop + 12))
+            if curLvl < artTop + 12 then
+                overlayLayer:SetFrameLevel(artTop + 12)
+            end
         end
         UpdateBottomHoverBar()
         return
@@ -488,6 +535,9 @@ local function RedrawMapLabels()
     local db = mod:GetDB()
     local mapID = wmf.GetMapID and wmf:GetMapID()
     if not (mapID and _G.C_Map and _G.C_Map.GetMapInfo) then
+        HideAllLabels()
+        HideAllRoutePins()
+        lastRedrawSig = nil
         UpdateBottomHoverBar()
         return
     end
@@ -497,6 +547,21 @@ local function RedrawMapLabels()
     if cw <= 10 or ch <= 10 then
         return
     end
+
+    local lvl = (_G.UnitLevel and F.PlainNumber(_G.UnitLevel("player"), 1)) or 1
+    local wantFont = db.fontSize or 11
+    local sig = string_format("%d:%d:%d:%d:%d:%s:%s:%s:%s:%d",
+        mapID, math_floor(cw + 0.5), math_floor(ch + 0.5), lvl, themeGen,
+        db.showLabels and "1" or "0", db.showName and "1" or "0",
+        db.colorByDifficulty and "1" or "0", db.showTransportMap ~= false and "1" or "0", wantFont)
+    if not force and sig == lastRedrawSig then
+        UpdateBottomHoverBar()
+        return
+    end
+    lastRedrawSig = sig
+
+    HideAllLabels()
+    HideAllRoutePins()
 
     local mapInfo = _G.C_Map.GetMapInfo(mapID)
     -- 区域地图（mapType == 3）：渲染分离式飞艇 / 航船航线圆角标签
@@ -536,7 +601,11 @@ local function RedrawMapLabels()
                 local cy = (minY + maxY) * 0.5 - (off and off.y or 0)
                 local hex = db.colorByDifficulty and DifficultyHex(lo, hi) or F.RGBToHex(F.Theme.GetAccent())
                 local lvlText = (lo == hi) and tostring(lo) or string_format("%d-%d", lo, hi)
-                F.Theme.ApplyFont(fs, db.fontSize or 11, "OUTLINE", 0.94, 0.94, 0.96, 1)
+                if fs._kkFontSize ~= wantFont or fs._kkThemeGen ~= themeGen then
+                    fs._kkFontSize = wantFont
+                    fs._kkThemeGen = themeGen
+                    F.Theme.ApplyFont(fs, wantFont, "OUTLINE", 0.94, 0.94, 0.96, 1)
+                end
                 if db.showName and child.name then
                     fs:SetText(string_format("|cffe8eaef%s|r\n|cff%s(%s)|r", child.name, hex, lvlText))
                 else
@@ -548,17 +617,23 @@ local function RedrawMapLabels()
             end
         end
     end
+    labelsShown = idx > 0
     UpdateBottomHoverBar()
 end
 
 local redrawQueued = false
-ScheduleRedraw = function()
+local redrawForce = false
+local function FlushRedraw()
+    redrawQueued = false
+    local f = redrawForce
+    redrawForce = false
+    RedrawMapLabels(f)
+end
+ScheduleRedraw = function(force)
+    if force then redrawForce = true end
     if redrawQueued then return end
     redrawQueued = true
-    C_Timer.After(0, function()
-        redrawQueued = false
-        RedrawMapLabels()
-    end)
+    C_Timer.After(0, FlushRedraw)
 end
 
 ----------------------------------------------------------------------
@@ -600,10 +675,16 @@ local function EnsurePlatformBanner()
     return f
 end
 
-local platformPoller = CreateFrame("Frame")
-platformPoller:Hide()
-local platformElapsed = 0
+local platformTicker = nil
+local inTransportZone = false
 local lastBannerKey = nil
+
+local function StopPlatformTicker()
+    if platformTicker then
+        platformTicker:Cancel()
+        platformTicker = nil
+    end
+end
 
 local function HidePlatformBanner(instant)
     lastBannerKey = nil
@@ -619,14 +700,16 @@ local function UpdatePlatformProximity()
     local db = mod:GetDB()
     if not (mod._active and db.showTransportBanner ~= false and _G.C_Map and _G.C_Map.GetBestMapForUnit and _G.C_Map.GetPlayerMapPosition) then
         HidePlatformBanner(true)
+        StopPlatformTicker()
         return
     end
     local okM, mapID = pcall(_G.C_Map.GetBestMapForUnit, "player")
     mapID = okM and F.PlainNumber(mapID, nil) or nil
     local routes = mapID and TRANSPORT_MAP_ROUTES[mapID] or nil
     if not routes then
+        inTransportZone = false
         HidePlatformBanner(false)
-        platformPoller:Hide()
+        StopPlatformTicker()
         return
     end
     local okPos, pos = pcall(_G.C_Map.GetPlayerMapPosition, mapID, "player")
@@ -708,13 +791,7 @@ local function UpdatePlatformProximity()
             f:SetSize(math_max(210, math_floor(w + 36)), 32)
             hdrH = 18
         end
-        F.Theme.PaintPrettyCardOverlay(f, cr, cg, cb, hdrH, {
-            alpha = 0.88,
-            haloAlpha = 0.16,
-            haloSpread = 12,
-            headerTopAlpha = 0.28,
-            headerBottomAlpha = 0.00,
-        })
+        F.Theme.PaintPrettyCardOverlay(f, cr, cg, cb, hdrH, PLATFORM_BANNER_OPTS)
         F.Theme.FadeTo(f, 1, 0.18, false)
     elseif f:IsShown() then
         -- 若正处于淡出中途又重新走回泊位范围内，平滑反转淡回可见
@@ -722,28 +799,42 @@ local function UpdatePlatformProximity()
     end
 end
 
-platformPoller:SetScript("OnUpdate", function(_, elapsed)
-    platformElapsed = platformElapsed + elapsed
-    if platformElapsed < 0.45 then return end
-    platformElapsed = 0
-    UpdatePlatformProximity()
-end)
+local function StartPlatformTickerIfMoving()
+    if platformTicker or not inTransportZone or not mod._active then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    if mod:GetDB().showTransportBanner == false then return end
+    if C_Timer and C_Timer.NewTicker then
+        platformTicker = C_Timer.NewTicker(0.45, UpdatePlatformProximity)
+    end
+end
 
 local function SyncPlatformZoneWatch()
     local db = mod:GetDB()
     if not (mod._active and db.showTransportBanner ~= false and _G.C_Map and _G.C_Map.GetBestMapForUnit) then
-        platformPoller:Hide()
+        inTransportZone = false
+        StopPlatformTicker()
         HidePlatformBanner(true)
         return
     end
     local okM, mapID = pcall(_G.C_Map.GetBestMapForUnit, "player")
     mapID = okM and F.PlainNumber(mapID, nil) or nil
     if mapID and TRANSPORT_MAP_ROUTES[mapID] then
-        platformElapsed = 0.45
-        platformPoller:Show()
+        inTransportZone = true
         UpdatePlatformProximity()
+        -- 仅在角色移动时开启 0.45s 轻量检测，原地静止 0 OnUpdate / 0 Ticker
+        local moving = false
+        if _G.GetUnitSpeed then
+            local okS, spd = pcall(_G.GetUnitSpeed, "player")
+            moving = okS and (F.PlainNumber(spd, 0) or 0) > 0.1
+        end
+        if moving then
+            StartPlatformTickerIfMoving()
+        else
+            StopPlatformTicker()
+        end
     else
-        platformPoller:Hide()
+        inTransportZone = false
+        StopPlatformTicker()
         HidePlatformBanner(false)
     end
 end
@@ -809,14 +900,7 @@ local function UpdateTransportNameplate(unit)
     b:SetSize(math_max(106, math_floor(tw + 26)), 24)
     b:ClearAllPoints()
     b:SetPoint("BOTTOM", np, "TOP", 0, 22)
-    F.Theme.PaintPrettyCardOverlay(b, cr, cg, cb, 14, {
-        radius = 6,
-        alpha = 0.86,
-        haloAlpha = 0.15,
-        haloSpread = 10,
-        headerTopAlpha = 0.28,
-        headerBottomAlpha = 0.00,
-    })
+    F.Theme.PaintPrettyCardOverlay(b, cr, cg, cb, 14, NP_BADGE_OPTS)
 end
 
 local function SweepTransportNameplates()
@@ -859,7 +943,7 @@ local function InstallTransportTooltipHook()
     end
 end
 
--- 独立轻量轮询帧：仅在 WorldMapFrame 显示时以 0.08s 间隔刷新底部悬停区域等级
+-- 独立轻量轮询帧：仅在 WorldMapFrame 显示且开启底部悬停条时以 0.08s 间隔刷新；关图或关选项即刻 Hide 零开销
 local hoverPoller = CreateFrame("Frame")
 hoverPoller:Hide()
 local hoverElapsed = 0
@@ -867,12 +951,24 @@ hoverPoller:SetScript("OnUpdate", function(_, elapsed)
     hoverElapsed = hoverElapsed + elapsed
     if hoverElapsed < 0.08 then return end
     hoverElapsed = 0
-    if not F.SafeIsShown(_G.WorldMapFrame) then
+    if not (mod._active and mod:GetDB().showBottomBar ~= false and F.SafeIsShown(_G.WorldMapFrame)) then
         hoverPoller:Hide()
+        if bottomBar then bottomBar:Hide() end
         return
     end
     UpdateBottomHoverBar()
 end)
+
+local function SyncHoverPoller()
+    if mod._active and mod:GetDB().showBottomBar ~= false and F.SafeIsShown(_G.WorldMapFrame) then
+        hoverElapsed = 0.08
+        hoverPoller:Show()
+    else
+        hoverPoller:Hide()
+        ResetHoverCache()
+        if bottomBar then bottomBar:Hide() end
+    end
+end
 
 function mod:OnEnable()
     local wmf = _G.WorldMapFrame
@@ -880,8 +976,8 @@ function mod:OnEnable()
         hookedMap = true
         wmf:HookScript("OnShow", function()
             if not mod._active then return end
-            hoverPoller:Show()
-            ScheduleRedraw()
+            SyncHoverPoller()
+            ScheduleRedraw(false)
         end)
         wmf:HookScript("OnHide", function()
             hoverPoller:Hide()
@@ -889,12 +985,14 @@ function mod:OnEnable()
             if bottomBar then bottomBar:Hide() end
         end)
         if type(wmf.OnMapChanged) == "function" then
-            _G.hooksecurefunc(wmf, "OnMapChanged", ScheduleRedraw)
+            _G.hooksecurefunc(wmf, "OnMapChanged", function()
+                if mod._active then ScheduleRedraw(false) end
+            end)
         end
     end
     InstallTransportTooltipHook()
 
-    self:RegisterEvent("PLAYER_LEVEL_UP", ScheduleRedraw)
+    self:RegisterEvent("PLAYER_LEVEL_UP", function() ScheduleRedraw(true) end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         SyncPlatformZoneWatch()
         C_Timer.After(0.3, function()
@@ -906,9 +1004,14 @@ function mod:OnEnable()
     end)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", SyncPlatformZoneWatch)
     self:RegisterEvent("ZONE_CHANGED", SyncPlatformZoneWatch)
-    self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
-        platformPoller:Hide()
+    self:RegisterEvent("PLAYER_STARTED_MOVING", StartPlatformTickerIfMoving)
+    self:RegisterEvent("PLAYER_STOPPED_MOVING", function()
+        StopPlatformTicker()
+        if inTransportZone and mod._active then
+            UpdatePlatformProximity()
+        end
     end)
+    self:RegisterEvent("PLAYER_REGEN_DISABLED", StopPlatformTicker)
     self:RegisterEvent("PLAYER_REGEN_ENABLED", SyncPlatformZoneWatch)
     self:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(_, _, unit)
         if mod._active and unit then UpdateTransportNameplate(unit) end
@@ -924,8 +1027,8 @@ function mod:OnEnable()
     end)
 
     if wmf and wmf:IsShown() then
-        hoverPoller:Show()
-        ScheduleRedraw()
+        SyncHoverPoller()
+        ScheduleRedraw(false)
     end
     SyncPlatformZoneWatch()
     SweepTransportNameplates()
@@ -933,7 +1036,9 @@ end
 
 function mod:OnDisable()
     hoverPoller:Hide()
-    platformPoller:Hide()
+    StopPlatformTicker()
+    inTransportZone = false
+    lastRedrawSig = nil
     HideAllLabels()
     HideAllRoutePins()
     HideAllNameplateBadges()
@@ -941,7 +1046,16 @@ function mod:OnDisable()
     HidePlatformBanner(true)
 end
 
+function mod:OnRefresh()
+    if not self._active then return end
+    SyncHoverPoller()
+    SyncPlatformZoneWatch()
+    SweepTransportNameplates()
+    ScheduleRedraw(true)
+end
+
 function mod:OnThemeChanged()
+    themeGen = themeGen + 1
     if bottomBar then
         ST.ApplyText(bottomBar.text, 12, 0.95, 0.96, 0.98, 1)
         PaintBottomBarOverlay()
@@ -949,7 +1063,7 @@ function mod:OnThemeChanged()
     lastBannerKey = nil
     UpdatePlatformProximity()
     SweepTransportNameplates()
-    ScheduleRedraw()
+    ScheduleRedraw(true)
 end
 
 -- /zlmap 微调命令：兼容原用法
@@ -961,7 +1075,7 @@ _G.SlashCmdList.KKOWOUIZLMAP = function(msg)
     if msg == "reset" then
         db.customOffsets = {}
         F.Print("已重置全部大地图区域标签偏移。")
-        ScheduleRedraw()
+        ScheduleRedraw(true)
         return
     end
     local idStr, xStr, yStr = msg:match("^(%d+)%s+([%-%.%d]+)%s+([%-%.%d]+)$")
@@ -969,7 +1083,7 @@ _G.SlashCmdList.KKOWOUIZLMAP = function(msg)
     if id and x and y then
         db.customOffsets[id] = { x = x, y = y }
         F.Print(string_format("已更新区域 %d 偏移：x=%.3f, y=%.3f", id, x, y))
-        ScheduleRedraw()
+        ScheduleRedraw(true)
     else
         F.Print("用法：/zlmap <mapID> <x偏移> <y偏移>（例如 /zlmap 1442 0.02 -0.025），或 /zlmap reset 重置。")
     end
@@ -1013,7 +1127,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "底部等级条",
         tooltip = "鼠标滑过世界地图区域时，在底部显示名称与等级。",
         getValue = function() return db.showBottomBar ~= false end,
-        setValue = function(v) db.showBottomBar = v == true; ScheduleRedraw() end,
+        setValue = function(v) db.showBottomBar = v == true; SyncHoverPoller(); ScheduleRedraw(true) end,
     })
     y = y - h
 

@@ -48,6 +48,7 @@ end
 local CreateFrame = CreateFrame
 local C_Timer = C_Timer
 local GameTooltip = _G.GameTooltip
+local InCombatLockdown = InCombatLockdown
 
 local mod = F.RegisterModule("tooltipStyle", {
     title = "提示框样式",
@@ -1776,17 +1777,47 @@ local function ApplyRoundToPrettyPanel(panel)
     end
 end
 
-local function ScanAndRoundPrettyPanels()
+local function GetFrameChildrenRaw(frame)
+    return { frame:GetChildren() }
+end
+
+local lastPrettyScanChildCount = -1
+local prettyPanelsDirectMode = false
+
+local function ScanAndRoundPrettyPanels(forceScan)
     if not HasPrettyTooltip() then return end
+    -- 优先直读内嵌 PrettyTooltip 的面板弱表（O(面板数)，零 UIParent:GetChildren() 扫描与闭包分配）
+    local panels = type(ptNS) == "table" and type(ptNS.ui) == "table" and ptNS.ui.panels
+    if type(panels) == "table" then
+        prettyPanelsDirectMode = true
+        for _, p in pairs(panels) do
+            if IsSafeFrame(p) and p.halo and p.background and p.header
+                and type(p.edges) == "table" and #p.edges == 4
+                and type(p.shades) == "table" and type(p.pool) == "table" then
+                if forceScan or not roundedPrettyPanels[p] then
+                    ApplyRoundToPrettyPanel(p)
+                end
+            end
+        end
+        return
+    end
+    -- 兼容独立版 PrettyTooltip：仅当 UIParent 子框体数变化或强制刷新时扫描，绝不在每次划过地图图钉时全树遍历
     local ui = _G.UIParent
     if not (ui and ui.GetChildren) then return end
-    local okC, hosts = pcall(function() return { ui:GetChildren() } end)
+    local numChildren = ui.GetNumChildren and F.PlainNumber(ui:GetNumChildren(), -1) or -1
+    if not forceScan and numChildren >= 0 and numChildren == lastPrettyScanChildCount and #prettyPanelList > 0 then
+        return
+    end
+    lastPrettyScanChildCount = numChildren
+    local okC, hosts = pcall(GetFrameChildrenRaw, ui)
     if not (okC and type(hosts) == "table") then return end
-    for _, host in ipairs(hosts) do
+    for i = 1, #hosts do
+        local host = hosts[i]
         if IsSafeFrame(host) and not (host.GetName and host:GetName()) and host.GetChildren then
-            local okK, kids = pcall(function() return { host:GetChildren() } end)
+            local okK, kids = pcall(GetFrameChildrenRaw, host)
             if okK and type(kids) == "table" then
-                for _, p in ipairs(kids) do
+                for j = 1, #kids do
+                    local p = kids[j]
                     if IsSafeFrame(p) and p.halo and p.background and p.header
                         and type(p.edges) == "table" and #p.edges == 4
                         and type(p.shades) == "table" and type(p.pool) == "table" then
@@ -1799,7 +1830,7 @@ local function ScanAndRoundPrettyPanels()
 end
 
 local function RefreshAllPrettyPanels()
-    ScanAndRoundPrettyPanels()
+    ScanAndRoundPrettyPanels(true)
     for _, p in ipairs(prettyPanelList) do
         ApplyRoundToPrettyPanel(p)
     end
@@ -1808,12 +1839,17 @@ end
 local function HookPrettyPanelRounder()
     if prettyRoundHooksInstalled or not HasPrettyTooltip() then return end
     prettyRoundHooksInstalled = true
-    local triggerScan = F.Debounce(0.02, ScanAndRoundPrettyPanels)
+    local triggerScan = F.Debounce(0.02, function() ScanAndRoundPrettyPanels(false) end)
     for _, name in ipairs(TARGET_TIPS) do
         local tip = _G[name]
         if IsSafeFrame(tip) and tip.HookScript then
             tip:HookScript("OnShow", function()
-                if mod._active then triggerScan() end
+                if not mod._active then return end
+                if prettyPanelsDirectMode then
+                    ScanAndRoundPrettyPanels(false)
+                else
+                    triggerScan()
+                end
             end)
         end
     end
@@ -1988,16 +2024,25 @@ local function StyleHealthBar(r, g, b)
     end
 end
 
+local fallbackMaskCache = setmetatable({}, { __mode = "k" })
+local FALLBACK_CARD_OPTS = { alpha = 0.80 }
+
 local function EnsureFallbackRoundMask(tip)
     if not (tip and tip.GetRegions) then return end
     local ST = F.StyleTokens
     if not (ST and ST.MaskTexture) then return end
     local want = WantRoundedPrettyTips()
     if not want then
+        fallbackMaskCache[tip] = nil
         ST.ClearRoundedMask(tip)
         return
     end
     local radius = GetPrettyRoundRadius()
+    local numRegs = tip.GetNumRegions and F.PlainNumber(tip:GetNumRegions(), -1) or -1
+    local cached = fallbackMaskCache[tip]
+    if cached and cached.radius == radius and numRegs >= 0 and cached.numRegs == numRegs then
+        return
+    end
     for _, reg in ipairs({ tip:GetRegions() }) do
         if reg and not F.IsForbiddenFrame(reg) and reg.GetObjectType then
             local okOT, ot = pcall(reg.GetObjectType, reg)
@@ -2013,6 +2058,12 @@ local function EnsureFallbackRoundMask(tip)
             end
         end
     end
+    if not cached then
+        cached = {}
+        fallbackMaskCache[tip] = cached
+    end
+    cached.radius = radius
+    cached.numRegs = numRegs
 end
 
 local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
@@ -2033,8 +2084,8 @@ local function PaintFallbackTooltip(tip, forceR, forceG, forceB, forceFallback)
     if forceR and forceG and forceB then
         r, g, b = forceR, forceG, forceB
     end
-    local unifiedAlpha = math_max(0.50, math_min(0.92, F.PlainNumber(db.glassOpacity, 0.80) or 0.80))
-    F.Theme.PaintPrettyCardOverlay(tip, r, g, b, 34, { alpha = unifiedAlpha })
+    FALLBACK_CARD_OPTS.alpha = math_max(0.50, math_min(0.92, F.PlainNumber(db.glassOpacity, 0.80) or 0.80))
+    F.Theme.PaintPrettyCardOverlay(tip, r, g, b, 34, FALLBACK_CARD_OPTS)
 
     local holder = EnsureFallbackIconPlate(tip)
     local plate = holder._iconPlate
@@ -2143,12 +2194,18 @@ local function SetupTooltipHooks()
         if GameTooltip and GameTooltip.HookScript then
             GameTooltip:HookScript("OnShow", function(self)
                 if not mod._active then return end
-                if mod:GetDB().hideInCombat and _G.InCombatLockdown and _G.InCombatLockdown() then
+                if mod:GetDB().hideInCombat and InCombatLockdown and InCombatLockdown() then
                     self:Hide()
                     return
                 end
-                -- 姓名板光环等 EUI 私有入口仍直接使用 GameTooltip，不会走 PrettyTooltip；
-                -- 这里强制套一层同源卡片，避免出现图1那种金色原生边框。
+                -- PrettyTooltip 已把原生 GameTooltip 隐藏（alpha == 0）或已接管显示独立面板时跳过回退重绘，
+                -- 仅对未被 PrettyTooltip 接管的原生入口（如 EUI 姓名板光环私有提示）套黑曜石卡片。
+                local a = self.GetAlpha and F.PlainNumber(self:GetAlpha(), 1) or 1
+                if a <= 0.05 then return end
+                if type(ptNS) == "table" and type(ptNS.ui) == "table" and type(ptNS.ui.shownPanel) == "function" then
+                    local okP, shownP = pcall(ptNS.ui.shownPanel, self)
+                    if okP and shownP then return end
+                end
                 PaintFallbackTooltip(self, nil, nil, nil, true)
             end)
         end

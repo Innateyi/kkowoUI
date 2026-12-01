@@ -2061,13 +2061,30 @@ function mod:OnEnable()
             UpdateTopTargetHUD(true)
         end
     end)
-    local function OnPowerEvent(_, _, unit)
+    -- 同帧去重：暴雪会在同一帧连续派发 UNIT_POWER_FREQUENT 与 UNIT_POWER_UPDATE，
+    -- 记录 FREQUENT 的时间戳即可跳过同帧重复的 UPDATE，同时完整兼容仅派发 UPDATE 的场景与单测。
+    local lastFreqPowerAtPlayer = -1
+    local lastFreqPowerAtTarget = -1
+    local function OnPowerEvent(_, ev, unit, powerType)
+        local now = GetTime()
         if unit == "player" then
+            if ev == "UNIT_POWER_FREQUENT" then
+                lastFreqPowerAtPlayer = now
+            elseif ev == "UNIT_POWER_UPDATE" and now == lastFreqPowerAtPlayer then
+                return
+            end
             UpdatePlayerPower(false)
-            UpdateUpperRightClassPower()
+            if powerType == nil or powerType == "COMBO_POINTS" then
+                UpdateUpperRightClassPower()
+            end
             UpdateIdleFade(false)
             if CH.UpdateThreatAndManaGlow then CH.UpdateThreatAndManaGlow() end
         elseif unit == "target" then
+            if ev == "UNIT_POWER_FREQUENT" then
+                lastFreqPowerAtTarget = now
+            elseif ev == "UNIT_POWER_UPDATE" and now == lastFreqPowerAtTarget then
+                return
+            end
             UpdateTopTargetHUD(false)
         end
     end
@@ -2163,11 +2180,20 @@ function mod:OnEnable()
     -- 事件回调签名是 fn(self, event, ...)：unit 在第三位，写成 function(_, unit) 会把事件名当成 unit
     self:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(_, _, unit)
         if not CH.SyncTargetPlateVisibility then return end
-        if type(unit) == "string" and unit:match("^nameplate") then
-            local hide = mod._active and CH.GetTargetBarVisible("target")
-                and CH.IsTargetPlateHidden and CH.IsTargetPlateHidden("target")
-            CH.SyncTargetPlateVisibility("target", hide == true)
+        unit = F.PlainString(unit, nil)
+        if not unit or not unit:match("^nameplate") then return end
+        if not UnitExistsSafe("target") then
+            CH.SyncTargetPlateVisibility("target", false)
+            return
         end
+        -- 仅当新出现的姓名板就是当前目标时才同步隐藏策略，避免群拉时非目标杂兵反复触发
+        if _G.UnitIsUnit then
+            local okU, isT = pcall(_G.UnitIsUnit, unit, "target")
+            if okU and not F.IsSecret(isT) and isT ~= true then return end
+        end
+        local hide = mod._active and CH.GetTargetBarVisible("target")
+            and CH.IsTargetPlateHidden and CH.IsTargetPlateHidden("target")
+        CH.SyncTargetPlateVisibility("target", hide == true)
     end)
     -- 直接传函数会把 self 当成 instant（fn(self, event, unit)），包一层保持原有「非首次显示才即时」的行为
     self:RegisterUnitEvent("UNIT_TARGET", "target", function()
@@ -2228,6 +2254,17 @@ function mod:OnEnable()
     self:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player", OnCastEnd)
     self:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player", OnCastEnd)
     self:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player", OnCastEnd)
+    local function ClearExpiredLastSpellOrb()
+        if mod._active and GetTime() >= (orbState.lastSpellUntil or 0) - 0.04 then
+            orbState.lastSpellIcon = nil
+            orbState.lastSpellUntil = 0
+            orbState.lastSpellName = nil
+            orbState.lastSpellSchool = nil
+            orbState.lastSpellDuration = 0
+            UpdateOrbAppearance(false)
+            UpdateIdleFade(false)
+        end
+    end
     self:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", function(_, _, _, castGUID, spellID)
         local sid = F.PlainNumber(spellID, nil)
         if not sid or sid == 6603 or sid == 75 then return end
@@ -2261,17 +2298,7 @@ function mod:OnEnable()
             if s > 0 and d > 0.1 then
                 SetOrbTimerArc(s, d)
             end
-            C_Timer.After(holdDur + 0.04, function()
-                if mod._active and GetTime() >= (orbState.lastSpellUntil or 0) - 0.04 then
-                    orbState.lastSpellIcon = nil
-                    orbState.lastSpellUntil = 0
-                    orbState.lastSpellName = nil
-                    orbState.lastSpellSchool = nil
-                    orbState.lastSpellDuration = 0
-                    UpdateOrbAppearance(false)
-                    UpdateIdleFade(false)
-                end
-            end)
+            C_Timer.After(holdDur + 0.04, ClearExpiredLastSpellOrb)
         end
     end)
     local QueueAuraUpdate = F.Debounce(0.10, UpdateCombatAuras)

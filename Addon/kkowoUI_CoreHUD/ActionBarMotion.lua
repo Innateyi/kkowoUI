@@ -1661,9 +1661,38 @@ local function ReadActionCooldown(slot)
     return nil, nil, false
 end
 
+local cdWakeTimer = nil
+local cdNextWakeAt = nil
+local cdEventBound = false
+
+local function ScheduleCooldownWake()
+    if cdWakeTimer then
+        cdWakeTimer:Cancel()
+        cdWakeTimer = nil
+    end
+    cdNextWakeAt = nil
+    if not (mod._active and mod:GetDB().cdFinishPulse ~= false) then return end
+    local now = GetTime()
+    local soonest = nil
+    for slot, endAt in pairs(trackedCDs) do
+        if endAt <= now + 0.05 then
+            trackedCDs[slot] = nil
+            local b = slotToBtn[slot]
+            if b then TriggerButtonFX(b, true) end
+        elseif (not soonest) or endAt < soonest then
+            soonest = endAt
+        end
+    end
+    if soonest and C_Timer and C_Timer.NewTimer then
+        cdNextWakeAt = soonest
+        cdWakeTimer = C_Timer.NewTimer(math_max(0.05, soonest - now), ScheduleCooldownWake)
+    end
+end
+
 local function RefreshCooldownWatches()
     if not (mod._active and mod:GetDB().cdFinishPulse ~= false) then return end
     local now = GetTime()
+    local soonest = nil
     for slot, btn in pairs(slotToBtn) do
         if IsSafe(btn) and btn:IsVisible() then
             local start, dur, isSecret = ReadActionCooldown(slot)
@@ -1672,27 +1701,27 @@ local function RefreshCooldownWatches()
                 dur = dur or 0
                 if start > 0 and dur > 2.0 then
                     local endAt = start + dur
-                    local prevEnd = trackedCDs[slot]
-                    if not prevEnd or math_abs(endAt - prevEnd) > 0.35 then
+                    local delay = endAt - now
+                    if delay > 0.1 and delay < 180 then
                         trackedCDs[slot] = endAt
-                        local delay = endAt - now
-                        if delay > 0.1 and delay < 180 then
-                            local sKey = slot
-                            local expectEnd = endAt
-                            C_Timer.After(delay, function()
-                                if not (mod._active and mod:GetDB().cdFinishPulse ~= false) then return end
-                                if trackedCDs[sKey] ~= expectEnd then return end
-                                trackedCDs[sKey] = nil
-                                local b = slotToBtn[sKey]
-                                if b then TriggerButtonFX(b, true) end
-                            end)
-                        end
+                        if (not soonest) or endAt < soonest then soonest = endAt end
+                    else
+                        trackedCDs[slot] = nil
                     end
                 else
                     trackedCDs[slot] = nil
                 end
             end
         end
+    end
+    if soonest then
+        if (not cdNextWakeAt) or soonest < cdNextWakeAt - 0.05 then
+            ScheduleCooldownWake()
+        end
+    elseif cdWakeTimer then
+        cdWakeTimer:Cancel()
+        cdWakeTimer = nil
+        cdNextWakeAt = nil
     end
 end
 
@@ -1808,6 +1837,23 @@ local function InstallEABHooks()
     end
 end
 
+local function SyncCooldownEventRegistration()
+    local want = mod._active == true and mod:GetDB().cdFinishPulse ~= false
+    if want == cdEventBound then return end
+    cdEventBound = want
+    if want then
+        mod:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN", QueueCDCheck)
+    else
+        mod:UnregisterEvent("ACTIONBAR_UPDATE_COOLDOWN")
+        for k in pairs(trackedCDs) do trackedCDs[k] = nil end
+        if cdWakeTimer then
+            cdWakeTimer:Cancel()
+            cdWakeTimer = nil
+            cdNextWakeAt = nil
+        end
+    end
+end
+
 function mod:OnEnable()
     local db = self:GetDB()
     if not db.v2DMRoundMigrated then
@@ -1836,8 +1882,9 @@ function mod:OnEnable()
     self:RegisterEvent("PET_BAR_UPDATE", QueueScan)
     self:RegisterEvent("UPDATE_SHAPESHIFT_FORMS", OnBarPageOrFormChanged)
     -- 冷却事件只更新冷却就绪提醒；整套按钮扫描只在布局类事件（换槽 / 翻页 / 进出战 / 队伍变化）时做，
-    -- 不再随每次公共冷却在战斗中每秒全量重扫数次
-    self:RegisterEvent("ACTIONBAR_UPDATE_COOLDOWN", QueueCDCheck)
+    -- 关闭「冷却完成脉冲」时自动注销 ACTIONBAR_UPDATE_COOLDOWN（零事件开销）
+    cdEventBound = false
+    SyncCooldownEventRegistration()
     self:RegisterEvent("SPELLS_CHANGED", QueueScan)
     self:RegisterEvent("CHAT_MSG_LOOT", QueueLootScan)
     self:RegisterEvent("CHAT_MSG_MONEY", QueueLootScan)
@@ -1854,6 +1901,12 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+    cdEventBound = false
+    if cdWakeTimer then
+        cdWakeTimer:Cancel()
+        cdWakeTimer = nil
+        cdNextWakeAt = nil
+    end
     for k in pairs(trackedCDs) do trackedCDs[k] = nil end
     ResetAllPressedIcons()
     for _, btn in ipairs(btnList) do
@@ -1897,6 +1950,7 @@ function mod:OnDisable()
 end
 
 function mod:OnRefresh()
+    SyncCooldownEventRegistration()
     if not ST.IsFXEnabled("fx_buttonPress") then
         ResetAllPressedIcons()
     end
@@ -1948,7 +2002,7 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         type = "toggle",
         text = "冷却完成脉冲",
         getValue = function() return db.cdFinishPulse ~= false end,
-        setValue = function(v) db.cdFinishPulse = v == true end,
+        setValue = function(v) db.cdFinishPulse = v == true; SyncCooldownEventRegistration() end,
     })
     y = y - h
 

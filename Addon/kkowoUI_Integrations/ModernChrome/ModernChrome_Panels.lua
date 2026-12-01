@@ -643,33 +643,54 @@ do
     -- worldMapShowPlayerCoords / worldMapShowCursorCoords 并把坐标叠在 Polestar 底部栏下方导致双坐标重叠。
     local wmCoordsHooked = false
     local wmDedupActive = false
+    local wmBlizzCoordOverlay = nil
+    local wmLeatrixCoordBar = nil
+    local wmOverlayCount = -1
     local function HideBlizzAndLeatrixMapCoords()
         local wm = _G.WorldMapFrame
         if type(wm) ~= "table" then return end
-        if type(wm.overlayFrames) == "table" then
-            for _, fr in ipairs(wm.overlayFrames) do
+        local ovList = type(wm.overlayFrames) == "table" and wm.overlayFrames or nil
+        if ovList and (not wmBlizzCoordOverlay or #ovList ~= wmOverlayCount) then
+            wmOverlayCount = #ovList
+            for i = 1, #ovList do
+                local fr = ovList[i]
                 if type(fr) == "table" and fr.PlayerCoords and fr.CursorCoords then
-                    local pc, cc, xc = fr.PlayerCoords, fr.CursorCoords, fr.CrosshairCoords
-                    if type(pc) == "table" and pc.Hide then pcall(pc.Hide, pc) end
-                    if type(cc) == "table" and cc.Hide then pcall(cc.Hide, cc) end
-                    if type(xc) == "table" and xc.Hide then pcall(xc.Hide, xc) end
-                    -- 若 Leatrix 主题模式把坐标挪进自建 footerFrame，一并收起
-                    local p = type(pc) == "table" and pc.GetParent and pc:GetParent()
-                    local canvas = wm.GetCanvasContainer and wm:GetCanvasContainer()
-                    if type(p) == "table" and p ~= wm and p ~= fr and p ~= canvas and p.back and p.t and p.Hide then
-                        pcall(p.Hide, p)
-                    end
+                    wmBlizzCoordOverlay = fr
+                    break
                 end
             end
         end
-        -- 收起 Leatrix_Maps 挂在 ScrollContainer 底部的半透明坐标底条（cFrame.back + cFrame.t）
-        local sc = wm.ScrollContainer
-        if type(sc) == "table" and sc.GetChildren then
-            for _, ch in ipairs({ sc:GetChildren() }) do
-                if type(ch) == "table" and ch.back and ch.t and not (ch.GetName and ch:GetName()) then
-                    local h = F.PlainNumber(ch.GetHeight and ch:GetHeight(), 0)
-                    if h >= 14 and h <= 24 and ch.Hide then
-                        pcall(ch.Hide, ch)
+        local fr = wmBlizzCoordOverlay
+        if type(fr) == "table" then
+            local pc, cc, xc = fr.PlayerCoords, fr.CursorCoords, fr.CrosshairCoords
+            if type(pc) == "table" and pc.Hide and F.SafeIsShown(pc) then pcall(pc.Hide, pc) end
+            if type(cc) == "table" and cc.Hide and F.SafeIsShown(cc) then pcall(cc.Hide, cc) end
+            if type(xc) == "table" and xc.Hide and F.SafeIsShown(xc) then pcall(xc.Hide, xc) end
+            -- 若 Leatrix 主题模式把坐标挪进自建 footerFrame，一并收起
+            local p = type(pc) == "table" and pc.GetParent and pc:GetParent()
+            local canvas = wm.GetCanvasContainer and wm:GetCanvasContainer()
+            if type(p) == "table" and p ~= wm and p ~= fr and p ~= canvas and p.back and p.t and p.Hide and F.SafeIsShown(p) then
+                pcall(p.Hide, p)
+            end
+        end
+        -- 仅在 Leatrix_Maps 实际已加载时才查找其坐标底条并缓存，彻底避免每次开图扫描数百个 ScrollContainer 子框体
+        if F.IsAddOnLoaded("Leatrix_Maps") then
+            if wmLeatrixCoordBar and wmLeatrixCoordBar.Hide then
+                if F.SafeIsShown(wmLeatrixCoordBar) then pcall(wmLeatrixCoordBar.Hide, wmLeatrixCoordBar) end
+            else
+                local sc = wm.ScrollContainer
+                if type(sc) == "table" and sc.GetChildren then
+                    local kids = { sc:GetChildren() }
+                    for i = 1, #kids do
+                        local ch = kids[i]
+                        if type(ch) == "table" and ch.back and ch.t and not (ch.GetName and ch:GetName()) then
+                            local h = F.PlainNumber(ch.GetHeight and ch:GetHeight(), 0)
+                            if h >= 14 and h <= 24 and ch.Hide then
+                                wmLeatrixCoordBar = ch
+                                pcall(ch.Hide, ch)
+                                break
+                            end
+                        end
                     end
                 end
             end

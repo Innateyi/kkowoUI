@@ -223,6 +223,113 @@ local function drawRow(panel, row, y, style, color, indent, gap, rightIndent)
     return y + styledAt(panel, left, pad(panel) + indent, y, w, style, leftColor) + gap
 end''',
     ),
+    (
+        'Panel/Render.lua',
+        '''local ticker = CreateFrame("Frame")
+local elapsedSince = 0
+local updateLive = ui.probe("live update", function()
+    for panel, update in pairs(live) do
+        if panel:IsShown() then update() else live[panel] = nil end
+    end
+end)
+ticker:SetScript("OnUpdate", function(_, elapsed)
+    elapsedSince = elapsedSince + elapsed
+    if elapsedSince < .1 then return end
+    elapsedSince = 0
+    if next(live) then updateLive() end
+end)
+
+local function setLive(panel, update)
+    live[panel] = update
+end''',
+        '''local ticker = CreateFrame("Frame")
+ticker:Hide()
+local elapsedSince = 0
+local updateLive = ui.probe("live update", function()
+    for panel, update in pairs(live) do
+        if panel:IsShown() then update() else live[panel] = nil end
+    end
+    if next(live) == nil then ticker:Hide() end
+end)
+ticker:SetScript("OnUpdate", function(_, elapsed)
+    elapsedSince = elapsedSince + elapsed
+    if elapsedSince < .1 then return end
+    elapsedSince = 0
+    if next(live) then updateLive() else ticker:Hide() end
+end)
+
+local function setLive(panel, update)
+    live[panel] = update
+    if update then
+        ticker:Show()
+    elseif next(live) == nil then
+        ticker:Hide()
+    end
+end''',
+    ),
+    (
+        'Integration/Hooks.lua',
+        '''        panel.hooked = true
+        panel:SetScript("OnUpdate", probe("panel update", function(self, elapsed)
+            if not util.canModify(tooltip) then native.cancelFade(self); self:Hide(); return end
+            if native.updateFade(tooltip, self, elapsed) then return end
+            local alpha = util.number((util.call(tooltip.GetAlpha, tooltip)))
+            if self.nativeAlpha and not alpha then
+                self.nativeAlpha = nil
+                restoreNative(tooltip)
+                return
+            end
+            if self.nativeAlpha and alpha ~= 0 then
+                tooltip:SetAlpha(0)
+            end
+            self.elapsed = (self.elapsed or 0) + elapsed
+            if self.elapsed < .25 then return end
+            self.elapsed = 0
+            -- Lines added, or rewritten in place, as the talent window does
+            -- after the game fills the tooltip.
+            local function changed()
+                return not self.comparisonPending and not self.restorePending and not self.contentPending
+                    and tooltip:IsShown() and self.data and (tooltip:NumLines() ~= self.lineCount
+                    or (self.fingerprint and self.fingerprint ~= fingerprint(tooltip, self.data)))
+            end
+            if changed() then
+                C_Timer.After(0, probe("timer content check", function()
+                    if showsDataType(tooltip, self) and changed() then update(tooltip, self.data) end
+                end))
+            end
+        end))''',
+        '''        local function panelContentChanged(p)
+            return not p.comparisonPending and not p.restorePending and not p.contentPending
+                and tooltip:IsShown() and p.data and (tooltip:NumLines() ~= p.lineCount
+                or (p.fingerprint and p.fingerprint ~= fingerprint(tooltip, p.data)))
+        end
+        local function deferredContentCheck()
+            if showsDataType(tooltip, panel) and panelContentChanged(panel) then update(tooltip, panel.data) end
+        end
+        local deferredContentCheckProbed = probe("timer content check", deferredContentCheck)
+        panel.hooked = true
+        panel:SetScript("OnUpdate", probe("panel update", function(self, elapsed)
+            if not util.canModify(tooltip) then native.cancelFade(self); self:Hide(); return end
+            if native.updateFade(tooltip, self, elapsed) then return end
+            local alpha = util.number((util.call(tooltip.GetAlpha, tooltip)))
+            if self.nativeAlpha and not alpha then
+                self.nativeAlpha = nil
+                restoreNative(tooltip)
+                return
+            end
+            if self.nativeAlpha and alpha ~= 0 then
+                tooltip:SetAlpha(0)
+            end
+            self.elapsed = (self.elapsed or 0) + elapsed
+            if self.elapsed < .25 then return end
+            self.elapsed = 0
+            -- Lines added, or rewritten in place, as the talent window does
+            -- after the game fills the tooltip.
+            if panelContentChanged(self) then
+                C_Timer.After(0, deferredContentCheckProbed)
+            end
+        end))''',
+    ),
 ]
 
 

@@ -4157,6 +4157,353 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-56：EUI 设置面板按钮有效性、去重与 WideButton 联动', test_56_eui_options_buttons_dedup_and_validity)
 
+    # 57. Phase 2：开图卡顿专项治理（ZoneLabels/ModernChrome/PolestarNavPlus/TooltipStyle）+ OpenMap 可逆补丁校验
+    def test_57_phase2_map_stutter_and_openmap_patch():
+        import importlib.util
+        import shutil
+
+        lua, mock, _ = boot_full()
+
+        # A) ZoneLabels：站立在有船/飞艇的杜隆塔尔(1411)且大地图关闭时，必须 0 活跃 OnUpdate；
+        #    关闭底部悬停条时开大地图也 0 活跃 OnUpdate；开启后开图激活、关图立刻停；同尺寸同地图重绘去重
+        lua.execute(r'''
+            _G.__T57_ORIG_MAP = _G.C_Map.GetBestMapForUnit
+            _G.C_Map.GetBestMapForUnit = function() return 1411 end
+            WorldMapFrame:Hide()
+            local zl = kkowoUI.Modules.Get("zoneLabels")
+            if zl and not zl._active then zl:SetEnabled(true) end
+            zl:GetDB().showBottomBar = false
+            zl:OnRefresh()
+        ''')
+        mock.FireEvent('ZONE_CHANGED_NEW_AREA')
+        mock.StepTime(0.5, 10)
+        ou_closed = list(mock.GetActiveOnUpdates().values())
+
+        lua.execute('WorldMapFrame:Show()')
+        mock.StepTime(0.2, 4)
+        ou_open_bar_off = list(mock.GetActiveOnUpdates().values())
+
+        lua.execute(r'''
+            local zl = kkowoUI.Modules.Get("zoneLabels")
+            zl:GetDB().showBottomBar = true
+            zl:OnRefresh()
+        ''')
+        mock.StepTime(0.1, 2)
+        ou_open_bar_on = list(mock.GetActiveOnUpdates().values())
+
+        # B) ModernChrome_Panels：未加载 Leatrix_Maps 时，开关 WorldMapFrame 不得全量扫描 ScrollContainer:GetChildren()
+        # C) TooltipStyle：内置 PrettyTooltip 启用时，GameTooltip:OnShow 不得全量扫描 UIParent:GetChildren()
+        res_scan = lua.eval(r'''(function()
+            local sc = WorldMapFrame.ScrollContainer
+            local origScGet = sc.GetChildren
+            local scCalls = 0
+            sc.GetChildren = function(self)
+                scCalls = scCalls + 1
+                return origScGet(self)
+            end
+            local origUiGet = UIParent.GetChildren
+            local uiCalls = 0
+            UIParent.GetChildren = function(self)
+                uiCalls = uiCalls + 1
+                return origUiGet(self)
+            end
+            WorldMapFrame:Hide()
+            WorldMapFrame:Show()
+            -- 模拟 PrettyTooltip 把原生 GameTooltip alpha 压 0 后触发 OnShow
+            GameTooltip:Hide()
+            GameTooltip:SetAlpha(0)
+            GameTooltip:Show()
+            sc.GetChildren = origScGet
+            UIParent.GetChildren = origUiGet
+            return { scCalls = scCalls, uiCalls = uiCalls }
+        end)()''')
+        mock.StepTime(0.3, 6)
+        lua.execute('WorldMapFrame:Hide()')
+        mock.StepTime(0.1, 2)
+        ou_after_close = list(mock.GetActiveOnUpdates().values())
+
+        # D) PolestarNavPlus：同目标同坐标多次轮询仅 SetLayer("kkowoQuestObjects") 1 次，且进副本停掉 scanTicker
+        res_ps = lua.eval(r'''(function()
+            local psMod = kkowoUI.Modules.Get("polestarNavPlus")
+            if psMod and not psMod._active then psMod:SetEnabled(true) end
+            local setLayerCalls = 0
+            local wp = { map = 1411, x = 52.0, y = 43.0, stepIndex = 1, goalIndex = 1 }
+            local goal = { t = "interact", object = 50001, label = "补给箱" }
+            local guide = { steps = { { goals = { goal } } } }
+            _G.Polestar = {
+                Engine = {
+                    GetWaypoint = function() return wp end,
+                    GetGuide = function() return guide end,
+                },
+                Codex = {
+                    IsLoaded = function() return true end,
+                    Object = function(oid)
+                        if oid == 50001 then
+                            return { spawns = { [1411] = { { 52.1, 43.2 } } } }
+                        end
+                    end,
+                },
+                Pins = {
+                    SetLayer = function(name, pins, opts)
+                        if name == "kkowoQuestObjects" then
+                            setLayerCalls = setLayerCalls + 1
+                        end
+                    end,
+                    ClearLayer = function() end,
+                },
+            }
+            _G.__T57_IN_INST = false
+            _G.__T57_ORIG_INST = _G.IsInInstance
+            _G.IsInInstance = function() return _G.__T57_IN_INST, _G.__T57_IN_INST and "party" or "none" end
+            _G.__T57_SET_LAYER = function() return setLayerCalls end
+            _G.__T57_WP = wp
+            return true
+        end)()''')
+        mock.FireEvent('PLAYER_ENTERING_WORLD', False, False)
+        mock.StepTime(2.6, 10)  # 覆盖 3 次 0.8s ticker：后 2 次必须 O(1) 签名短路
+        calls_same_goal = int(lua.eval('_G.__T57_SET_LAYER()'))
+
+        # 进入副本：scanTicker 必须停止，再推进 3 秒即使坐标变了也不得再触发 SetLayer
+        lua.execute(r'''
+            _G.__T57_IN_INST = true
+            _G.__T57_WP.x = 61.0
+        ''')
+        mock.FireEvent('PLAYER_ENTERING_WORLD', False, False)
+        calls_after_enter_inst = int(lua.eval('_G.__T57_SET_LAYER()'))
+        mock.StepTime(3.0, 10)
+        calls_in_inst = int(lua.eval('_G.__T57_SET_LAYER()'))
+        lua.execute(r'''
+            _G.IsInInstance = _G.__T57_ORIG_INST
+            _G.C_Map.GetBestMapForUnit = _G.__T57_ORIG_MAP
+        ''')
+
+        assert len(ou_closed) == 0, f'ZoneLabels 关图站立在运输区仍有常驻 OnUpdate: {ou_closed}'
+        assert len(ou_open_bar_off) == 0, f'ZoneLabels 关底部悬停条后开图仍有 OnUpdate: {ou_open_bar_off}'
+        assert len(ou_open_bar_on) >= 1, 'ZoneLabels 开底部悬停条且开图时 hoverPoller 未启动'
+        assert len(ou_after_close) == 0, f'ZoneLabels 关图后 hoverPoller 未停止: {ou_after_close}'
+        assert int(res_scan['scCalls']) == 0, f'未装 Leatrix_Maps 时开图仍扫描 ScrollContainer:GetChildren(): {res_scan}'
+        assert int(res_scan['uiCalls']) == 0, f'TooltipStyle 开提示框仍扫描 UIParent:GetChildren(): {res_scan}'
+        assert calls_same_goal == 1, f'PolestarNavPlus 同任务坐标多次轮询未短路 SetLayer (calls={calls_same_goal})'
+        assert calls_in_inst == calls_after_enter_inst, f'PolestarNavPlus 进副本后 scanTicker 未停止 ({calls_after_enter_inst} -> {calls_in_inst})'
+
+        # E) OpenMap 可逆补丁全链路校验（临时副本，不碰游戏目录）
+        om_src = REPO.parent / 'other-plugins' / 'OpenMap' / 'OpenMap'
+        om_note = '未检出 OpenMap 源码跳过'
+        if om_src.is_dir():
+            patch_path = REPO / 'Patches' / 'openmap_perf_optimize.py'
+            spec = importlib.util.spec_from_file_location('openmap_perf_optimize', str(patch_path))
+            pmod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(pmod)
+            with tempfile.TemporaryDirectory() as td:
+                tmp_om = pathlib.Path(td) / 'OpenMap'
+                tmp_bk = pathlib.Path(td) / 'backups'
+                shutil.copytree(om_src, tmp_om)
+                orig_bk = pmod.BACKUP_ROOT
+                pmod.BACKUP_ROOT = str(tmp_bk)
+                try:
+                    st1, msg1 = pmod.run(str(tmp_om), check_only=True)
+                    st2, msg2 = pmod.run(str(tmp_om), check_only=False)
+                    st3, msg3 = pmod.run(str(tmp_om), check_only=False)
+                finally:
+                    pmod.BACKUP_ROOT = orig_bk
+                assert st1 == 'READY', f'OpenMap 补丁 --check 应为 READY: {st1} {msg1}'
+                assert st2 == 'PATCHED', f'OpenMap 补丁 --apply 应为 PATCHED: {st2} {msg2}'
+                assert st3 == 'APPLIED', f'OpenMap 补丁二次执行不幂等: {st3} {msg3}'
+
+                compile_fn = lua.eval(r'''(function(src, chunkName)
+                    local fn, err = loadstring(src, chunkName)
+                    return fn ~= nil, tostring(err or "")
+                end)''')
+                for rel in ('Map/Window.lua', 'Map/Stitch.lua', 'Map/WorldMap.lua'):
+                    code = (tmp_om / rel).read_text(encoding='utf-8-sig')
+                    ok_c, err_c = compile_fn(code, '@' + rel)
+                    assert ok_c is True, f'补丁后 {rel} Lua 5.1 语法编译失败: {err_c}'
+
+                # 抽取并实测补丁后 S.RefreshExplored(onlyMaps) 的增量刷新语义
+                stitch_code = (tmp_om / 'Map/Stitch.lua').read_text(encoding='utf-8-sig')
+                idx_start = stitch_code.index('function S.RefreshExplored(onlyMaps)')
+                idx_end = stitch_code.index('\nend', idx_start) + 4
+                refresh_snippet = stitch_code[idx_start:idx_end]
+                inc_res = lua.eval(r'''(function(snippet)
+                    local queried = {}
+                    local S = { exploredHooks = {}, ApplyGrade = function() end, RefreshFound = function() end }
+                    local pieces = {
+                        [1411] = { ["256:256:0:0"] = { unexplored = true } },
+                        [1412] = { ["256:256:0:0"] = { unexplored = true } },
+                        [1413] = { ["256:256:0:0"] = { unexplored = true } },
+                    }
+                    local cities = { Refresh = function() return false end }
+                    local Shade = { Places = { Refresh = function() end } }
+                    local lastGrade = nil
+                    local origCMEI = _G.C_MapExplorationInfo
+                    _G.C_MapExplorationInfo = {
+                        GetExploredMapTextures = function(mid)
+                            queried[#queried + 1] = mid
+                            return { { textureWidth = 256, textureHeight = 256, offsetX = 0, offsetY = 0 } }
+                        end,
+                    }
+                    local env = setmetatable({
+                        S = S, pieces = pieces, cities = cities, Shade = Shade, lastGrade = lastGrade,
+                    }, { __index = _G })
+                    local fn = assert(loadstring(snippet, "@StitchRefreshTest"))
+                    setfenv(fn, env)
+                    fn()
+                    S.RefreshExplored({ [1411] = true })
+                    local incCount = #queried
+                    local incMap = queried[1]
+                    local m1411Un = pieces[1411]["256:256:0:0"].unexplored
+                    local m1412Un = pieces[1412]["256:256:0:0"].unexplored
+                    queried = {}
+                    S.RefreshExplored(nil)
+                    local fullCount = #queried
+                    _G.C_MapExplorationInfo = origCMEI
+                    return { incCount = incCount, incMap = incMap, m1411Un = m1411Un, m1412Un = m1412Un, fullCount = fullCount }
+                end)''')(refresh_snippet)
+                assert int(inc_res['incCount']) == 1 and int(inc_res['incMap']) == 1411, f'OpenMap 增量刷新未收敛到单区: {dict(inc_res)}'
+                assert inc_res['m1411Un'] is False and inc_res['m1412Un'] is True, f'OpenMap 增量刷新误伤非脏区: {dict(inc_res)}'
+                assert int(inc_res['fullCount']) == 3, f'OpenMap nil 回退全量扫描失效: {dict(inc_res)}'
+                om_note = 'OpenMap补丁 READY->PATCHED->APPLIED + 3文件Lua5.1编译 + 增量刷新(1/3)通过'
+
+        return f'ZoneLabels 0常驻OnUpdate + ModernChrome/TooltipStyle 0扫描 + Polestar短路/进本停表 + {om_note}'
+
+    check('审计回归-57：Phase 2 开图卡顿治理与 OpenMap 补丁校验', test_57_phase2_map_stutter_and_openmap_patch)
+
+    # 58. Phase 2：战斗 CPU / GC 与事件注销优化（Tooltip Render ticker / WorldNames / NameplateMotion / CoreHUD / ActionBarMotion / StyleTokens）
+    def test_58_phase2_combat_cpu_gc_optimizations():
+        lua, mock, _ = boot_full()
+
+        # A) 启动稳态且大地图关闭时：全插件 0 活跃 OnUpdate（含内置 PrettyTooltip Render.lua ticker 默认隐藏不空转）
+        lua.execute('WorldMapFrame:Hide()')
+        mock.StepTime(0.5, 10)
+        ou_boot = list(mock.GetActiveOnUpdates().values())
+        assert len(ou_boot) == 0, f'启动稳态空闲时仍有活跃 OnUpdate（疑 Render.lua ticker 或常驻轮询空转）: {ou_boot}'
+
+        # B) WorldNames：普通怪物/玩家姓名板(UnitIsGameObject=false) 0 个 C_Timer.After；
+        #    世界物件名牌多次出现合并为共享刷新计时器（不逐个开闭包）
+        res_wn = lua.eval(r'''(function()
+            local wn = kkowoUI.Modules.Get("worldNames")
+            if wn and not wn._active then wn:SetEnabled(true) end
+            local origAfter = C_Timer.After
+            local origIsObj = _G.UnitIsGameObject
+            local timerCalls = 0
+            C_Timer.After = function(d, fn)
+                timerCalls = timerCalls + 1
+                return origAfter(d, fn)
+            end
+            _G.UnitIsGameObject = function(u) return u == "nameplate_obj1" or u == "nameplate_obj2" end
+            local h = wn._handlers and wn._handlers["NAME_PLATE_UNIT_ADDED"]
+            assert(h, "worldNames 未注册 NAME_PLATE_UNIT_ADDED")
+            h(wn, "NAME_PLATE_UNIT_ADDED", "nameplate1")
+            h(wn, "NAME_PLATE_UNIT_ADDED", "nameplate2")
+            local nonObjTimers = timerCalls
+            h(wn, "NAME_PLATE_UNIT_ADDED", "nameplate_obj1")
+            h(wn, "NAME_PLATE_UNIT_ADDED", "nameplate_obj2")
+            local objTimers = timerCalls
+            C_Timer.After = origAfter
+            _G.UnitIsGameObject = origIsObj
+            return { nonObjTimers = nonObjTimers, objTimers = objTimers }
+        end)()''')
+        assert int(res_wn['nonObjTimers']) == 0, f'WorldNames 对普通怪仍开定时器: {dict(res_wn)}'
+        assert int(res_wn['objTimers']) == 2, f'WorldNames 对多物件未合并定时刷新(应为2次而非4次): {dict(res_wn)}'
+
+        # C) NameplateMotion：trailMode == "off" 时动态注销 UNIT_HEALTH；切回 boss 时重新注册
+        res_np = lua.eval(r'''(function()
+            local np = kkowoUI.Modules.Get("nameplateMotion")
+            if np and not np._active then np:SetEnabled(true) end
+            np:GetDB().trailMode = "off"
+            np:OnRefresh()
+            local regOff = np._eventFrame:IsEventRegistered("UNIT_HEALTH") == true
+            np:GetDB().trailMode = "boss"
+            np:OnRefresh()
+            local regOn = np._eventFrame:IsEventRegistered("UNIT_HEALTH") == true
+            return { regOff = regOff, regOn = regOn }
+        end)()''')
+        assert res_np['regOff'] is False, 'NameplateMotion trailMode=off 未注销 UNIT_HEALTH'
+        assert res_np['regOn'] is True, 'NameplateMotion trailMode=boss 未恢复注册 UNIT_HEALTH'
+
+        # D) CoreHUD：同帧 UNIT_POWER_FREQUENT + UNIT_POWER_UPDATE 去重为 1 次刷新，独立事件仍可用；
+        #    已有目标时非目标小怪 NAME_PLATE_UNIT_ADDED 不反复触发 SyncTargetPlateVisibility
+        res_ch = lua.eval(r'''(function(mock)
+            local chMod = kkowoUI.Modules.Get("coreHUD")
+            if chMod and not chMod._active then chMod:SetEnabled(true) end
+            local CH = kkowoUI._CoreHUD
+            local bar = CH.coreFrame and CH.coreFrame._ppWing and CH.coreFrame._ppWing._bar
+            assert(bar, "CoreHUD 能量条未创建")
+            local origSetVal = bar.SetValue
+            local setCalls = 0
+            bar.SetValue = function(self, ...)
+                setCalls = setCalls + 1
+                return origSetVal(self, ...)
+            end
+            local hFreq = chMod._handlers["UNIT_POWER_FREQUENT"]
+            local hUpd = chMod._handlers["UNIT_POWER_UPDATE"]
+            hFreq(chMod, "UNIT_POWER_FREQUENT", "player", "MANA")
+            hUpd(chMod, "UNIT_POWER_UPDATE", "player", "MANA")
+            local sameFrameCalls = setCalls
+            mock.StepTime(0.05, 1)
+            hUpd(chMod, "UNIT_POWER_UPDATE", "player", "MANA")
+            local standaloneCalls = setCalls
+            bar.SetValue = origSetVal
+
+            mock.SetUnit("target", { exists = true, name = "首领", guid = "Creature-0-0-0-0-1001-1" })
+            mock.SetUnit("nameplate1", { exists = true, name = "首领", guid = "Creature-0-0-0-0-1001-1" })
+            mock.SetUnit("nameplate2", { exists = true, name = "杂兵", guid = "Creature-0-0-0-0-2002-1" })
+            local syncCalls = 0
+            local origSync = CH.SyncTargetPlateVisibility
+            CH.SyncTargetPlateVisibility = function() syncCalls = syncCalls + 1 end
+            local hPlate = chMod._handlers["NAME_PLATE_UNIT_ADDED"]
+            hPlate(chMod, "NAME_PLATE_UNIT_ADDED", "nameplate2")
+            local otherCalls = syncCalls
+            hPlate(chMod, "NAME_PLATE_UNIT_ADDED", "nameplate1")
+            local targetCalls = syncCalls
+            CH.SyncTargetPlateVisibility = origSync
+            mock.ClearUnits()
+            return {
+                sameFrameCalls = sameFrameCalls,
+                standaloneCalls = standaloneCalls,
+                otherCalls = otherCalls,
+                targetCalls = targetCalls,
+            }
+        end)''')(mock)
+        assert int(res_ch['sameFrameCalls']) == 1, f'CoreHUD 同帧 FREQUENT+UPDATE 未去重: {dict(res_ch)}'
+        assert int(res_ch['standaloneCalls']) == 2, f'CoreHUD 独立 UNIT_POWER_UPDATE 被误吞: {dict(res_ch)}'
+        assert int(res_ch['otherCalls']) == 0 and int(res_ch['targetCalls']) == 1, f'CoreHUD 非目标姓名板未短路: {dict(res_ch)}'
+
+        # E) ActionBarMotion：cdFinishPulse == false 时注销 ACTIONBAR_UPDATE_COOLDOWN；开启恢复
+        res_ab = lua.eval(r'''(function()
+            local ab = kkowoUI.Modules.Get("actionBarMotion")
+            if ab and not ab._active then ab:SetEnabled(true) end
+            ab:GetDB().cdFinishPulse = false
+            ab:OnRefresh()
+            local regOff = ab._eventFrame:IsEventRegistered("ACTIONBAR_UPDATE_COOLDOWN") == true
+            ab:GetDB().cdFinishPulse = true
+            ab:OnRefresh()
+            local regOn = ab._eventFrame:IsEventRegistered("ACTIONBAR_UPDATE_COOLDOWN") == true
+            return { regOff = regOff, regOn = regOn }
+        end)()''')
+        assert res_ab['regOff'] is False, 'ActionBarMotion cdFinishPulse=false 未注销 ACTIONBAR_UPDATE_COOLDOWN'
+        assert res_ab['regOn'] is True, 'ActionBarMotion cdFinishPulse=true 未恢复注册 ACTIONBAR_UPDATE_COOLDOWN'
+
+        # F) StyleTokens：空技能格(GetTexture/GetAtlas 均为 nil 且未加载) 收到 PET_BAR_UPDATE 不得唤醒 maskWaitFrame
+        lua.execute(r'''
+            local host = CreateFrame("Frame", nil, UIParent)
+            host:SetSize(36, 36)
+            host:Show()
+            local emptyTex = host:CreateTexture(nil, "ARTWORK")
+            emptyTex.IsObjectLoaded = function() return false end
+            emptyTex.GetTexture = function() return nil end
+            emptyTex.GetAtlas = function() return nil end
+            kkowoUI.StyleTokens.MaskTexture(host, emptyTex, 6)
+        ''')
+        mock.FireEvent('PET_BAR_UPDATE')
+        mock.FireEvent('ACTIONBAR_SLOT_CHANGED', 1)
+        ou_after_empty = list(mock.GetActiveOnUpdates().values())
+        assert len(ou_after_empty) == 0, f'StyleTokens 空技能格在 PET_BAR_UPDATE 时仍唤醒 maskWaitFrame: {ou_after_empty}'
+
+        return 'Render.lua 0空转 + WorldNames 0普通怪定时 + Nameplate/ActionBar动态注销 + CoreHUD同帧去重 + StyleTokens空格0唤醒全部通过'
+
+    check('审计回归-58：Phase 2 战斗 CPU/GC 与事件注销优化', test_58_phase2_combat_cpu_gc_optimizations)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

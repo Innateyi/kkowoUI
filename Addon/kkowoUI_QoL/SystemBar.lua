@@ -726,6 +726,33 @@ local function ShowTopAddonsMemory()
     end
 end
 
+local function UpdateHearthstoneBadge()
+    if not barFrame then return end
+    local db = mod:GetDB()
+    local showBadges = db.showBadges ~= false
+    local hsCD = GetHearthstoneCooldown()
+    for i = 1, #iconButtons do
+        local btn = iconButtons[i]
+        if btn._def.hearthstone then
+            if hsCD > 0 then
+                btn._icon:SetAlpha(0.45)
+                if showBadges then
+                    btn._badge:SetTextColor(1, 1, 1, 1)
+                    btn._badge:SetText(hsCD >= 60 and (math_floor(hsCD / 60 + 0.5) .. "m") or (math_floor(hsCD) .. "s"))
+                    btn._badge:Show()
+                else
+                    btn._badge:Hide()
+                end
+            else
+                btn._icon:SetAlpha(0.92)
+                btn._badge:Hide()
+            end
+            break
+        end
+    end
+    hsCooling = hsCD > 0
+end
+
 local function UpdateBadges(allowNotify)
     if not barFrame then return end
     local db = mod:GetDB()
@@ -1601,11 +1628,14 @@ function mod:OnEnable()
         UpdateBadges(true)
     end
     local onPointsChanged = F.Debounce(0.15, OnTalentOrLegacyChanged)
+    local onSocialChanged = F.Debounce(0.25, UpdateBadges)
+    local onHearthstoneCD = F.Debounce(0.25, UpdateHearthstoneBadge)
 
-    self:RegisterEvent("FRIENDLIST_UPDATE", UpdateBadges)
-    self:RegisterEvent("BN_FRIEND_INFO_CHANGED", UpdateBadges)
-    self:RegisterEvent("GUILD_ROSTER_UPDATE", UpdateBadges)
-    self:RegisterEvent("BAG_UPDATE_COOLDOWN", UpdateBadges)
+    self:RegisterEvent("FRIENDLIST_UPDATE", onSocialChanged)
+    self:RegisterEvent("BN_FRIEND_INFO_CHANGED", onSocialChanged)
+    self:RegisterEvent("GUILD_ROSTER_UPDATE", onSocialChanged)
+    -- 战斗中每次 GCD/饰品都会刷 BAG_UPDATE_COOLDOWN：仅防抖刷新炉石单按钮，不再全量重查好友/公会/天赋
+    self:RegisterEvent("BAG_UPDATE_COOLDOWN", onHearthstoneCD)
     self:RegisterEvent("PLAYER_TALENT_UPDATE", onPointsChanged)
     self:RegisterEvent("TRAIT_CONFIG_UPDATED", onPointsChanged)
     self:RegisterEvent("TRAIT_TREE_CURRENCY_INFO_UPDATED", onPointsChanged)

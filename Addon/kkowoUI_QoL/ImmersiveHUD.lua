@@ -15,9 +15,12 @@ local F = _G.kkowoUI
 if not F then return end
 local ipairs, next, pairs, pcall, tostring, type = ipairs, next, pairs, pcall, tostring, type
 local math_abs, math_floor, math_max, math_min = math.abs, math.floor, math.max, math.min
+local table_remove = table.remove
 local setmetatable = setmetatable
 local CreateFrame = CreateFrame
 local C_Timer = C_Timer
+local GetTime = GetTime
+local InCombatLockdown = InCombatLockdown
 
 ----------------------------------------------------------------------
 --  模块 1：immersiveHUD — 沉浸探索模式
@@ -49,10 +52,21 @@ do
         },
     })
 
-    -- 全部 EUI 动作条（EABBar_<key>）；是否显示、是否「悬停才显示」、平时透明度都以 EUI 自己的设置为准
+    -- 全部 EUI 动作条（EABBar_<key>）；预构建静态全局名表，彻底消除 0.15s 悬停轮询的字符串拼接 GC
     local EUI_BAR_KEYS = {
         "MainBar", "Bar2", "Bar3", "Bar4", "Bar5", "Bar6", "Bar7", "Bar8", "Bar9", "Bar10",
         "StanceBar", "PetBar",
+    }
+    local EUI_BAR_FRAME_NAMES = {}
+    for i = 1, #EUI_BAR_KEYS do
+        EUI_BAR_FRAME_NAMES[i] = "EABBar_" .. EUI_BAR_KEYS[i]
+    end
+    local ECME_WRAP_NAMES = {}
+    for i = 1, 30 do
+        ECME_WRAP_NAMES[i] = "ECME_TBBWrap" .. i
+    end
+    local EDM_FRAME_NAMES = {
+        "EllesmereUIDMFrame1", "EllesmereUIDMFrame2", "EllesmereUIDMFrame3", "EllesmereUIDMFrame4",
     }
 
     local managed = setmetatable({}, { __mode = "k" })   -- frame -> true（本模块已接管过透明度）
@@ -63,10 +77,20 @@ do
     local alphaGuardBusy = false
     local animTargets = {}                                -- frame -> targetAlpha（保持纯数字，与悬停恢复逻辑完全兼容）
     local animCurves = {}                                 -- frame -> { from, to, dur, elapsed }（2g smoothstep 曲线状态）
+    local curvePool = {}                                  -- 复用曲线表，零 GC
     local hoverTicker = nil
+    local hoverScanCount = 0
     local isImmersiveNow = false
     local unlockHooked = false
     local BASE_FADE_DUR = 0.45
+
+    local function ReleaseCurve(frame)
+        local c = animCurves[frame]
+        if c then
+            animCurves[frame] = nil
+            curvePool[#curvePool + 1] = c
+        end
+    end
 
     local function UseSmoothstepFade()
         local ST = F.StyleTokens
@@ -138,7 +162,7 @@ do
                     if p >= 1 then
                         SafeSetManagedAlpha(frame, curve.to)
                         animTargets[frame] = nil
-                        animCurves[frame] = nil
+                        ReleaseCurve(frame)
                     else
                         local s = p * p * (3 - 2 * p)
                         local curA = curve.from + (curve.to - curve.from) * s
@@ -161,7 +185,7 @@ do
                 end
             else
                 animTargets[frame] = nil
-                animCurves[frame] = nil
+                ReleaseCurve(frame)
             end
         end
         if not anyActive then
@@ -184,7 +208,7 @@ do
             end
             if instant then
                 animTargets[frame] = nil
-                animCurves[frame] = nil
+                ReleaseCurve(frame)
                 -- 瞬时设置透明度时无条件写入引擎，确保首次未初始化追踪值不会跳过导致框体停在 0 不可见态
                 SafeSetManagedAlpha(frame, goal)
                 return
@@ -192,7 +216,7 @@ do
             local dist = math_abs(goal - cur)
             if dist <= 0.005 then
                 animTargets[frame] = nil
-                animCurves[frame] = nil
+                ReleaseCurve(frame)
                 if dist > 0.001 then
                     SafeSetManagedAlpha(frame, goal)
                 end
@@ -206,17 +230,18 @@ do
             local baseDur = (goal > cur) and 0.15 or BASE_FADE_DUR
             local dur = baseDur * math_max(0.25, math_min(1.0, dist))
             animTargets[frame] = goal
-            animCurves[frame] = {
-                from = cur,
-                to = goal,
-                dur = dur,
-                elapsed = 0,
-            }
+            local c = existing or table_remove(curvePool)
+            if not c then c = {} end
+            c.from = cur
+            c.to = goal
+            c.dur = dur
+            c.elapsed = 0
+            animCurves[frame] = c
             animFrame:Show()
             return
         end
 
-        animCurves[frame] = nil
+        ReleaseCurve(frame)
         local cur = F.PlainNumber(frame.GetAlpha and frame:GetAlpha(), goal)
         if instant then
             animTargets[frame] = nil
@@ -270,33 +295,36 @@ do
         return false
     end
 
+    local function AddTargetFrame(f, rest)
+        if not f or seenBuf[f] then return end
+        if F.IsForbiddenFrame(f) or not F.SafeIsShown(f) then return end
+        if f._visHidden == true then return end
+        -- 不抢占被 EUI 自身 visibility="never" 隐藏（alpha==0 且未由本模块接管）的框体
+        local a = F.PlainNumber(f:GetAlpha(), 1)
+        if managed[f] or animTargets[f] ~= nil or a > 0.02 then
+            seenBuf[f] = true
+            restAlpha[f] = rest or 1
+            targetBuf[#targetBuf + 1] = f
+        end
+    end
+
+    local function AddTargetByName(name, rest)
+        AddTargetFrame(_G[name], rest)
+    end
+
     local function CollectTargets()
         local db = mod:GetDB()
         for i = #targetBuf, 1, -1 do targetBuf[i] = nil end
         for k in pairs(seenBuf) do seenBuf[k] = nil end
-        local function addFrame(f, rest)
-            if not f or seenBuf[f] then return end
-            if F.IsForbiddenFrame(f) or not F.SafeIsShown(f) then return end
-            if f._visHidden == true then return end
-            -- 不抢占被 EUI 自身 visibility="never" 隐藏（alpha==0 且未由本模块接管）的框体
-            local a = F.PlainNumber(f:GetAlpha(), 1)
-            if managed[f] or animTargets[f] ~= nil or a > 0.02 then
-                seenBuf[f] = true
-                restAlpha[f] = rest or 1
-                targetBuf[#targetBuf + 1] = f
-            end
-        end
-        local function addByName(name, rest)
-            addFrame(_G[name], rest)
-        end
 
         if db.fadeActionBars ~= false then
-            for _, key in ipairs(EUI_BAR_KEYS) do
-                local f = _G["EABBar_" .. key]
+            for i = 1, #EUI_BAR_KEYS do
+                local key = EUI_BAR_KEYS[i]
+                local f = _G[EUI_BAR_FRAME_NAMES[i]]
                 if f then
                     euiBarKeyOf[f] = key
                     local rest, gated = EUIBarRest(key)
-                    if not gated and rest > 0.02 then addFrame(f, rest) end
+                    if not gated and rest > 0.02 then AddTargetFrame(f, rest) end
                 end
             end
         end
@@ -304,38 +332,38 @@ do
             local cdm = ModuleNS("EllesmereUICooldownManager")
             if cdm and type(cdm.cdmBarFrames) == "table" then
                 for _, f in pairs(cdm.cdmBarFrames) do
-                    if type(f) == "table" and f._visHidden ~= true then addFrame(f) end
+                    if type(f) == "table" and f._visHidden ~= true then AddTargetFrame(f) end
                 end
             end
-            for i = 1, 30 do addByName("ECME_TBBWrap" .. i) end
+            for i = 1, 30 do AddTargetByName(ECME_WRAP_NAMES[i]) end
         end
         if db.fadeCoreHUD ~= false then
-            addByName("kkowoUI_CoreHUD")
-            addByName("kkowoUI_PetHUD")
+            AddTargetByName("kkowoUI_CoreHUD")
+            AddTargetByName("kkowoUI_PetHUD")
         end
         if db.fadeStats ~= false then
-            addByName("EUI_SecondaryStats")
-            addByName("kkowoUI_StatsCard")
+            AddTargetByName("EUI_SecondaryStats")
+            AddTargetByName("kkowoUI_StatsCard")
         end
         if db.fadeTimers ~= false then
-            addByName("kkowoUI_WeaponProcBars")
-            addByName("kkowoUI_WeaponEnchantBars")
+            AddTargetByName("kkowoUI_WeaponProcBars")
+            AddTargetByName("kkowoUI_WeaponEnchantBars")
         end
         if db.fadeQuestTracker ~= false then
-            addByName("EUI_CustomQuestTracker")
+            AddTargetByName("EUI_CustomQuestTracker")
         end
         if db.fadeDamageMeter ~= false then
-            for i = 1, 4 do addByName("EllesmereUIDMFrame" .. i) end
-            addByName("EDM_Win1")
+            for i = 1, 4 do AddTargetByName(EDM_FRAME_NAMES[i]) end
+            AddTargetByName("EDM_Win1")
         end
         if db.fadeSystemBar ~= false then
-            addByName("kkowoUI_SystemBar")
+            AddTargetByName("kkowoUI_SystemBar")
         end
         if db.fadeXPBar == true then
-            addByName("kkowoUI_XPBar")
+            AddTargetByName("kkowoUI_XPBar")
         end
         if db.fadeMinimap == true then
-            addByName("MinimapCluster")
+            AddTargetByName("MinimapCluster")
         end
 
         -- 父子都在名单里时只淡父框体（否则透明度相乘，子框体会淡得过头，例如属性卡片挂在 EUI 属性面板上）
@@ -346,7 +374,7 @@ do
             while p and depth < 10 do
                 if F.IsForbiddenFrame(p) then break end
                 if seenBuf[p] then
-                    table.remove(targetBuf, i)
+                    table_remove(targetBuf, i)
                     break
                 end
                 p = p.GetParent and p:GetParent() or nil
@@ -483,29 +511,75 @@ do
         FadeFrameTo(f, restAlpha[f] or 1.0, instant or not shown)
     end
 
+    local toRestoreBuf = {}
     local function RestoreAllManaged(instant)
-        local toRestore = {}
+        for k in pairs(toRestoreBuf) do toRestoreBuf[k] = nil end
         for frame in pairs(managed) do
-            toRestore[frame] = true
+            toRestoreBuf[frame] = true
             managed[frame] = nil
             desiredAlpha[frame] = nil
         end
         for frame in pairs(animTargets) do
-            toRestore[frame] = true
+            toRestoreBuf[frame] = true
         end
-        for frame in pairs(toRestore) do
+        for frame in pairs(toRestoreBuf) do
             ReleaseManagedFrame(frame, instant)
+            toRestoreBuf[frame] = nil
         end
         if instant then
             for k in pairs(animTargets) do animTargets[k] = nil end
-            for k in pairs(animCurves) do animCurves[k] = nil end
+            for k in pairs(animCurves) do ReleaseCurve(k) end
             animFrame:Hide()
         end
         if hoverTicker then
             hoverTicker:Cancel()
             hoverTicker = nil
         end
+        hoverScanCount = 0
         isImmersiveNow = false
+    end
+
+    local function OnHoverTick()
+        if not (mod._active and isImmersiveNow) then
+            if hoverTicker then hoverTicker:Cancel(); hoverTicker = nil end
+            return
+        end
+        local a = mod:GetDB().idleAlpha or 0.28
+        -- 常规 0.15s tick 只做已托管框体的悬停与显隐纠偏；完整目标扫描降频至每 10 次（~1.5s），大幅削减后台开销
+        hoverScanCount = hoverScanCount + 1
+        if hoverScanCount >= 10 then
+            hoverScanCount = 0
+            local curTargets = CollectTargets()
+            for k in pairs(activeSetBuf) do activeSetBuf[k] = nil end
+            for i = 1, #curTargets do
+                local f = curTargets[i]
+                activeSetBuf[f] = true
+                if not managed[f] then managed[f] = true end
+            end
+            for f in pairs(managed) do
+                if not activeSetBuf[f] then
+                    managed[f] = nil
+                    ReleaseManagedFrame(f, false)
+                end
+            end
+        end
+        local useSmooth = UseSmoothstepFade()
+        for f in pairs(managed) do
+            if not F.SafeIsShown(f) or f._visHidden == true then
+                managed[f] = nil
+                ReleaseManagedFrame(f, false)
+            else
+                local rest = restAlpha[f] or 1.0
+                local over = SafeIsMouseOver(f)
+                local want = over and rest or math_min(rest, a)
+                local curGoal = animTargets[f]
+                local curA = useSmooth and (trackedAlpha[f] or rest) or F.PlainNumber(f:GetAlpha(), 1)
+                if (curGoal and math_abs(curGoal - want) > 0.02)
+                    or (not curGoal and math_abs(curA - want) > 0.02) then
+                    FadeFrameTo(f, want, false)
+                end
+            end
+        end
     end
 
     local function RefreshAlphas(instant)
@@ -547,39 +621,8 @@ do
         end
 
         if not hoverTicker then
-            hoverTicker = C_Timer.NewTicker(0.15, function()
-                if not (mod._active and isImmersiveNow) then
-                    if hoverTicker then hoverTicker:Cancel(); hoverTicker = nil end
-                    return
-                end
-                local a = mod:GetDB().idleAlpha or 0.28
-                local curTargets = CollectTargets()
-                for k in pairs(activeSetBuf) do activeSetBuf[k] = nil end
-                for _, f in ipairs(curTargets) do
-                    activeSetBuf[f] = true
-                    if not managed[f] then managed[f] = true end
-                end
-                -- 期间被隐藏 / 被父框体代淡 / 变成 EUI「悬停才显示」或隐藏的框体安全交还
-                for f in pairs(managed) do
-                    if not activeSetBuf[f] then
-                        managed[f] = nil
-                        ReleaseManagedFrame(f, false)
-                    end
-                end
-                for f in pairs(managed) do
-                    if F.SafeIsShown(f) then
-                        local rest = restAlpha[f] or 1.0
-                        local over = SafeIsMouseOver(f)
-                        local want = over and rest or math_min(rest, a)
-                        local curGoal = animTargets[f]
-                        local curA = UseSmoothstepFade() and (trackedAlpha[f] or rest) or F.PlainNumber(f:GetAlpha(), 1)
-                        if (curGoal and math_abs(curGoal - want) > 0.02)
-                            or (not curGoal and math_abs(curA - want) > 0.02) then
-                            FadeFrameTo(f, want, false)
-                        end
-                    end
-                end
-            end)
+            hoverScanCount = 0
+            hoverTicker = C_Timer.NewTicker(0.15, OnHoverTick)
         end
     end
 
@@ -990,7 +1033,8 @@ do
         if not worldMapHooked and _G.WorldMapFrame and _G.WorldMapFrame.HookScript then
             worldMapHooked = true
             _G.WorldMapFrame:HookScript("OnShow", function()
-                if mod._active then RefreshAlphas(false) end
+                -- 开图瞬间一步还原被淡隐的 HUD，避免在开图首帧并发启动 20+ 个框体的平滑 OnUpdate 动画
+                if mod._active then RefreshAlphas(true) end
             end)
             _G.WorldMapFrame:HookScript("OnHide", function()
                 if mod._active then QueueRefresh() end
@@ -1015,7 +1059,7 @@ do
                 if mod._active then RefreshAlphas(false) end
             end)
         end)
-        local function OnChatMsg() chatMsgAt = _G.GetTime() end
+        local function OnChatMsg() chatMsgAt = GetTime() end
         for _, ev in ipairs(CHAT_WAKE_EVENTS) do self:RegisterEvent(ev, OnChatMsg) end
         if not HookEUIChat() then
             C_Timer.After(2, HookEUIChat)

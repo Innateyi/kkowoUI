@@ -2119,6 +2119,8 @@ CH.swingTicker:SetScript("OnUpdate", function(_, elapsed)
     SyncUpperSwingVisual()
 end)
 
+local lastClassPowerSig = nil
+
 local function UpdateUpperRightClassPower()
     if not (CH.coreFrame and CH.coreFrame._classPips) then return end
     local db = mod:GetDB()
@@ -2144,10 +2146,13 @@ local function UpdateUpperRightClassPower()
     local pipsHolder = CH.coreFrame._classPips
     local ohWing = CH.coreFrame._ohWing
     if show and maxPips > 0 and maxPips <= 7 then
+        local totalW = F.PlainNumber(pipsHolder:GetWidth(), 120) or 120
+        local sig = "C:" .. tostring(maxPips) .. ":" .. tostring(curPips) .. ":" .. tostring(math_floor(totalW + 0.5))
+        if sig == lastClassPowerSig and pipsHolder:IsShown() then return end
+        lastClassPowerSig = sig
         pipsHolder:Show()
         if ohWing then ohWing:Hide(); ohWing._isOHMode = false end
         if CH.coreFrame._rightTopGroove then CH.coreFrame._rightTopGroove:Hide() end
-        local totalW = F.PlainNumber(pipsHolder:GetWidth(), 120) or 120
         local gap = 3
         local pipW = math_max(8, (totalW - gap * (maxPips - 1)) / maxPips)
         local r1, g1, b1, r2, g2, b2 = ST.GetClassGradient()
@@ -2169,6 +2174,7 @@ local function UpdateUpperRightClassPower()
             end
         end
     else
+        lastClassPowerSig = nil
         pipsHolder:Hide()
         -- 非连击点职业：双持副手有挥砍速度时自动切换为副手极细挥砍条，否则展示对称暗色空槽
         -- 注意：`A and f()` 只会保留 f 的第一个返回值，副手速度必须单独多值赋值

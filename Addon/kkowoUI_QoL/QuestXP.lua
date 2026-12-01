@@ -350,7 +350,8 @@ function mod:OnEnable()
     if type(db.cache) == "table" then
         db.cache = nil
     end
-    self:RegisterEvent("QUEST_LOG_UPDATE", RefreshRows)
+    local QueueRefreshRows = F.Debounce(0.20, RefreshRows)
+    self:RegisterEvent("QUEST_LOG_UPDATE", QueueRefreshRows)
     self:RegisterEvent("QUEST_REMOVED", function(_, _, qid)
         if qid then itemRows[qid] = nil end
     end)

@@ -13,6 +13,7 @@ local F = _G.kkowoUI
 if not F then return end
 local ipairs, math_floor, math_max, math_min, pairs, pcall, setmetatable, tostring, type =
     ipairs, math.floor, math.max, math.min, pairs, pcall, setmetatable, tostring, type
+local string_find = string.find
 local CreateFrame = CreateFrame
 local C_Timer = C_Timer
 
@@ -1178,6 +1179,34 @@ local function SyncPlateTargetOutline(plate, fx, active, isTarget)
     end
 end
 
+-- 文件级辅助（消除每次 PaintSinglePlate 新建闭包）；判断 EUI / Questie 是否已在姓名板左侧显示任务进度
+local function PlateAlreadyHasQuestText(p)
+    if IsSafe(p.questTextFrame) and F.SafeIsShown(p.questTextFrame) then
+        if p.questTextFrame.GetRegions then
+            local regs = { p.questTextFrame:GetRegions() }
+            for i = 1, #regs do
+                local reg = regs[i]
+                if IsSafe(reg) and reg.GetObjectType and F.SafeIsShown(reg) then
+                    local okT, objType = pcall(reg.GetObjectType, reg)
+                    if okT and not F.IsSecret(objType) and objType == "FontString" then
+                        local t = reg.GetText and F.PlainString(reg:GetText(), "") or ""
+                        if t ~= "" then return true end
+                    end
+                end
+            end
+        end
+        if IsSafe(p.questText) and p.questText.GetText then
+            local t = F.PlainString(p.questText:GetText(), "") or ""
+            if t ~= "" then return true end
+        end
+    end
+    if IsSafe(p.questText) and F.SafeIsShown(p.questText) and p.questText.GetText then
+        local t = F.PlainString(p.questText:GetText(), "") or ""
+        if t ~= "" then return true end
+    end
+    return false
+end
+
 local function PaintSinglePlate(plate, instantTrail)
     if not (IsSafe(plate) and IsSafe(plate.health)) then return end
     local fx = EnsurePlateFX(plate)
@@ -1198,30 +1227,6 @@ local function PaintSinglePlate(plate, instantTrail)
     SyncPlateTargetOutline(plate, fx, active, isTarget)
 
     -- 1) 呼吸箭头与任务击杀进度（若 EUI / Questie 本身已在姓名板左侧显示 1/8 进度，则自动让位，绝不重复显示两份）
-    local function PlateAlreadyHasQuestText(p)
-        if IsSafe(p.questTextFrame) and F.SafeIsShown(p.questTextFrame) then
-            if p.questTextFrame.GetRegions then
-                for _, reg in ipairs({ p.questTextFrame:GetRegions() }) do
-                    if IsSafe(reg) and reg.GetObjectType and F.SafeIsShown(reg) then
-                        local okT, objType = pcall(reg.GetObjectType, reg)
-                        if okT and not F.IsSecret(objType) and objType == "FontString" then
-                            local t = reg.GetText and F.PlainString(reg:GetText(), "") or ""
-                            if t ~= "" then return true end
-                        end
-                    end
-                end
-            end
-            if IsSafe(p.questText) and p.questText.GetText then
-                local t = F.PlainString(p.questText:GetText(), "") or ""
-                if t ~= "" then return true end
-            end
-        end
-        if IsSafe(p.questText) and F.SafeIsShown(p.questText) and p.questText.GetText then
-            local t = F.PlainString(p.questText:GetText(), "") or ""
-            if t ~= "" then return true end
-        end
-        return false
-    end
 
     local wantArrows = active and isTarget and db.breathingArrows ~= false
     local qText = (active and db.showQuestProgress ~= false and not PlateAlreadyHasQuestText(plate))
@@ -1369,10 +1374,21 @@ local function SyncFriendlyPlateGlows()
     end
 end
 
+local cachedTargetPlateUnit = nil
+local cachedTargetPlate = nil
+local healthEventBound = false
+local dirtyAddUnits = {}
+local dirtyAddQueued = false
+local dirtyCastUnits = {}
+local dirtyCastQueued = false
+local targetPostQueued = false
+
 local function RefreshAllPlates(instantTrail)
     SyncEUINPRoundProfile(mod._active == true and mod:GetDB().roundBars ~= false and ST.GetCornerRadius(6) > 0)
     SyncFriendlyPlateGlows()
     SyncEUINonTargetDim()
+    cachedTargetPlateUnit = nil
+    cachedTargetPlate = nil
     local plates = GetEUIPlates()
     if type(plates) ~= "table" then return end
     local anyTarget = false
@@ -1380,6 +1396,8 @@ local function RefreshAllPlates(instantTrail)
         PaintSinglePlate(plate, instantTrail)
         if F.SafeIsShown(plate) and plate.unit and IsUnitTarget(plate.unit) then
             anyTarget = true
+            cachedTargetPlateUnit = F.PlainString(plate.unit, nil)
+            cachedTargetPlate = plate
         end
     end
     if not anyTarget then
@@ -1410,35 +1428,146 @@ local function FindPlateByUnit(unit)
     return nil
 end
 
+local function OnNameplateHealth(_, _, unit)
+    local u = F.PlainString(unit, nil)
+    if not u or not string_find(u, "^nameplate", 1) then return end
+    local tMode = mod:GetDB().trailMode or "target"
+    if tMode == "off" then return end
+    local p
+    if tMode == "target" then
+        if cachedTargetPlateUnit then
+            if u ~= cachedTargetPlateUnit then return end
+            p = (cachedTargetPlate and IsSafe(cachedTargetPlate) and F.PlainString(cachedTargetPlate.unit, nil) == u)
+                and cachedTargetPlate or FindPlateByUnit(u)
+            cachedTargetPlate = p
+        else
+            if not IsUnitTarget(u) then return end
+            p = FindPlateByUnit(u)
+            if p then
+                cachedTargetPlateUnit = u
+                cachedTargetPlate = p
+            end
+        end
+    else
+        p = FindPlateByUnit(u)
+    end
+    if p then
+        local fx = plateFX[p]
+        if fx and fx.trail then fx.trail:UpdateFromUnit(u, false) end
+    end
+end
+
+local function SyncHealthTrailEvent()
+    local want = mod._active == true and (mod:GetDB().trailMode or "target") ~= "off"
+    if want == healthEventBound then return end
+    healthEventBound = want
+    if want then
+        mod:RegisterEvent("UNIT_HEALTH", OnNameplateHealth)
+    else
+        mod:UnregisterEvent("UNIT_HEALTH")
+    end
+end
+
+local function FlushDirtyAddUnits()
+    dirtyAddQueued = false
+    if not mod._active then
+        for u in pairs(dirtyAddUnits) do dirtyAddUnits[u] = nil end
+        return
+    end
+    local needFriendlySync = false
+    local npNS = nil
+    for u in pairs(dirtyAddUnits) do
+        dirtyAddUnits[u] = nil
+        local p = FindPlateByUnit(u)
+        if p then
+            PaintSinglePlate(p, true)
+            if F.SafeIsShown(p) and IsUnitTarget(u) then
+                cachedTargetPlateUnit = u
+                cachedTargetPlate = p
+            end
+        else
+            npNS = npNS or GetEUINPNS()
+            if npNS and type(npNS.friendlyPlates) == "table" and npNS.friendlyPlates[u] then
+                needFriendlySync = true
+            end
+        end
+    end
+    if needFriendlySync then
+        SyncFriendlyPlateGlows()
+    end
+end
+
+local function FlushDirtyCastUnits()
+    dirtyCastQueued = false
+    if not mod._active then
+        for u in pairs(dirtyCastUnits) do dirtyCastUnits[u] = nil end
+        return
+    end
+    for u in pairs(dirtyCastUnits) do
+        dirtyCastUnits[u] = nil
+        local p = FindPlateByUnit(u)
+        if p and IsSafe(p) and F.PlainString(p.unit, nil) == u then
+            local fx = EnsurePlateFX(p)
+            if fx then
+                UpdatePlateCastContrast(p, fx, u)
+            end
+        end
+    end
+end
+
+local function FlushTargetPostRefresh()
+    targetPostQueued = false
+    if not mod._active then return end
+    -- 次帧仅补压新目标单板与友方 glowFrame，避免每次切目标在 20~40 块姓名板上跑两遍全量重绘
+    SyncFriendlyPlateGlows()
+    local p = cachedTargetPlate
+    if not (p and IsSafe(p) and p.unit and IsUnitTarget(p.unit)) then
+        local plates = GetEUIPlates()
+        if type(plates) == "table" then
+            for _, cand in pairs(plates) do
+                if cand and IsSafe(cand) and F.SafeIsShown(cand) and cand.unit and IsUnitTarget(cand.unit) then
+                    p = cand
+                    cachedTargetPlateUnit = F.PlainString(cand.unit, nil)
+                    cachedTargetPlate = cand
+                    break
+                end
+            end
+        end
+    end
+    if p and IsSafe(p) then
+        PaintSinglePlate(p, true)
+    end
+end
+
 function mod:OnEnable()
     self:RegisterEvent("PLAYER_TARGET_CHANGED", function()
         RefreshAllPlates(true)
-        -- 下一帧再同步一次，确保拦截 EUI 在 PLAYER_TARGET_CHANGED 中懒创建的 glowFrame
-        C_Timer.After(0, function()
-            if mod._active then RefreshAllPlates(true) end
-        end)
+        -- 下一帧仅对新目标单板与懒创建 glowFrame 补刷一次，不再整屏全量二次遍历
+        if not targetPostQueued then
+            targetPostQueued = true
+            C_Timer.After(0, FlushTargetPostRefresh)
+        end
     end)
     self:RegisterEvent("NAME_PLATE_UNIT_ADDED", function(_, _, unit)
         local u = F.PlainString(unit, nil)
         if not u then return end
         questTextCache[u] = nil
-        C_Timer.After(0.02, function()
-            if not mod._active then return end
-            local p = FindPlateByUnit(u)
-            if p then
-                PaintSinglePlate(p, true)
-            else
-                local npNS = GetEUINPNS()
-                if npNS and type(npNS.friendlyPlates) == "table" and npNS.friendlyPlates[u] then
-                    SyncFriendlyPlateGlows()
-                end
-            end
-        end)
+        dirtyAddUnits[u] = true
+        if not dirtyAddQueued then
+            dirtyAddQueued = true
+            C_Timer.After(0.02, FlushDirtyAddUnits)
+        end
     end)
     self:RegisterEvent("NAME_PLATE_UNIT_REMOVED", function(_, _, unit)
         local u = F.PlainString(unit, nil)
         if not u then return end
         questTextCache[u] = nil
+        dirtyAddUnits[u] = nil
+        dirtyCastUnits[u] = nil
+        if u == cachedTargetPlateUnit then
+            cachedTargetPlateUnit = nil
+            cachedTargetPlate = nil
+        end
         local p = FindPlateByUnit(u)
         if p then
             local fx = plateFX[p]
@@ -1451,31 +1580,15 @@ function mod:OnEnable()
     end)
     self:RegisterEvent("QUEST_LOG_UPDATE", QueueQuestRefresh)
     self:RegisterUnitEvent("UNIT_QUEST_LOG_CHANGED", "player", QueueQuestRefresh)
-    self:RegisterEvent("UNIT_HEALTH", function(_, _, unit)
-        local u = F.PlainString(unit, nil)
-        if not u or u:sub(1, 9) ~= "nameplate" then return end
-        local tMode = mod:GetDB().trailMode or "target"
-        if tMode == "off" then return end
-        if tMode == "target" and not IsUnitTarget(u) then return end
-        local p = FindPlateByUnit(u)
-        if p then
-            local fx = plateFX[p]
-            if fx and fx.trail then fx.trail:UpdateFromUnit(u, false) end
-        end
-    end)
+    healthEventBound = false
+    SyncHealthTrailEvent()
     local function OnPlateCast(_, _, unit)
         local u = F.PlainString(unit, nil)
-        if not u or u:sub(1, 9) ~= "nameplate" then return end
-        local p = FindPlateByUnit(u)
-        if p then
-            local fx = EnsurePlateFX(p)
-            if fx then
-                C_Timer.After(0, function()
-                    if mod._active and p and IsSafe(p) and F.PlainString(p.unit, nil) == u then
-                        UpdatePlateCastContrast(p, fx, u)
-                    end
-                end)
-            end
+        if not u or not string_find(u, "^nameplate", 1) then return end
+        dirtyCastUnits[u] = true
+        if not dirtyCastQueued then
+            dirtyCastQueued = true
+            C_Timer.After(0, FlushDirtyCastUnits)
         end
     end
     self:RegisterEvent("UNIT_SPELLCAST_START", OnPlateCast)
@@ -1509,6 +1622,11 @@ function mod:OnEnable()
 end
 
 function mod:OnDisable()
+    healthEventBound = false
+    cachedTargetPlateUnit = nil
+    cachedTargetPlate = nil
+    for u in pairs(dirtyAddUnits) do dirtyAddUnits[u] = nil end
+    for u in pairs(dirtyCastUnits) do dirtyCastUnits[u] = nil end
     activeOutlinePlate = nil
     M.UnregisterTask(outlineAnimTask)
     SyncEUINPRoundProfile(false)
@@ -1522,6 +1640,7 @@ function mod:OnDisable()
 end
 
 function mod:OnRefresh()
+    SyncHealthTrailEvent()
     RefreshAllPlates(true)
 end
 
@@ -1653,7 +1772,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             },
             order = { "target", "all", "off" },
             getValue = function() return db.trailMode or "target" end,
-            setValue = function(v) db.trailMode = v; RefreshAllPlates(true) end,
+            setValue = function(v) db.trailMode = v; SyncHealthTrailEvent(); RefreshAllPlates(true) end,
         })
         curY = curY - rh
 

@@ -90,21 +90,28 @@ end
 local live = setmetatable({}, { __mode = "k" })
 
 local ticker = CreateFrame("Frame")
+ticker:Hide()
 local elapsedSince = 0
 local updateLive = ui.probe("live update", function()
     for panel, update in pairs(live) do
         if panel:IsShown() then update() else live[panel] = nil end
     end
+    if next(live) == nil then ticker:Hide() end
 end)
 ticker:SetScript("OnUpdate", function(_, elapsed)
     elapsedSince = elapsedSince + elapsed
     if elapsedSince < .1 then return end
     elapsedSince = 0
-    if next(live) then updateLive() end
+    if next(live) then updateLive() else ticker:Hide() end
 end)
 
 local function setLive(panel, update)
     live[panel] = update
+    if update then
+        ticker:Show()
+    elseif next(live) == nil then
+        ticker:Hide()
+    end
 end
 
 -- A bar's dark track across the panel at y, and its fill, for the caller to

@@ -14,6 +14,8 @@ if not F then return end
 local ipairs, math_abs, math_max, pairs, pcall, setmetatable, type =
     ipairs, math.abs, math.max, pairs, pcall, setmetatable, type
 local C_Timer = C_Timer
+local GetTime = GetTime
+local InCombatLockdown = InCombatLockdown
 
 local mod = F.RegisterModule("euiRuntimeFixes", {
     title = "生态运行时修复",
@@ -640,6 +642,7 @@ local wmZoomWrapped = setmetatable({}, { __mode = "k" })   -- sc -> { inner, wra
 local wmZoomHookedFrame = setmetatable({}, { __mode = "k" })
 local wmZoomRestoring = false
 local wmOpenSession = nil
+local wmOpenSessionBuf = { at = 0, w = 0, h = 0, mapID = 0, userActed = false, restores = 0 }
 
 local function GetOpenMapWorldMap()
     local om = _G.OpenMap
@@ -733,7 +736,7 @@ end
 local function ArmWorldMapOpenSession(wmf)
     wmOpenSession = nil
     if not IsWorldMapZoomGuardEnabled() then return end
-    if _G.InCombatLockdown and _G.InCombatLockdown() then return end
+    if InCombatLockdown and InCombatLockdown() then return end
     if not IsSafeFrame(wmf) or not F.SafeIsShown(wmf) then return end
     if IsWorldMapMaximized(wmf) or IsQuestDetailsShown() then return end
     local sc = wmf.ScrollContainer
@@ -742,14 +745,13 @@ local function ArmWorldMapOpenSession(wmf)
     local h = F.PlainNumber(sc.GetHeight and sc:GetHeight(), nil)
     local mapID = wmf.GetMapID and F.PlainNumber(wmf:GetMapID(), nil) or nil
     if not (w and h and w > 0 and h > 0 and mapID) then return end
-    wmOpenSession = {
-        at = _G.GetTime and F.PlainNumber(_G.GetTime(), 0) or 0,
-        w = w,
-        h = h,
-        mapID = mapID,
-        userActed = false,
-        restores = 0,
-    }
+    wmOpenSessionBuf.at = GetTime and F.PlainNumber(GetTime(), 0) or 0
+    wmOpenSessionBuf.w = w
+    wmOpenSessionBuf.h = h
+    wmOpenSessionBuf.mapID = mapID
+    wmOpenSessionBuf.userActed = false
+    wmOpenSessionBuf.restores = 0
+    wmOpenSession = wmOpenSessionBuf
 end
 
 -- 判定这一次 ResetZoom 是否属于「开图首帧的默认重置」，是则返回 OpenMap 模块
@@ -758,13 +760,13 @@ local function ShouldTakeOverOpenReset(sc, wmf)
     if not IsWorldMapZoomGuardEnabled() then return false end
     local sess = wmOpenSession
     if not sess or sess.userActed or sess.restores >= WM_OPEN_ZOOM_MAX_RESTORES then return false end
-    if _G.InCombatLockdown and _G.InCombatLockdown() then
+    if InCombatLockdown and InCombatLockdown() then
         wmOpenSession = nil
         return false
     end
     if not IsSafeFrame(wmf) or not F.SafeIsShown(wmf) then return false end
     if IsWorldMapMaximized(wmf) or IsQuestDetailsShown() then return false end
-    local now = _G.GetTime and F.PlainNumber(_G.GetTime(), 0) or 0
+    local now = GetTime and F.PlainNumber(GetTime(), 0) or 0
     local elapsed = now - sess.at
     if elapsed < 0 or elapsed > WM_OPEN_ZOOM_WINDOW then
         wmOpenSession = nil

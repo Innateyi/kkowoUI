@@ -19,6 +19,7 @@ PATCH_DIR = os.path.join(ROOT, 'Patches')
 PATCH_LIST = [
     'eui_chat_tab_fast.py',
     'polestar_nav_optimize.py',
+    'openmap_perf_optimize.py',
     'scales_kkowo_rename.py',
 ]
 
