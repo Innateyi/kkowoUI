@@ -45,6 +45,12 @@ local scanStatusFS = nil
 local scanBusHooked = false
 local scanEventSink = {}
 
+-- 全服扫描是拍卖行查询量最大的一步：时光服/无限服对拍卖行有服务端限流，
+-- 短时间重复全扫会把后续「购买」打成 ERR_AUCTION_DATABASE_ERROR（红字「拍卖行内部错误」）。
+-- 这里强制 10 分钟冷却，只约束本模块的「扫描市价」按钮。
+local SCAN_COOLDOWN = 600
+local lastScanAt = nil
+
 local LayoutTabRow
 local QueueSync
 
@@ -397,6 +403,17 @@ end
 local function TriggerMarketScan()
     local A = _G.Auctionator
     if type(A) ~= "table" or not A.State then return end
+    local now = (type(_G.GetTime) == "function" and _G.GetTime()) or 0
+    if lastScanAt then
+        local left = SCAN_COOLDOWN - (now - lastScanAt)
+        if left > 0 then
+            F.Print(string.format(
+                "拍卖行扫描冷却中：还需 %d 秒（服务器限流，频繁全服扫描会触发「拍卖行内部错误」）。",
+                math.ceil(left)))
+            return
+        end
+    end
+    lastScanAt = now
     local useRep = false
     if A.Config and A.Config.Options and A.Config.Options.REPLICATE_SCAN ~= nil and type(A.Config.Get) == "function" then
         local ok, val = pcall(A.Config.Get, A.Config.Options.REPLICATE_SCAN)
@@ -425,6 +442,7 @@ local function EnsureInlineMarketScanButton(page, refreshBtn)
                 gt:SetOwner(self, "ANCHOR_BOTTOM", 0, -4)
                 gt:AddLine("全服市价扫描", 1, 1, 1)
                 gt:AddLine("更新全服拍卖行价格数据库，用于物品悬停估价与背包清理防误卖。", 0.78, 0.84, 0.90, true)
+                gt:AddLine("两次扫描至少间隔 10 分钟：服务器限流期间购买会提示「拍卖行内部错误」。", 0.90, 0.76, 0.42, true)
                 gt:Show()
             end
         end)
@@ -875,6 +893,17 @@ end
 
 function mod:OnEnable()
     self:RegisterEvent("AUCTION_HOUSE_SHOW", QueueApply)
+    -- ERR_AUCTION_DATABASE_ERROR（红字「拍卖行内部错误」）是服务端拒绝/限流，不是 Lua 报错。
+    -- 只说明一次并给出可操作的重试方式，避免玩家误以为是插件坏了。
+    self:RegisterEvent("AUCTION_HOUSE_SHOW_ERROR", function(_, _, code)
+        local errs = _G.Enum and _G.Enum.AuctionHouseError
+        local dbErr = errs and errs.DatabaseError
+        if dbErr == nil then return end
+        if F.PlainNumber(code, -1) == F.PlainNumber(dbErr, -2) then
+            F.PrintOnce("ahDatabaseError",
+                "拍卖行内部错误：服务器限流/繁忙，不是插件 Lua 报错；等几秒再试，或 /reload 后重试（「扫描市价」已加 10 分钟冷却）。")
+        end
+    end)
     if _G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown() then
         QueueApply()
     end

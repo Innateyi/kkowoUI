@@ -1014,6 +1014,46 @@ def run_all():
 
     check('审计回归-15：ImmersiveHUD 真实运行时淡隐、0.15s 恢复与零空转', test_15_immersive_015s_restore)
 
+    # 15b. Alpha guard must never hook protected action-bar frames (EABBar_* taint -> SetShown blocked)
+    def test_15b_immersive_alpha_guard_protected():
+        lua, mock, _ = boot_full()
+        mock.SetInstanceMode(False, 'none', '奥格瑞玛')
+        mock.SetResting(True)
+        lua.execute(r'''
+            if _G.WorldMapFrame then _G.WorldMapFrame:Hide() end
+            _G.__T15B_ORIG_MAP = _G.C_Map.GetBestMapForUnit
+            _G.C_Map.GetBestMapForUnit = function() return 1454 end -- 奥格瑞玛（非飞艇码头区）
+            local ih = kkowoUI.Modules.Get("immersiveHUD")
+            ih:GetDB().fadeActionBars = true
+            ih:GetDB().fadeCoreHUD = true
+            local bar = _G.EABBar_MainBar or CreateFrame("Frame", "EABBar_MainBar", UIParent)
+            bar._protected = true
+            bar:SetAlpha(1); bar:Show()
+            local core = _G.kkowoUI_CoreHUD or CreateFrame("Frame", "kkowoUI_CoreHUD", UIParent)
+            core._protected = nil
+            core:SetAlpha(1); core:Show()
+            _G.__T15B_BAR, _G.__T15B_CORE = bar, core
+            _G.__T15B_BAR_ORIG, _G.__T15B_CORE_ORIG = bar.SetAlpha, core.SetAlpha
+            ih:SetEnabled(false); ih:SetEnabled(true)
+        ''')
+        mock.FireEvent('ZONE_CHANGED_NEW_AREA')
+        mock.StepTime(0.9, 18)
+        state = lua.eval(r'''(function()
+            local bar, core = _G.__T15B_BAR, _G.__T15B_CORE
+            return {
+                barHooked = bar.SetAlpha ~= _G.__T15B_BAR_ORIG,
+                coreHooked = core.SetAlpha ~= _G.__T15B_CORE_ORIG,
+                barAlpha = bar:GetAlpha(),
+                coreAlpha = core:GetAlpha(),
+            }
+        end)()''')
+        assert state.barHooked is False, '受保护的 EABBar 动作条被挂 SetAlpha（会污染暴雪动作按钮，复现 MultiBarBottomLeftButton1:SetShown 拦截）'
+        assert state.coreHooked is True, '自有 kkowoUI 框体未挂 SetAlpha 护栏'
+        lua.execute('_G.C_Map.GetBestMapForUnit = _G.__T15B_ORIG_MAP')
+        return f'保护框体 0 挂钩(alpha={state.barAlpha:.2f}) / 自有框体正常挂钩(alpha={state.coreAlpha:.2f})'
+
+    check('审计回归-15b：ImmersiveHUD 不对受保护动作条挂 SetAlpha', test_15b_immersive_alpha_guard_protected)
+
     # 16. In-game /kktest harness full command matrix
     def test_16_kktest_harness_matrix():
         lua, mock, _ = boot_full()
@@ -3108,102 +3148,8 @@ process.stdout.write(JSON.stringify(res));
 
     check('审计回归-30：训练野兽 BuyTrainerService 零污染与首开/切宠刷新链路', test_30_beast_training_zero_taint_and_one_open_refresh)
 
-    # 31. GameMenuFrame Zero-Taint Quit Confirmation + ForeverFishing GUID-with-spec share scrubbing
-    def test_31_game_menu_quit_confirm_and_share_scrub():
-        lua, mock, _ = boot_full()
-        res = lua.eval(r'''function(mock)
-            local efm = kkowoUI.Modules.Get("extraFrameMover")
-            local gm = CreateFrame("Frame", "GameMenuFrame", UIParent)
-            local optBtn = CreateFrame("Button", nil, gm)
-            optBtn:SetText("选项")
-            optBtn:Show()
-            local quitBtn = CreateFrame("Button", nil, gm)
-            quitBtn:SetText("退出游戏")
-            quitBtn:Show()
-            local poolList = { optBtn, quitBtn }
-            gm.buttonPool = {
-                EnumerateActive = function()
-                    local i = 0
-                    return function()
-                        i = i + 1
-                        return poolList[i]
-                    end
-                end,
-            }
-            gm.InitButtons = function() end
-            gm.Layout = function() end
-
-            local popupCalls = {}
-            local closedHandles = 0
-            local origShow = _G.EllesmereUI.ShowConfirmPopup
-            local origClose = _G.EllesmereUI.CloseConfirmPopup
-            _G.EllesmereUI.ShowConfirmPopup = function(self, opts)
-                local h = { id = #popupCalls + 1 }
-                popupCalls[#popupCalls + 1] = { opts = opts, handle = h }
-                return h
-            end
-            _G.EllesmereUI.CloseConfirmPopup = function(self, h)
-                if h then closedHandles = closedHandles + 1 end
-            end
-
-            _G.EXIT_GAME = "退出游戏"
-            gm:Show()
-            efm:OnDisable()
-            efm:OnEnable()
-            gm:Layout()
-
-            local ov = _G.kkowoUI_GameMenuQuitOverlay
-            local ovShownOOC = ov ~= nil and ov:IsShown()
-
-            -- Click quit overlay -> must open EUI confirm popup targeting quitBtn via secure confirmClick
-            local onClick = ov and ov:GetScript("OnClick")
-            if onClick then onClick(ov) end
-            local openedPopup = #popupCalls == 1
-            local opts1 = openedPopup and popupCalls[1].opts or nil
-            local targetsQuitBtn = opts1 ~= nil and opts1.confirmClick == quitBtn
-            local gateTrueOOC = opts1 ~= nil and type(opts1.confirmGate) == "function" and opts1.confirmGate() == true
-
-            -- Entering combat MUST hide overlay, close popup, and flip confirmGate false
-            mock.SetInCombat(true)
-            mock.FireEvent("PLAYER_REGEN_DISABLED")
-            local ovHiddenCombat = ov ~= nil and (not ov:IsShown())
-            local closedOnCombat = closedHandles >= 1
-            local gateFalseCombat = opts1 ~= nil and opts1.confirmGate() == false
-
-            -- Leaving combat with GameMenuFrame still shown restores overlay
-            mock.SetInCombat(false)
-            mock.FireEvent("PLAYER_REGEN_ENABLED")
-            local ovRestoredAfterCombat = ov ~= nil and ov:IsShown()
-
-            -- Disabling confirmQuit toggle hides overlay immediately
-            efm:GetDB().confirmQuit = false
-            efm.SyncQuitConfirmOverlay()
-            local ovHiddenWhenDisabled = ov ~= nil and (not ov:IsShown())
-            efm:GetDB().confirmQuit = true
-            efm.SyncQuitConfirmOverlay()
-
-            -- Hiding GameMenuFrame hides overlay
-            gm:Hide()
-            local ovHiddenOnMenuHide = ov ~= nil and (not ov:IsShown())
-
-            _G.EllesmereUI.ShowConfirmPopup = origShow
-            _G.EllesmereUI.CloseConfirmPopup = origClose
-            return {
-                ovShownOOC = ovShownOOC,
-                openedPopup = openedPopup,
-                targetsQuitBtn = targetsQuitBtn,
-                gateTrueOOC = gateTrueOOC,
-                ovHiddenCombat = ovHiddenCombat,
-                closedOnCombat = closedOnCombat,
-                gateFalseCombat = gateFalseCombat,
-                ovRestoredAfterCombat = ovRestoredAfterCombat,
-                ovHiddenWhenDisabled = ovHiddenWhenDisabled,
-                ovHiddenOnMenuHide = ovHiddenOnMenuHide,
-            }
-        end''')(mock)
-        for k, v in dict(res).items():
-            assert v is True, f'退出游戏确认框断言 {k} 失败: {dict(res)}'
-
+    # 31. ForeverFishing GUID-with-spec share scrubbing (quit-confirm feature removed: client already confirms)
+    def test_31_share_scrub_foreverfishing_guid():
         # Verify prepare_share_wtf scrubs ForeverFishingDB Player GUID:spec keys & personal history (when local tool exists)
         import importlib.util
         psw_path = REPO / 'Tools' / 'prepare_share_wtf.py'
@@ -3230,9 +3176,9 @@ ForeverFishingDB = {
             assert '["lifetime"]' not in out_ff, 'ForeverFishingDB.lifetime 未剔除'
             assert '["toolsScale"] = 0.65' in out_ff, 'ForeverFishingDB 界面缩放配置被误删'
             assert psw.GUID_RE.match('Player-6953-1D28DF2E:1') is not None, 'GUID_RE 未匹配带天赋后缀的 Player GUID'
-        return '退出游戏零污染确认框(脱战拦截/secure confirmClick/战斗立即隐退/开关即时生效) + ForeverFishing GUID:spec 脱敏全部通过'
+        return 'ForeverFishing GUID:spec 脱敏全部通过'
 
-    check('审计回归-31：ESC 退出游戏二次确认与分享脱敏 ForeverFishing GUID 回归', test_31_game_menu_quit_confirm_and_share_scrub)
+    check('审计回归-31：分享脱敏 ForeverFishing GUID 回归', test_31_share_scrub_foreverfishing_guid)
 
     # 41. 12.x 客户端 CLEU 注册红线（实机 BugSack：ADDON_ACTION_FORBIDDEN 'UNKNOWN()'）
     def test_41_cleu_registration_redline():
@@ -3590,6 +3536,27 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
         return 'EUI 掷点条首登接管 / 解锁移动框条件 / 关闭不被强开 / 面板复开 / QoL 未启用零写入 全部通过'
 
     check('审计回归-47：EUI 掷点条首登接管与解锁移动框', test_47_eui_lootrolls_seed_and_mover)
+
+    # 48. Auction house server error (ERR_AUCTION_DATABASE_ERROR) must be explained once, not spammed
+    def test_48_auction_database_error_hint():
+        lua, mock, _ = boot_full()
+        lua.execute(r'''
+            _G.Enum = _G.Enum or {}
+            _G.Enum.AuctionHouseError = { DatabaseError = 7 }
+            local m = kkowoUI.Modules.Get("auctionSkin")
+            m:SetEnabled(false); m:SetEnabled(true)
+            _G.__AHERR_ORIG = true
+        ''')
+        mock.ClearPrints()
+        mock.FireEvent('AUCTION_HOUSE_SHOW_ERROR', 7)
+        mock.FireEvent('AUCTION_HOUSE_SHOW_ERROR', 7)
+        prints = [str(p) for p in mock.GetPrints().values()]
+        hits = [p for p in prints if '拍卖行内部错误' in p]
+        assert len(hits) == 1, f'拍卖行内部错误提示未做到只说明一次: {prints}'
+        assert '服务器限流' in hits[0], f'提示未说明服务端限流原因: {hits[0]}'
+        return f'DatabaseError 仅提示 1 次并说明服务端限流: {hits[0][:80]}'
+
+    check('审计回归-48：拍卖行内部错误一次性说明', test_48_auction_database_error_hint)
 
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

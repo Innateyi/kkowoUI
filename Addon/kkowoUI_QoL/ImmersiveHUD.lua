@@ -87,10 +87,27 @@ do
     end
 
     -- 零污染防瞬闪护栏：过图/切换子区域时 EUI 任务追踪器等框体会在 ZONE_CHANGED 里调用 SetAlpha(1)，
-    -- 钩住全部已接管框体的 SetAlpha，脱战淡隐态且未悬停时当帧立即压回目标淡隐值（0 闪屏、覆盖全框体）
+    -- 钩住已接管框体的 SetAlpha，脱战淡隐态且未悬停时当帧立即压回目标淡隐值（0 闪屏）。
+    --
+    -- 只挂「插件自己创建、且未受保护」的框体：
+    --   EUI 动作条 EABBar_* 是 SecureHandlerStateTemplate，hooksecurefunc(frame, "SetAlpha") 会把
+    --   kkowoUI_QoL 的污染写进它的对象表，之后暴雪 UpdateShownButtons 调
+    --   MultiBarBottomLeftButton1:SetShown() 就会被判成「插件调用保护功能」并弹 ADDON_ACTION_BLOCKED
+    --   （2026-12-01 09:41 实机 BugSack）。暴雪原生框体一律不挂，动作条/原生框体交给
+    --   hoverTicker（0.15s）轮询纠偏，最多一帧的视觉差，不再产生污染。
+    local function CanHookAlpha(frame)
+        if not frame or F.IsForbiddenFrame(frame) then return false end
+        if type(frame.IsProtected) == "function" then
+            local ok, prot = pcall(frame.IsProtected, frame)
+            if not ok or F.IsSecret(prot) or prot == true then return false end
+        end
+        local name = (type(frame.GetName) == "function" and F.PlainString(frame:GetName(), "")) or ""
+        return name:find("^kkowoUI_", 1) ~= nil or name:find("^EUI_", 1) ~= nil
+    end
+
     local function EnsureAlphaGuard(frame)
         if not (frame and _G.hooksecurefunc and not alphaHooked[frame]) then return end
-        if F.IsForbiddenFrame(frame) then return end
+        if not CanHookAlpha(frame) then return end
         alphaHooked[frame] = true
         _G.hooksecurefunc(frame, "SetAlpha", function(self, a)
             if alphaGuardBusy or not (mod._active and isImmersiveNow and managed[self]) then return end
