@@ -5,7 +5,7 @@
 ## Version: 2.0.0
 ## IconTexture: Interface\AddOns\kkowoUI_Media\Media\Icons\kkowoUI
 ## Dependencies: EllesmereUI, kkowoUI_Media
-## OptionalDeps: EllesmereUIBlizzardSkin, EllesmereUIChat, EllesmereUIMinimap, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIResourceBars, EllesmereUIActionBars, EllesmereUICooldownManager, EllesmereUIDamageMeters, Polestar, BigWigs, BugSack, GTFO, Scales
+## OptionalDeps: EllesmereUIBlizzardSkin, EllesmereUIChat, EllesmereUIMinimap, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIResourceBars, EllesmereUIActionBars, EllesmereUICooldownManager, EllesmereUIDamageMeters, Polestar, BigWigs, BugSack, GTFO, Scales-kkowo, Scales_kkowo, Scales, OpenMap-kkowo, OpenMap, ForeverFishing-kkowo, ForeverFishing
 ## SavedVariables: kkowoUIDB, KkowoUIDB, kkowoUIRecordDB
 ## SavedVariablesPerCharacter: kkowoUICharDB, KkowoUICharDB
 

@@ -2327,6 +2327,7 @@ do
         local left = F.PlainString(leftArg, nil)
         if not left then return end
         local isScalesHeader = (left:find("Interface\\AddOns\\Scales\\Media\\", 1, true) ~= nil)
+            or (left:find("Interface\\AddOns\\Scales-kkowo\\Media\\", 1, true) ~= nil)
             or (left:find("Interface\\AddOns\\Scales_kkowo\\Media\\", 1, true) ~= nil)
         local gap = scalesGapIdx[tip]
         local n = tip.NumLines and F.PlainNumber(tip:NumLines(), 0) or 0

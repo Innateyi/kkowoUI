@@ -1517,7 +1517,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             db.statPreset = v
             if v == "custom" then EnsureCharCustomStats() end
             UpdateAll()
-            if _G.EllesmereUI and _G.EllesmereUI.RefreshPage then pcall(_G.EllesmereUI.RefreshPage) end
+            local EUI = _G.EllesmereUI
+            if EUI and EUI.RefreshPage then pcall(EUI.RefreshPage, EUI, true) end
         end,
     }, {
         type = "slider",
@@ -1555,8 +1556,9 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                     width = 84,
                     disabled = function() return idx <= 1 end,
                     onClick = function()
-                        if mod:MoveCustomStat(k, -1) and _G.EllesmereUI and _G.EllesmereUI.RefreshPage then
-                            pcall(_G.EllesmereUI.RefreshPage)
+                        local EUI = _G.EllesmereUI
+                        if mod:MoveCustomStat(k, -1) and EUI and EUI.RefreshPage then
+                            pcall(EUI.RefreshPage, EUI, true)
                         end
                     end,
                 }, {
@@ -1566,8 +1568,9 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                     width = 84,
                     disabled = function() return idx >= #customList end,
                     onClick = function()
-                        if mod:MoveCustomStat(k, 1) and _G.EllesmereUI and _G.EllesmereUI.RefreshPage then
-                            pcall(_G.EllesmereUI.RefreshPage)
+                        local EUI = _G.EllesmereUI
+                        if mod:MoveCustomStat(k, 1) and EUI and EUI.RefreshPage then
+                            pcall(EUI.RefreshPage, EUI, true)
                         end
                     end,
                 })
@@ -1588,7 +1591,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                 getValue = function() return (mod:HasCustomStat(k1)) == true end,
                 setValue = function(v)
                     mod:ToggleCustomStat(k1, v == true)
-                    if _G.EllesmereUI and _G.EllesmereUI.RefreshPage then pcall(_G.EllesmereUI.RefreshPage) end
+                    local EUI = _G.EllesmereUI
+                    if EUI and EUI.RefreshPage then pcall(EUI.RefreshPage, EUI, true) end
                 end,
             }
             local rightSlot = def2 and {
@@ -1597,7 +1601,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                 getValue = function() return (mod:HasCustomStat(k2)) == true end,
                 setValue = function(v)
                     mod:ToggleCustomStat(k2, v == true)
-                    if _G.EllesmereUI and _G.EllesmereUI.RefreshPage then pcall(_G.EllesmereUI.RefreshPage) end
+                    local EUI = _G.EllesmereUI
+                    if EUI and EUI.RefreshPage then pcall(EUI.RefreshPage, EUI, true) end
                 end,
             } or blank
             _, h = W:DualRow(parent, y, leftSlot, rightSlot)
@@ -1607,7 +1612,8 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, h = W:WideButton(parent, "一键恢复当前职业推荐预设", y, function()
             mod:ResetCustomStatsToPreset()
-            if _G.EllesmereUI and _G.EllesmereUI.RefreshPage then pcall(_G.EllesmereUI.RefreshPage) end
+            local EUI = _G.EllesmereUI
+            if EUI and EUI.RefreshPage then pcall(EUI.RefreshPage, EUI, true) end
         end)
         y = y - h
     end

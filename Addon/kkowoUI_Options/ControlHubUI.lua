@@ -90,7 +90,15 @@ local RETIRED_OVERLAPS = {
 }
 
 local function HasScalesLoaded()
-    return F.IsAddOnLoaded("Scales_kkowo") or F.IsAddOnLoaded("Scales")
+    return F.IsAddOnLoaded("Scales-kkowo") or F.IsAddOnLoaded("Scales_kkowo") or F.IsAddOnLoaded("Scales")
+end
+
+local function HasOpenMapLoaded()
+    return F.IsAddOnLoaded("OpenMap-kkowo") or F.IsAddOnLoaded("OpenMap")
+end
+
+local function HasForeverFishingLoaded()
+    return F.IsAddOnLoaded("ForeverFishing-kkowo") or F.IsAddOnLoaded("ForeverFishing")
 end
 
 local function IsKkowoBeamActive()
@@ -164,7 +172,7 @@ local function CollectHealthReport()
     for _, name in ipairs(RETIRED_OVERLAPS) do
         if F.IsAddOnLoaded(name) then
             local skip = (name == "PrettyTooltip" and not F.IsAddOnLoaded("kkowoUI_Tooltip"))
-                or (name == "Scales" and not F.IsAddOnLoaded("Scales_kkowo"))
+                or (name == "Scales" and not (F.IsAddOnLoaded("Scales-kkowo") or F.IsAddOnLoaded("Scales_kkowo")))
             if not skip then
                 loadedOverlaps[#loadedOverlaps + 1] = name
             end
@@ -173,7 +181,7 @@ local function CollectHealthReport()
 
     local configWarnings = {}
     local edb = _G.EllesmereUIDB
-    local hasOpenMap = F.IsAddOnLoaded("OpenMap")
+    local hasOpenMap = HasOpenMapLoaded()
     if type(edb) == "table" then
         if edb.shifterEnabled == false then
             configWarnings[#configWarnings + 1] = "EUI 窗口拖动未开启"
@@ -281,7 +289,7 @@ local function AlignRecommendedSettings()
     end
     local changed = 0
     local edb = _G.EllesmereUIDB
-    local hasOpenMap = F.IsAddOnLoaded("OpenMap")
+    local hasOpenMap = HasOpenMapLoaded()
     if type(edb) == "table" then
         if edb.shifterEnabled ~= true then edb.shifterEnabled = true; changed = changed + 1 end
         if edb.shifterNoShift ~= true then edb.shifterNoShift = true; changed = changed + 1 end
@@ -384,8 +392,12 @@ local function PrintSafeSettingsGuide(addonName, displayName, categoryName, slas
         F.Print("未启用 " .. displayName .. "，请在插件列表勾选 " .. addonName .. "。")
         return
     end
+    local msg = displayName .. "：按 ESC → 选项 → 插件 → " .. categoryName .. "，或输入 " .. slashHint
     F.Print("|cff5fd3a6" .. displayName .. "|r 位于暴雪受保护插件设置页，请按 |cffffd24dESC → 选项 → 插件 → "
         .. categoryName .. "|r，或在聊天框输入 |cff5fd3a6" .. slashHint .. "|r 打开（零界面污染）。")
+    if _G.UIErrorsFrame and _G.UIErrorsFrame.AddMessage then
+        pcall(_G.UIErrorsFrame.AddMessage, _G.UIErrorsFrame, msg, 0.86, 0.65, 0.50, 1.0)
+    end
 end
 
 local function GetPolestarOptions()
@@ -455,8 +467,14 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "界面对齐验收",
         buttonText = "预览",
         width = 110,
-        tooltip = "展示全部条类、目标、宠物与经验条预览（/kktest ui）。",
-        onClick = function() F.RunSlashCommand("/kktest", "ui") end,
+        tooltip = "自动收起设置面板并展示全部条类、目标、宠物与经验条预览（/kktest ui）。",
+        onClick = function()
+            local EUI = _G.EllesmereUI
+            if EUI and type(EUI.Hide) == "function" then
+                pcall(EUI.Hide, EUI)
+            end
+            F.RunSlashCommand("/kktest", "ui")
+        end,
     })
     y = y - h
 
@@ -472,7 +490,9 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         width = 110,
         tooltip = "打开装备属性模拟与提升权重界面（/scales）。",
         onClick = function()
-            local scalesAddon = F.IsAddOnLoaded("Scales_kkowo") and "Scales_kkowo" or "Scales"
+            local scalesAddon = (F.IsAddOnLoaded("Scales-kkowo") and "Scales-kkowo")
+                or (F.IsAddOnLoaded("Scales_kkowo") and "Scales_kkowo")
+                or "Scales"
             OpenOrWarn(scalesAddon, "/scales", "", "装备评分")
         end,
     }, {
@@ -499,15 +519,21 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "无限钓鱼",
         buttonText = "打开",
         width = 110,
-        tooltip = "打开 ForeverFishing 钓鱼设置与鱼点路线（/ff）。",
-        onClick = function() OpenOrWarn("ForeverFishing", "/ff", "", "无限钓鱼") end,
+        tooltip = "打开 ForeverFishing 钓鱼主界面与鱼点设置（/fish）。",
+        onClick = function()
+            local ffAddon = (F.IsAddOnLoaded("ForeverFishing-kkowo") and "ForeverFishing-kkowo") or "ForeverFishing"
+            OpenOrWarn(ffAddon, "/fish", "", "无限钓鱼")
+        end,
     }, {
         type = "labeledButton",
         text = "无缝大地图",
         buttonText = "打开",
         width = 110,
-        tooltip = "打开 OpenMap 无缝地图设置（/openmap）。",
-        onClick = function() OpenOrWarn("OpenMap", "/openmap", "", "无缝大地图") end,
+        tooltip = "收起设置面板并打开 OpenMap 无缝地图与设置菜单（/openmap）。",
+        onClick = function()
+            local omAddon = (F.IsAddOnLoaded("OpenMap-kkowo") and "OpenMap-kkowo") or "OpenMap"
+            OpenOrWarn(omAddon, "/openmap", "", "无缝大地图", nil, false, function() return _G.WorldMapFrame end, { hideEUI = true })
+        end,
     })
     y = y - h
 
@@ -554,9 +580,9 @@ function mod:BuildLauncherPage(W, parent, y, blank)
     }, {
         type = "labeledButton",
         text = "拍卖助手",
-        buttonText = "路径指引",
+        buttonText = "查看命令",
         width = 110,
-        tooltip = "受系统保护，点击在聊天框输出打开路径与命令（/atr）。",
+        tooltip = "受系统保护，点击在屏幕中央与聊天框提示打开路径与命令（/atr）。",
         onClick = function()
             PrintSafeSettingsGuide("Auctionator", "拍卖助手", "Auctionator", "/atr")
         end,
@@ -566,20 +592,21 @@ function mod:BuildLauncherPage(W, parent, y, blank)
     _, h = W:DualRow(parent, y, {
         type = "labeledButton",
         text = "技能触发光效",
-        buttonText = "路径指引",
+        buttonText = "查看命令",
         width = 110,
-        tooltip = "受系统保护，点击在聊天框输出打开路径与命令（/sao）。",
+        tooltip = "受系统保护，点击在屏幕中央与聊天框提示打开路径与命令（/sao）。",
         onClick = function()
-            PrintSafeSettingsGuide("SpellActivationOverlay", "技能触发光效", "SpellActivationOverlay", "/sao")
+            local saoAddon = (F.IsAddOnLoaded("SpellActivationOverlay-kkowo") and "SpellActivationOverlay-kkowo") or "SpellActivationOverlay"
+            PrintSafeSettingsGuide(saoAddon, "技能触发光效", "SpellActivationOverlay", "/sao")
         end,
     }, {
         type = "labeledButton",
         text = "站位警报",
-        buttonText = "路径指引",
+        buttonText = "查看命令",
         width = 110,
-        tooltip = "受系统保护，点击在聊天框输出打开路径与命令（/gtfo）。",
+        tooltip = "受系统保护，点击在屏幕中央与聊天框提示打开路径与命令（/GTFO）。",
         onClick = function()
-            PrintSafeSettingsGuide("GTFO", "站位警报", "GTFO", "/gtfo options")
+            PrintSafeSettingsGuide("GTFO", "站位警报", "GTFO", "/GTFO")
         end,
     })
     y = y - h
@@ -674,15 +701,6 @@ function mod:BuildHealthPage(W, parent, y, blank)
     y = y - h
 
     _, h = W:DualRow(parent, y, {
-        type = "labeledButton",
-        text = "扫描残留插件",
-        buttonText = "立即扫描",
-        width = 110,
-        tooltip = "扫描并停用被更新放回的旧插件（需重载）。",
-        onClick = function()
-            if F.DisableDeadAddons then F.DisableDeadAddons(true) end
-        end,
-    }, {
         type = "toggle",
         text = "屏蔽缺本提示",
         tooltip = "未装 LittleWigs_Classic 时隐藏进本缺插件提醒。",
@@ -691,7 +709,7 @@ function mod:BuildHealthPage(W, parent, y, blank)
             db.muteBigWigsMissingPopup = v == true
             if F.InstallBigWigsMissingPopupGuard then F.InstallBigWigsMissingPopupGuard() end
         end,
-    })
+    }, blank)
     y = y - h
     return y
 end

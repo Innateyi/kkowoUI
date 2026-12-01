@@ -867,7 +867,7 @@ hoverPoller:SetScript("OnUpdate", function(_, elapsed)
     hoverElapsed = hoverElapsed + elapsed
     if hoverElapsed < 0.08 then return end
     hoverElapsed = 0
-    if not (_G.WorldMapFrame and _G.WorldMapFrame:IsShown()) then
+    if not F.SafeIsShown(_G.WorldMapFrame) then
         hoverPoller:Hide()
         return
     end

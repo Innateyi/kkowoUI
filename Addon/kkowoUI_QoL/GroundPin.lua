@@ -1193,18 +1193,29 @@ function mod:OnDisable()
 end
 
 local function OpenKeybindingsUI()
-    if _G.Settings and type(_G.Settings.OpenToCategory) == "function" and _G.Settings.KEYBINDINGS_CATEGORY_ID then
-        pcall(_G.Settings.OpenToCategory, _G.Settings.KEYBINDINGS_CATEGORY_ID)
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("|cffe0a24b战斗中无法打开按键设置，脱战后再试。|r")
         return
     end
-    if type(_G.KeyBindingFrame_LoadUI) == "function" then
-        pcall(_G.KeyBindingFrame_LoadUI)
-        if _G.KeyBindingFrame and _G.KeyBindingFrame.Show then
-            pcall(_G.KeyBindingFrame.Show, _G.KeyBindingFrame)
-            return
+    local function doOpen()
+        if _G.Settings and type(_G.Settings.OpenToCategory) == "function" and _G.Settings.KEYBINDINGS_CATEGORY_ID then
+            local ok = pcall(_G.Settings.OpenToCategory, _G.Settings.KEYBINDINGS_CATEGORY_ID)
+            if ok then return end
         end
+        if type(_G.KeyBindingFrame_LoadUI) == "function" then
+            pcall(_G.KeyBindingFrame_LoadUI)
+            if _G.KeyBindingFrame and _G.KeyBindingFrame.Show then
+                pcall(_G.KeyBindingFrame.Show, _G.KeyBindingFrame)
+                return
+            end
+        end
+        F.Print("请按 Esc → 选项 → 快捷键 → 插件（kkowoUI 导航）自行绑定按键。")
     end
-    F.Print("请按 Esc → 选项 → 快捷键 → 插件（kkowoUI 导航）自行绑定按键。")
+    if type(F.LaunchFromEUI) == "function" then
+        F.LaunchFromEUI(doOpen, function() return _G.SettingsPanel or _G.KeyBindingFrame end, { hideEUI = true })
+    else
+        doOpen()
+    end
 end
 
 function mod:BuildOptions(W, parent, y, enableSlot, blank)

@@ -3105,7 +3105,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
             text = "隐藏登录刷屏",
-            tooltip = "登录 30 秒内隐藏欢迎刷屏，保留报错（/kk loginlog）。",
+            tooltip = "登录 30 秒内隐藏欢迎刷屏，保留报错（日志可在「总控 → 瘦身与高级」或 /kk loginlog 查看）。",
             getValue = function() return db.loginQuiet ~= false end,
             setValue = function(v)
                 db.loginQuiet = v == true
@@ -3113,16 +3113,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
                     F.SweepLoginChatBanners()
                 end
             end,
-        }, {
-            type = "button",
-            text = "查看隐藏提示",
-            buttonText = "查看",
-            noCapture = true,
-            tooltip = "输出本次登录被隐藏的插件提示（/kk loginlog）。",
-            onClick = function()
-                if F.DumpSuppressedLoginMsgs then F.DumpSuppressedLoginMsgs() end
-            end,
-        })
+        }, blank)
         curY = curY - rh
 
         _, rh = w:DualRow(p, curY, {

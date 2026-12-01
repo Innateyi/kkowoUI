@@ -88,7 +88,7 @@ F.OPTION_GROUPS = {
         pageMap = {
             ["自动任务与任务条"] = { "questAuto", "questBar", "questXP" },
             ["经验与声望"]       = { "xpBar" },
-            ["大地图与导航"]     = { "zoneLabels", "waypointAutoTrack", "polestarNav", "modernChrome:map", "worldNames" },
+            ["大地图与导航"]     = { "zoneLabels", "waypointAutoTrack", "groundPin", "polestarNav", "modernChrome:map", "worldNames" },
             ["采集提醒"]         = { "nodeReminder" },
         },
     },
@@ -178,6 +178,14 @@ end
 
 local CORE_HUD_TIP = "已由 kkowoUI「核心双翼」接管，关闭或开启「保留原头像」后恢复。"
 
+local function IsForeverFishingLoaded()
+    return F.IsAddOnLoaded and (F.IsAddOnLoaded("ForeverFishing-kkowo") == true or F.IsAddOnLoaded("ForeverFishing") == true)
+end
+
+local function IsOpenMapLoaded()
+    return F.IsAddOnLoaded and (F.IsAddOnLoaded("OpenMap-kkowo") == true or F.IsAddOnLoaded("OpenMap") == true)
+end
+
 local EUI_TAKEOVER_RULES = {
     ["Enable Pet Frame"] = {
         isActive = IsCoreHUDTakingOver,
@@ -215,12 +223,24 @@ local EUI_TAKEOVER_RULES = {
         isActive = function() return IsModActive("xpBar") end,
         tip = "已由 kkowoUI「经验与声望条」接管，关闭后恢复。",
     },
+    ["Reveal Unexplored Areas"] = {
+        isActive = IsOpenMapLoaded,
+        tip = "已由 OpenMap 无缝大地图接管，停用该插件后恢复。",
+    },
+    ["Show Map Markers"] = {
+        isActive = IsOpenMapLoaded,
+        tip = "已由 OpenMap 航线与标记接管，停用该插件后恢复。",
+    },
+    ["Show Zone Levels"] = {
+        isActive = function() return IsModActive("zoneLabels") end,
+        tip = "已由 kkowoUI「地图等级与航线」接管，关闭后恢复。",
+    },
     ["Double-Click to Cast"] = {
-        isActive = function() return F.IsAddOnLoaded and F.IsAddOnLoaded("ForeverFishing") == true end,
+        isActive = IsForeverFishingLoaded,
         tip = "已由 ForeverFishing 接管，停用该插件后恢复。",
     },
     ["Fishing Sounds"] = {
-        isActive = function() return F.IsAddOnLoaded and F.IsAddOnLoaded("ForeverFishing") == true end,
+        isActive = IsForeverFishingLoaded,
         tip = "已由 ForeverFishing 接管，停用该插件后恢复。",
     },
 }

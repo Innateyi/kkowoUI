@@ -257,13 +257,14 @@ function mod:BuildOptions(W, parent, y, enableSlot)
     y = y - h
 
     _, h = W:DualRow(parent, y, {
-        type = "button",
+        type = "labeledButton",
         text = "重置窗口位置",
         buttonText = "恢复默认",
+        width = 110,
         noCapture = true,
         tooltip = "重置 ESC 菜单、经典飞行路线图与交易窗口的拖动位置与缩放。",
         onClick = ResetAll,
-    }, nil)
+    }, blank)
     y = y - h
     return y
 end

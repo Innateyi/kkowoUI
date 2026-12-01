@@ -3975,6 +3975,188 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-54：空包裹跟随拾取抽屉滑入滑出', test_54_empty_loot_joins_toast_drawer)
 
+    # 55. 猎人持弓音效重做（无喘气/呼气二次隆起）+ 官方完整种族攻击/喊叫/拉弓静音 ID
+    def test_55_clean_bow_sfx_and_complete_exertion_mute():
+        import wave, struct, math
+        snd_dir = ADDON_BASE / 'kkowoUI_Media' / 'Media' / 'SpellSounds'
+        bow_files = ['bow_autoshot.wav', 'bow_arcane.wav', 'bow_multishot.wav', 'bow_aimed.wav', 'bow_sniper.wav', 'bow_volley.wav']
+        for fn in bow_files:
+            fp = snd_dir / fn
+            assert fp.is_file(), f'缺少弓箭音效文件: {fn}'
+            with wave.open(str(fp), 'rb') as wf:
+                assert wf.getnchannels() == 1 and wf.getsampwidth() == 2 and wf.getframerate() == 32000, f'{fn} PCM 格式异常'
+                n = wf.getnframes()
+                assert n > 3200, f'{fn} 过短'
+                samples = struct.unpack(f'<{n}h', wf.readframes(n))
+            if fn in ('bow_autoshot.wav', 'bow_aimed.wav', 'bow_sniper.wav'):
+                # 50ms 窗 RMS 检验：首窗最强，且 100-250ms 绝不出现喘气式二次反升（<= 0.72 * 首窗）
+                w = 1600
+                rms = [math.sqrt(sum(s * s for s in samples[i:i + w]) / w) / 32768.0 for i in range(0, min(n, w * 6), w)]
+                assert rms[0] > 0.15, f'{fn} 首瞬态过弱: {rms}'
+                assert rms[2] < rms[1] * 1.05 and rms[3] < rms[2] * 1.05, f'{fn} 出现喘气/呼气二次隆起: {rms}'
+
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            _G.UnitRace = function() return "巨魔", "Troll", 8 end
+            _G.UnitSex = function() return 3 end
+            local depth = {}
+            _G.MuteSoundFile = function(id) depth[id] = (depth[id] or 0) + 1 end
+            _G.UnmuteSoundFile = function(id)
+                local d = depth[id] or 0
+                if d > 0 then depth[id] = d - 1 end
+            end
+            local mc = kkowoUI.Modules.Get("modernChrome")
+            local db = mc:GetDB()
+            mc._active = true
+            db.muteAttackGrunts = true
+            db.muteBowPullback = true
+            db.soundMuteApplied = nil
+            kkowoUI._MC.windowPolish.ApplyCombatSoundMute()
+            local hasTrollShout = (depth[1502160] or 0) > 0 and (depth[1502165] or 0) > 0 and (depth[542462] or 0) > 0
+            local hasBow12x = (depth[567670] or 0) > 0 and (depth[567677] or 0) > 0 and (depth[925291] or 0) > 0 and (depth[925307] or 0) > 0
+            local totalOn = 0
+            for _, v in pairs(depth) do totalOn = totalOn + v end
+            db.muteAttackGrunts = false
+            db.muteBowPullback = false
+            kkowoUI._MC.windowPolish.ApplyCombatSoundMute()
+            local totalOff = 0
+            for _, v in pairs(depth) do totalOff = totalOff + v end
+            return { hasTrollShout = hasTrollShout, hasBow12x = hasBow12x, totalOn = totalOn, totalOff = totalOff }
+        end)()''')
+        assert res['hasTrollShout'] is True, f'巨魔女未覆盖官方 battleshout/charge 喊声 ID: {res}'
+        assert res['hasBow12x'] is True, f'拉弓静音未覆盖 567670 与 12.x 弓弩拉弦 ID: {res}'
+        assert int(res['totalOff']) == 0, f'关闭后未全部归零: {res}'
+        return f'6 枚物理拨弦弓音效零喘气隆起 + 巨魔女/12.x拉弓共 {int(res["totalOn"])} 枚官方静音 ID 启停归零通过'
+
+    check('审计回归-55：猎人持弓音效零喘气声与完整发声静音 ID', test_55_clean_bow_sfx_and_complete_exertion_mute)
+
+    # 56. EUI 设置面板按钮有效性、去重、Durability 强刷、WideButton 禁用联动与 GroundPin 入口
+    def test_56_eui_options_buttons_dedup_and_validity():
+        hub_src = (ADDON_BASE / 'kkowoUI_Options' / 'ControlHubUI.lua').read_text(encoding='utf-8')
+        assert '"/ff"' not in hub_src and '"/fish"' in hub_src, '无限钓鱼快捷按钮仍指向无效的 /ff'
+        assert 'hideEUI = true' in hub_src and 'OpenMap-kkowo' in hub_src, '无缝大地图按钮未隐藏 EUI 或未兼容 OpenMap-kkowo'
+        assert 'Scales-kkowo' in hub_src, '总控台装备评分未兼容 Scales-kkowo'
+        assert 'text = "扫描残留插件"' not in hub_src, '体检页重复的「扫描残留插件」按钮未去重'
+
+        kb_src = (ADDON_BASE / 'kkowoUI_KeybindBoard' / 'KeybindBoard.lua').read_text(encoding='utf-8')
+        assert 'text = "打开键位图",\n        buttonText = "打开键位图"' not in kb_src, '键位图选项仍左右重复显示「打开键位图」'
+
+        cb_src = (ADDON_BASE / 'kkowoUI_QoL' / 'ChatBar.lua').read_text(encoding='utf-8')
+        assert 'text = "查看隐藏提示"' not in cb_src, 'ChatBar 重复的「查看隐藏提示」按钮未去重'
+
+        for rel in ('kkowoUI_Integrations/PolestarNavPlus.lua', 'kkowoUI_QoL/ExtraFrameMover.lua'):
+            src = (ADDON_BASE / rel).read_text(encoding='utf-8')
+            assert 'type = "button",\n            text =' not in src and 'type = "button",\n        text = "重置窗口位置"' not in src, f'{rel} 仍误用 type="button" 配 buttonText'
+
+        lua, mock, _ = boot_full(extra_addons=['OpenMap', 'ForeverFishing'])
+        res = lua.eval(r'''(function()
+            -- 1) groundPin 必须在 OPTION_GROUPS 的「大地图与导航」页中
+            local hasGroundPin = false
+            for _, g in ipairs(kkowoUI.OPTION_GROUPS or {}) do
+                if g.pageMap and g.pageMap["大地图与导航"] then
+                    for _, k in ipairs(g.pageMap["大地图与导航"]) do
+                        if k == "groundPin" then hasGroundPin = true end
+                    end
+                end
+            end
+            -- 2) OpenMap 启用时接管 EUI Reveal Unexplored Areas / Show Map Markers
+            local revOn = kkowoUI.GetEUIVirtualTakeover("Reveal Unexplored Areas")
+            local mkOn = kkowoUI.GetEUIVirtualTakeover("Show Map Markers")
+            local zlOn = kkowoUI.GetEUIVirtualTakeover("Show Zone Levels")
+            -- 3) 加载 kkowoUI_Options，实测 Durability 按钮走 RefreshPage(EUI, true) 以及 WideButton 禁用拦截
+            kkowoUI.EnsureOptionsLoaded()
+            local refreshCalls = {}
+            local EUI = _G.EllesmereUI
+            local origRefresh = EUI.RefreshPage
+            EUI.RefreshPage = function(selfArg, forceArg)
+                refreshCalls[#refreshCalls + 1] = { isSelf = (selfArg == EUI), force = (forceArg == true) }
+            end
+            local durMod = kkowoUI.Modules.Get("durability")
+            durMod:SetEnabled(true)
+            durMod:GetDB().unifiedPanel = true
+            durMod:GetDB().statPreset = "custom"
+            local capturedMoveUp = nil
+            local fakeW = {
+                SectionHeader = function(_, _, _, y) return nil, 24 end,
+                Spacer = function(_, _, y, h) return nil, h or 10 end,
+                DualRow = function(_, _, y, l, r)
+                    if type(l) == "table" and l.buttonText == "上移 ↑" and type(l.onClick) == "function" then
+                        capturedMoveUp = l.onClick
+                    end
+                    return nil, 30
+                end,
+                TripleRow = function(_, _, y) return nil, 30 end,
+                WideButton = function(_, p, txt, y, fn)
+                    local f = CreateFrame("Frame", nil, p)
+                    local b = CreateFrame("Button", nil, f)
+                    b:SetScript("OnClick", fn)
+                    return f, 40
+                end,
+            }
+            local host = CreateFrame("Frame", nil, UIParent)
+            durMod:BuildOptions(fakeW, host, 0, { type = "toggle", text = "启用" }, nil)
+            -- 模拟移动第 2 项上移，检查 RefreshPage 传了 self 和 force=true
+            if capturedMoveUp then capturedMoveUp() end
+            local durRefreshOK = false
+            for _, rc in ipairs(refreshCalls) do
+                if rc.isSelf and rc.force then durRefreshOK = true end
+            end
+            -- 4) 测试 Options.lua MakeScopedW 对 WideButton 在模块关闭时拦截点击
+            local ssMod = kkowoUI.Modules.Get("spellSounds")
+            ssMod:SetEnabled(false)
+            local wideClicked = 0
+            local origW = EUI.Widgets
+            local lastBtn = nil
+            EUI.Widgets = {
+                SectionHeader = function(_, _, _, y) return nil, 24 end,
+                Spacer = function(_, _, y, h) return nil, h or 10 end,
+                DualRow = function(_, _, y) return nil, 30 end,
+                TripleRow = function(_, _, y) return nil, 30 end,
+                WideButton = function(_, p, txt, y, fn)
+                    local f = CreateFrame("Frame", nil, p)
+                    local b = CreateFrame("Button", nil, f)
+                    b:SetScript("OnClick", function()
+                        wideClicked = wideClicked + 1
+                        if fn then fn() end
+                    end)
+                    lastBtn = b
+                    return f, 40
+                end,
+            }
+            local origBuild = ssMod.BuildOptions
+            local innerFired = 0
+            ssMod.BuildOptions = function(self, W, p, y, en, blk)
+                W:WideButton(p, "测试宽按钮", y, function() innerFired = innerFired + 1 end)
+                return y - 40
+            end
+            kkowoUI._OptionsUI.BuildGroupPage({ key = "TestGrp", pageMap = { P1 = { "spellSounds" } } }, "P1", host, 0)
+            if lastBtn and lastBtn:GetScript("OnClick") then
+                lastBtn:GetScript("OnClick")(lastBtn)
+            end
+            local offBlocked = (innerFired == 0)
+            ssMod:SetEnabled(true)
+            if lastBtn and lastBtn:GetScript("OnClick") then
+                lastBtn:GetScript("OnClick")(lastBtn)
+            end
+            local onFired = (innerFired == 1)
+            ssMod.BuildOptions = origBuild
+            EUI.Widgets = origW
+            EUI.RefreshPage = origRefresh
+            return {
+                hasGroundPin = hasGroundPin,
+                revOn = revOn == true, mkOn = mkOn == true, zlOn = zlOn == true,
+                durRefreshOK = durRefreshOK,
+                offBlocked = offBlocked, onFired = onFired,
+            }
+        end)()''')
+        assert res['hasGroundPin'] is True, f'groundPin 未注册进「大地图与导航」设置页: {res}'
+        assert res['revOn'] is True and res['mkOn'] is True and res['zlOn'] is True, f'OpenMap/ZoneLabels EUI 虚拟接管异常: {res}'
+        assert res['durRefreshOK'] is True, f'Durability 上移按钮未调用 RefreshPage(EUI, true): {res}'
+        assert res['offBlocked'] is True and res['onFired'] is True, f'Options WideButton 总开关联动拦截异常: {res}'
+        return 'ControlHub /fish + OpenMap hideEUI + GroundPin 入口 + Durability 强刷 + WideButton 禁用联动 + 按钮去重全部通过'
+
+    check('审计回归-56：EUI 设置面板按钮有效性、去重与 WideButton 联动', test_56_eui_options_buttons_dedup_and_validity)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

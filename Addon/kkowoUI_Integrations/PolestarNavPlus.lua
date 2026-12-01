@@ -1359,15 +1359,17 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         curY = curY - rh
 
         _, rh = w:DualRow(p, curY, {
-            type = "button",
+            type = "labeledButton",
             text = "重算导航路线",
             buttonText = "立即重算",
+            width = 110,
             tooltip = "清空寻路缓存并按当前位置重新规划北极星路线与箭头。",
             onClick = ForceReplanNow,
         }, {
-            type = "button",
+            type = "labeledButton",
             text = "预览副本提醒",
             buttonText = "立即预览",
+            width = 110,
             tooltip = "立即预览当前所在地图的地下城提醒卡片。",
             onClick = function()
                 mod:PreviewZoneDungeon()

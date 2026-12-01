@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-Scales 改名为 Scales_kkowo（游戏内及自定义列表显示为 Scales by kkowo）
+Scales 改名为 Scales-kkowo（1A 连字符统一规范，游戏内及自定义列表显示为 Scales by kkowo）
 
 为什么：网易 DD 按文件夹名 + dd_author.toc / X-Curse-Project-ID 认插件。
-原名的 Scales 文件夹会被网易 DD 匹配成「Scales哈兰德汉化版」并触发误识别/覆盖。
-改名为 Scales_kkowo 并清除 DD/Curse 指纹后，网易 DD 不再将其识别为「Scales哈兰德汉化版」。
+原名 Scales 会被网易 DD 匹配并误覆盖；同时将历史 Scales_kkowo 统一迁至 1A 规范 Scales-kkowo。
 
 做什么（--apply，必须先退出游戏）：
-  1. 有原名 Scales 文件夹时：整夹复制到临时目录，移除 dd_author.toc / addon_version.txt，
-     重命名全部 Scales*.toc 为 Scales_kkowo*.toc，修改 ## Title 为「Scales by kkowo」，
-     注释掉 ## X-Curse-Project-ID，把 UI/Style.lua 与 .toc 中写死的
-     Interface\\AddOns\\Scales\\ 路径改为 Scales_kkowo；原 Scales 文件夹整夹移进 backups。
-  2. 存档：账号与各角色 SavedVariables 中的 Scales.lua 复制为 Scales_kkowo.lua
+  1. 有原名 Scales 或旧名 Scales_kkowo 文件夹时：整夹复制到临时目录，移除 dd_author.toc / addon_version.txt
+     以及非 16001 资料片冗余 TOC（_Cata/_Mainline/_Mists/_TBC/_Vanilla）并全部移入 backups（绝不删除）；
+     重命名剩余 TOC 为 Scales-kkowo.toc / Scales-kkowo_Forever.toc，修改 ## Title 为「Scales by kkowo」，
+     注释掉 ## X-Curse-Project-ID，将代码与 TOC 中全部 Interface\\AddOns\\Scales\\ 与 Scales_kkowo\\ 路径改为 Scales-kkowo；
+     原目录整夹移入 backups。
+  2. 存档：账号与各角色 SavedVariables 中的 Scales.lua / Scales_kkowo.lua 复制为 Scales-kkowo.lua
      （目标已存在则不动），完整保留权重与小地图设置。
-  3. 各角色 AddOns.txt：照抄 Scales 的启用状态补写一行 Scales_kkowo。
+  3. 各角色 AddOns.txt：先备份，再照抄原启用状态写入 Scales-kkowo，并停用旧名行。
 
 支持 --check 只读检测（apply_patches.py 统一调用 run(check_only=...)）。
 """
@@ -27,7 +27,8 @@ import time
 WOW_ROOT = os.environ.get('WOW_FOREVER_DIR', r'E:\Program Files\World of Warcraft\_forever_')
 ADDONS = os.path.join(WOW_ROOT, 'Interface', 'AddOns')
 OLD_NAME = 'Scales'
-NEW_NAME = 'Scales_kkowo'
+LEGACY_NAMES = ('Scales', 'Scales_kkowo')
+NEW_NAME = 'Scales-kkowo'
 OLD_DIR = os.path.join(ADDONS, OLD_NAME)
 NEW_DIR = os.path.join(ADDONS, NEW_NAME)
 BACKUP_ROOT = os.environ.get(
@@ -37,12 +38,15 @@ BACKUP_ROOT = os.environ.get(
 TITLE = '|cff33ccffScales|r by kkowo'
 MARK = 'X-KkowoUI-RenamedFrom'
 DD_META_FILES = ('dd_author.toc', 'addon_version.txt')
+NON_FOREVER_TOC_SUFFIXES = ('_cata.toc', '_mainline.toc', '_mists.toc', '_tbc.toc', '_vanilla.toc', '_wrath.toc')
 
-PATH_FIXES = [
-    (b'AddOns\\\\' + OLD_NAME.encode() + b'\\\\', b'AddOns\\\\' + NEW_NAME.encode() + b'\\\\'),
-    (b'AddOns\\' + OLD_NAME.encode() + b'\\', b'AddOns\\' + NEW_NAME.encode() + b'\\'),
-    (b'AddOns/' + OLD_NAME.encode() + b'/', b'AddOns/' + NEW_NAME.encode() + b'/'),
-]
+PATH_FIXES = []
+for _old in LEGACY_NAMES:
+    PATH_FIXES.extend([
+        (b'AddOns\\\\' + _old.encode() + b'\\\\', b'AddOns\\\\' + NEW_NAME.encode() + b'\\\\'),
+        (b'AddOns\\' + _old.encode() + b'\\', b'AddOns\\' + NEW_NAME.encode() + b'\\'),
+        (b'AddOns/' + _old.encode() + b'/', b'AddOns/' + NEW_NAME.encode() + b'/'),
+    ])
 TEXT_EXT = ('.lua', '.xml', '.toc')
 
 
@@ -90,6 +94,13 @@ def has_dd_meta(d):
     return [fn for fn in DD_META_FILES if os.path.exists(os.path.join(d, fn))]
 
 
+def has_extra_flavor_tocs(d):
+    return [
+        fn for fn in sorted(os.listdir(d))
+        if any(fn.lower().endswith(suf) for suf in NON_FOREVER_TOC_SUFFIXES)
+    ]
+
+
 def rewrite_toc(toc_path):
     raw = open(toc_path, 'rb').read().decode('utf-8-sig')
     crlf = '\r\n' in raw
@@ -114,8 +125,9 @@ def rewrite_toc(toc_path):
 
 
 def rewrite_tree(d, meta_backup_dir=None):
-    # 清除网易 DD 来源指纹文件（移入 backups，绝不直接删除）
-    for fn in DD_META_FILES:
+    # 清除网易 DD 来源指纹文件与非无限服冗余 TOC（移入 backups，绝不直接删除）
+    to_archive = list(DD_META_FILES) + has_extra_flavor_tocs(d)
+    for fn in to_archive:
         p = os.path.join(d, fn)
         if os.path.exists(p):
             if meta_backup_dir:
@@ -137,17 +149,19 @@ def rewrite_tree(d, meta_backup_dir=None):
             if new != data:
                 open(p, 'wb').write(new)
 
-    # 重命名所有 Scales*.toc 为 Scales_kkowo*.toc 并统一标题与去指纹
+    # 重命名所有 Scales*.toc / Scales_kkowo*.toc 为 Scales-kkowo*.toc 并统一标题与去指纹
     for fn in sorted(os.listdir(d)):
         if not fn.lower().endswith('.toc'):
             continue
         src = os.path.join(d, fn)
-        if fn == OLD_NAME + '.toc':
-            dst = os.path.join(d, NEW_NAME + '.toc')
-        elif fn.startswith(OLD_NAME + '_'):
-            dst = os.path.join(d, NEW_NAME + fn[len(OLD_NAME):])
-        else:
-            dst = src
+        dst = src
+        for old_prefix in ('Scales_kkowo', 'Scales'):
+            if fn == old_prefix + '.toc':
+                dst = os.path.join(d, NEW_NAME + '.toc')
+                break
+            if fn.startswith(old_prefix + '_'):
+                dst = os.path.join(d, NEW_NAME + fn[len(old_prefix):])
+                break
         if dst != src:
             os.replace(src, dst)
         rewrite_toc(dst)
@@ -181,9 +195,16 @@ def migrate_saved_variables(check_only, wow_root=None):
     for acc in account_dirs(wow_root):
         places = [os.path.join(acc, 'SavedVariables')] + [os.path.join(c, 'SavedVariables') for c in char_dirs(acc)]
         for sv in places:
-            src = os.path.join(sv, OLD_NAME + '.lua')
             dst = os.path.join(sv, NEW_NAME + '.lua')
-            if os.path.exists(src) and not os.path.exists(dst):
+            if os.path.exists(dst):
+                continue
+            src = None
+            for old_name in ('Scales_kkowo', 'Scales'):
+                cand = os.path.join(sv, old_name + '.lua')
+                if os.path.exists(cand):
+                    src = cand
+                    break
+            if src:
                 todo += 1
                 if not check_only:
                     shutil.copy2(src, dst)
@@ -205,14 +226,20 @@ def migrate_addons_txt(check_only, wow_root=None, bk_dir=None):
             lines = raw.replace('\r\n', '\n').split('\n')
             state = None
             has_new = False
+            has_enabled_legacy = False
             for ln in lines:
                 if ':' in ln:
                     name, st = ln.split(':', 1)
-                    if name.strip() == OLD_NAME:
-                        state = st.strip()
-                    elif name.strip() == NEW_NAME:
+                    k = name.strip()
+                    s = st.strip()
+                    if k in LEGACY_NAMES:
+                        if state is None or s.lower() == 'enabled':
+                            state = s
+                        if s.lower() == 'enabled':
+                            has_enabled_legacy = True
+                    elif k == NEW_NAME:
                         has_new = True
-            if state and not has_new:
+            if (state and not has_new) or has_enabled_legacy:
                 todo += 1
                 if not check_only:
                     if bk_dir:
@@ -220,10 +247,19 @@ def migrate_addons_txt(check_only, wow_root=None, bk_dir=None):
                         b_dst = os.path.join(bk_dir, 'AddOnsTxt', rel)
                         os.makedirs(os.path.dirname(b_dst), exist_ok=True)
                         shutil.copy2(p, b_dst)
-                    while lines and lines[-1] == '':
-                        lines.pop()
-                    lines.append(f'{NEW_NAME}: {state}')
-                    text = '\n'.join(lines) + '\n'
+                    out_lines = []
+                    for ln in lines:
+                        if ':' in ln:
+                            name, st = ln.split(':', 1)
+                            if name.strip() in LEGACY_NAMES:
+                                out_lines.append(f'{name.strip()}: disabled')
+                                continue
+                        out_lines.append(ln)
+                    while out_lines and out_lines[-1] == '':
+                        out_lines.pop()
+                    if not has_new and state:
+                        out_lines.append(f'{NEW_NAME}: {state}')
+                    text = '\n'.join(out_lines) + '\n'
                     if crlf:
                         text = text.replace('\n', '\r\n')
                     open(p, 'wb').write(text.encode('utf-8'))
@@ -265,38 +301,47 @@ def move_retry(src, dst, retries=6, delay=0.4):
 def run(check_only=False):
     wow_root = os.environ.get('WOW_FOREVER_DIR', WOW_ROOT)
     addons_dir = os.path.join(wow_root, 'Interface', 'AddOns')
-    old_dir = os.path.join(addons_dir, OLD_NAME)
     new_dir = os.path.join(addons_dir, NEW_NAME)
     backup_root = os.environ.get('WOW_BACKUP_ROOT', BACKUP_ROOT)
 
-    has_old_dir = os.path.isdir(old_dir)
-    has_old = has_old_dir and dir_has_files(old_dir)
-    has_old_empty = has_old_dir and not has_old
+    legacy_found = []
+    legacy_empty = []
+    for old_name in ('Scales_kkowo', 'Scales'):
+        od = os.path.join(addons_dir, old_name)
+        if os.path.isdir(od):
+            if dir_has_files(od):
+                legacy_found.append((old_name, od))
+            else:
+                legacy_empty.append((old_name, od))
+
     has_new = os.path.isdir(new_dir) and dir_has_files(new_dir)
-    if not has_old and not has_new:
+    if not legacy_found and not legacy_empty and not has_new:
         return ('SKIPPED', f'未安装 {OLD_NAME}（可选插件，已跳过）')
 
     sv_todo, _ = migrate_saved_variables(True, wow_root)
     txt_todo, _ = migrate_addons_txt(True, wow_root)
-    new_dirty = has_new and (bool(has_dd_meta(new_dir)) or title_needs_update(new_dir))
+    new_dirty = has_new and (
+        bool(has_dd_meta(new_dir))
+        or bool(has_extra_flavor_tocs(new_dir))
+        or title_needs_update(new_dir)
+        or bool(leftover_paths(new_dir))
+    )
 
-    if not has_old and not has_old_empty and not sv_todo and not txt_todo and not new_dirty:
-        left = leftover_paths(new_dir)
-        if left:
-            return ('BROKEN', f'{NEW_NAME} 里仍有 {len(left)} 个文件指向旧文件夹：{left[:3]}')
+    if not legacy_found and not legacy_empty and not sv_todo and not txt_todo and not new_dirty:
         return ('APPLIED', f'已改名为 {NEW_NAME} (Scales by kkowo, v{toc_version(new_dir)})')
 
     what = []
-    if has_old:
-        what.append(f'{OLD_NAME} (v{toc_version(old_dir)}) 待改名为 {NEW_NAME}' + ('并替换现有版' if has_new else ''))
-    elif has_old_empty:
-        what.append(f'空残留目录 {OLD_NAME} 待移入备份')
-    if new_dirty and not has_old:
-        what.append(f'{NEW_NAME} 待统一标题并清理 DD/Curse 指纹')
+    if legacy_found:
+        names_str = '/'.join(f'{n}(v{toc_version(p)})' for n, p in legacy_found)
+        what.append(f'{names_str} 待统一迁移为 {NEW_NAME}')
+    if legacy_empty:
+        what.append('空残留目录 ' + '/'.join(n for n, _ in legacy_empty) + ' 待移入备份')
+    if new_dirty and not legacy_found:
+        what.append(f'{NEW_NAME} 待统一标题并清理 DD/冗余 TOC')
     if sv_todo:
         what.append(f'{sv_todo} 份存档待复制')
     if txt_todo:
-        what.append(f'{txt_todo} 个角色 AddOns.txt 待补一行')
+        what.append(f'{txt_todo} 个角色 AddOns.txt 待更新')
     if check_only:
         return ('READY', '；'.join(what))
 
@@ -307,29 +352,31 @@ def run(check_only=False):
     bk_session = os.path.join(backup_root, f'{OLD_NAME}_rename_{stamp}')
     os.makedirs(bk_session, exist_ok=True)
     lock_note = ''
-    if has_old:
-        ver = toc_version(old_dir)
+    if legacy_found:
+        src_name, src_dir = legacy_found[0]
+        ver = toc_version(src_dir)
         tmp = os.path.join(bk_session, f'_scales_build_{stamp}')
-        shutil.copytree(old_dir, tmp)
-        rewrite_tree(tmp, meta_backup_dir=os.path.join(bk_session, 'removed_dd_meta'))
+        shutil.copytree(src_dir, tmp)
+        rewrite_tree(tmp, meta_backup_dir=os.path.join(bk_session, 'removed_meta'))
         left = leftover_paths(tmp)
         if left:
             return ('ANCHOR_MISMATCH', f'改名后仍有文件指向旧文件夹：{left[:3]}，未做任何改动（暂存见 {tmp}）')
         if has_new:
             shutil.move(new_dir, os.path.join(bk_session, f'{NEW_NAME}_v{toc_version(new_dir)}_替换前'))
         shutil.move(tmp, new_dir)
-        bk_old = os.path.join(bk_session, f'{OLD_NAME}_v{ver}_改名前原文件夹')
-        ok_mv, err_mv = move_retry(old_dir, bk_old)
-        if not ok_mv:
-            lock_note = f'（旧目录 {OLD_NAME} 仍被占用：{err_mv}，关闭网易DD后再运行即可移入备份）'
-    elif has_old_empty:
-        bk_empty = os.path.join(bk_session, f'{OLD_NAME}_空残留目录')
+        for old_name, old_dir in legacy_found:
+            bk_old = os.path.join(bk_session, f'{old_name}_v{toc_version(old_dir)}_迁移前原文件夹')
+            ok_mv, err_mv = move_retry(old_dir, bk_old)
+            if not ok_mv:
+                lock_note += f'（旧目录 {old_name} 仍被占用：{err_mv}）'
+    for old_name, old_dir in legacy_empty:
+        bk_empty = os.path.join(bk_session, f'{old_name}_空残留目录')
         ok_mv, err_mv = move_retry(old_dir, bk_empty)
         if not ok_mv:
-            lock_note = f'（空目录 {OLD_NAME} 仍被占用：{err_mv}，请先关闭网易DD后再运行）'
-    if new_dirty and not has_old:
+            lock_note += f'（空目录 {old_name} 仍被占用：{err_mv}）'
+    if new_dirty and not legacy_found:
         shutil.copytree(new_dir, os.path.join(bk_session, f'{NEW_NAME}_v{toc_version(new_dir)}_清理前'))
-        rewrite_tree(new_dir, meta_backup_dir=os.path.join(bk_session, 'removed_dd_meta'))
+        rewrite_tree(new_dir, meta_backup_dir=os.path.join(bk_session, 'removed_meta'))
 
     _, sv_done = migrate_saved_variables(False, wow_root)
     _, txt_done = migrate_addons_txt(False, wow_root, bk_dir=bk_session)
@@ -337,7 +384,7 @@ def run(check_only=False):
     return (
         status,
         f'{NEW_NAME} (Scales by kkowo, v{toc_version(new_dir)}) 就绪；'
-        f'复制存档 {sv_done} 份，补 AddOns.txt {txt_done} 个{lock_note}',
+        f'复制存档 {sv_done} 份，更新 AddOns.txt {txt_done} 个{lock_note}',
     )
 
 

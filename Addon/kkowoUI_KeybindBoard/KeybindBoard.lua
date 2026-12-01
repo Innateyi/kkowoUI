@@ -832,9 +832,9 @@ function mod:BuildOptions(W, parent, y, enableSlot)
 
     _, h = W:DualRow(parent, y, enableSlot, {
         type = "labeledButton",
-        text = "打开键位图",
-        buttonText = "打开键位图",
-        width = 130,
+        text = "实体键盘绑键器",
+        buttonText = "打开",
+        width = 110,
         tooltip = "弹出实体键盘绑键面板，支持拖放技能/宏/动作槽与右键一键解绑。",
         onClick = function()
             if type(F.LaunchFromEUI) == "function" then

@@ -492,10 +492,18 @@ function F.CheckPatches()
         }
     end
 
-    if F.IsAddOnLoaded("Scales") and F.IsAddOnLoaded("Scales_kkowo") then
+    local hasScalesKkowo = F.IsAddOnLoaded("Scales-kkowo") or F.IsAddOnLoaded("Scales_kkowo")
+    if F.IsAddOnLoaded("Scales") and hasScalesKkowo then
         results[#results + 1] = {
             id = "scales_duplicate",
-            name = "Scales 双开冲突（原版与 Scales_kkowo 同时启用）",
+            name = "Scales 双开冲突（原版与 Scales-kkowo 同时启用）",
+            ok = false,
+        }
+    end
+    if F.IsAddOnLoaded("Scales-kkowo") and F.IsAddOnLoaded("Scales_kkowo") then
+        results[#results + 1] = {
+            id = "scales_legacy_duplicate",
+            name = "Scales 双开冲突（Scales-kkowo 与旧名 Scales_kkowo 同时启用）",
             ok = false,
         }
     end
@@ -516,7 +524,8 @@ local ARC_ADDONS = { "ArcAuras", "ArcAuras_Finds", "ArcAuras_LFG" }
 local REPLACED_BY = {
     VamoosesSlipstream = "VamoosesSlipstream_kkowo",
     PrettyTooltip = "kkowoUI_Tooltip",
-    Scales = "Scales_kkowo",
+    Scales = "Scales-kkowo",
+    Scales_kkowo = "Scales-kkowo",
 }
 local CDM_ADDON = "EllesmereUICooldownManager"
 

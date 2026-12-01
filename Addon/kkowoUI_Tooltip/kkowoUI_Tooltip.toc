@@ -18,15 +18,7 @@ Vendor\Core\Settings.lua
 Vendor\Core\TooltipPlacement.lua
 Vendor\Locale\Locale.lua
 Vendor\Locale\English.lua
-Vendor\Locale\deDE.lua [AllowLoadTextLocale deDE]
-Vendor\Locale\esES.lua [AllowLoadTextLocale esES]
-Vendor\Locale\esMX.lua [AllowLoadTextLocale esMX]
-Vendor\Locale\frFR.lua [AllowLoadTextLocale frFR]
-Vendor\Locale\koKR.lua [AllowLoadTextLocale koKR]
-Vendor\Locale\Portuguese.lua [AllowLoadTextLocale ptBR, ptPT]
-Vendor\Locale\ruRU.lua [AllowLoadTextLocale ruRU]
 Vendor\Locale\zhCN.lua [AllowLoadTextLocale zhCN]
-Vendor\Locale\zhTW.lua [AllowLoadTextLocale zhTW]
 Vendor\Game\Game.lua
 Vendor\Game\TooltipData.lua
 Vendor\Game\SpellAmounts.lua

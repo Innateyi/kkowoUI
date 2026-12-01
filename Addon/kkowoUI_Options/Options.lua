@@ -102,9 +102,90 @@ local function MakeScopedW(W, mod, enableSlot)
             ...
         )
     end
+    local function ApplyWideButtonGuard(frame, btn, fn)
+        local wrappedFn = function(...)
+            if not mod:IsEnabled() then return end
+            if type(fn) == "function" then return fn(...) end
+        end
+        local function sync()
+            local off = not mod:IsEnabled()
+            if btn and btn.SetAlpha then btn:SetAlpha(off and 0.35 or 1) end
+            if btn and btn.EnableMouse then btn:EnableMouse(true) end
+            if btn and btn.SetEnabled then pcall(btn.SetEnabled, btn, not off) end
+        end
+        if btn and btn.SetScript then
+            btn:SetScript("OnClick", wrappedFn)
+            btn:HookScript("OnEnter", function(self)
+                if not mod:IsEnabled() then
+                    local EUI = _G.EllesmereUI
+                    if EUI and type(EUI.ShowWidgetTooltip) == "function" then
+                        pcall(EUI.ShowWidgetTooltip, self, modOffTip, { raw = true })
+                    end
+                end
+            end)
+            btn:HookScript("OnLeave", function()
+                local EUI = _G.EllesmereUI
+                if EUI and type(EUI.HideWidgetTooltip) == "function" then
+                    pcall(EUI.HideWidgetTooltip)
+                end
+            end)
+        end
+        local EUI = _G.EllesmereUI
+        if EUI and type(EUI.RegisterWidgetRefresh) == "function" then
+            pcall(EUI.RegisterWidgetRefresh, sync)
+        end
+        sync()
+        return frame
+    end
+
     if type(W.WideButton) == "function" then
-        function proxy:WideButton(parent, yOffset, cfg, ...)
-            return W:WideButton(parent, yOffset, WrapChildSlot(cfg, mod, enableSlot, modOffTip), ...)
+        -- EUI 实际签名：W:WideButton(parent, text, yOffset, onClick, btnWidth)
+        function proxy:WideButton(parent, text, yOffset, onClick, btnWidth)
+            local safeClick = function(...)
+                if not mod:IsEnabled() then return end
+                if type(onClick) == "function" then return onClick(...) end
+            end
+            local frame, h = W:WideButton(parent, text, yOffset, safeClick, btnWidth)
+            if frame and frame.GetChildren then
+                local kids = { frame:GetChildren() }
+                for _, ch in ipairs(kids) do
+                    if ch and ch.IsObjectType then
+                        local okT, isBtn = pcall(ch.IsObjectType, ch, "Button")
+                        if okT and (not F.IsSecret(isBtn)) and isBtn then
+                            ApplyWideButtonGuard(frame, ch, onClick)
+                        end
+                    end
+                end
+            end
+            return frame, h
+        end
+    end
+    if type(W.WideDualButton) == "function" then
+        -- EUI 实际签名：W:WideDualButton(parent, text1, text2, yOffset, onClick1, onClick2, btnWidth)
+        function proxy:WideDualButton(parent, text1, text2, yOffset, onClick1, onClick2, btnWidth)
+            local safe1 = function(...)
+                if not mod:IsEnabled() then return end
+                if type(onClick1) == "function" then return onClick1(...) end
+            end
+            local safe2 = function(...)
+                if not mod:IsEnabled() then return end
+                if type(onClick2) == "function" then return onClick2(...) end
+            end
+            local frame, h = W:WideDualButton(parent, text1, text2, yOffset, safe1, safe2, btnWidth)
+            if frame and frame.GetChildren then
+                local kids = { frame:GetChildren() }
+                local idx = 0
+                for _, ch in ipairs(kids) do
+                    if ch and ch.IsObjectType then
+                        local okT, isBtn = pcall(ch.IsObjectType, ch, "Button")
+                        if okT and (not F.IsSecret(isBtn)) and isBtn then
+                            idx = idx + 1
+                            ApplyWideButtonGuard(frame, ch, idx == 1 and onClick1 or onClick2)
+                        end
+                    end
+                end
+            end
+            return frame, h
         end
     end
     return setmetatable(proxy, {

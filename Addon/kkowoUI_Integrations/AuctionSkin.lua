@@ -885,7 +885,7 @@ local function QueueApply()
     applyQueued = true
     C_Timer.After(0.08, ApplyAll)
     C_Timer.After(0.45, function()
-        if mod._active and _G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown() then
+        if mod._active and F.SafeIsShown(_G.AuctionHouseFrame) then
             ApplyAll()
         end
     end)
@@ -904,7 +904,7 @@ function mod:OnEnable()
                 "拍卖行内部错误：服务器限流/繁忙，不是插件 Lua 报错；等几秒再试，或 /reload 后重试（「扫描市价」已加 10 分钟冷却）。")
         end
     end)
-    if _G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown() then
+    if F.SafeIsShown(_G.AuctionHouseFrame) then
         QueueApply()
     end
 end
@@ -929,7 +929,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             if Usable(scanBtnRef) then scanBtnRef:SetShown(ShouldMergeTabs()) end
             if Usable(scanStatusFS) then scanStatusFS:SetShown(ShouldMergeTabs()) end
             if db.mergeTabs then RestoreAuctionatorRightClickIfNeeded() end
-            if _G.AuctionHouseFrame and _G.AuctionHouseFrame:IsShown() then
+            if F.SafeIsShown(_G.AuctionHouseFrame) then
                 ApplyAll()
             end
         end,

@@ -261,7 +261,7 @@ local function HandleUserWaypointChanged()
         -- 区分玩家手动插旗（大地图 Ctrl/Shift+左键、聊天坐标链接）与北极星后台自动同步写入的标记
         local now = GetTime()
         local isManual = ((now - lastManualPinIntentAt) <= 0.85)
-            or (_G.WorldMapFrame and _G.WorldMapFrame.IsShown and _G.WorldMapFrame:IsShown())
+            or F.SafeIsShown(_G.WorldMapFrame)
             or (manualPin ~= nil and manualPin.map == wpMap and math_abs(manualPin.x - wpX) < PIN_EPS and math_abs(manualPin.y - wpY) < PIN_EPS)
         if not isManual and api and type(api.Target) == "function" then
             local okT, pt = pcall(api.Target)
@@ -1462,7 +1462,7 @@ RefreshBeam = function(forceAnim)
         UpdateBeamDistance()
     else
         UpdateBeamDistance()
-        local mapOpen = _G.WorldMapFrame and _G.WorldMapFrame.IsShown and _G.WorldMapFrame:IsShown()
+        local mapOpen = F.SafeIsShown(_G.WorldMapFrame)
         local wantReveal = wpPendingRevealAnim and (not mapOpen)
         if becameVisible or forceAnim or wantReveal or (leftEdge and wpPendingRevealAnim) then
             if not mapOpen then wpPendingRevealAnim = false end

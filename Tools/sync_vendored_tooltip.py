@@ -281,6 +281,10 @@ def build_toc(version, vendor_files):
         '',
     ]
     for entry in vendor_files:
+        # 仅保留核心 Locale/English 与 zhCN，过滤其余 8 个外语本地化文件
+        low = entry.replace('/', '\\').lower()
+        if low.startswith('locale\\') and not any(k in low for k in ('locale.lua', 'english.lua', 'zhcn.lua')):
+            continue
         lines.append('Vendor\\' + entry)
     lines.append('')
     lines.append(r'Bridge\TooltipLocaleZh.lua')

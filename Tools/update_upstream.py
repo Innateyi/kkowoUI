@@ -58,7 +58,9 @@ DEAD_FOLDERS = {
     'BigWigs_TheUnbindingOfKithix',
     'BigWigs_TheVenomousAbyss',
     'BigWigs_TheVoidspire',
-    # LittleWigs 非无限服资料片 11 个死目录（含不含 camelot 的 LittleWigs_Classic）
+    # LittleWigs 非无限服资料片死目录（含无限服下加载 0 文件的 LittleWigs 与空壳 LittleWigs_Forever）
+    'LittleWigs',
+    'LittleWigs_Forever',
     'LittleWigs_BattleForAzeroth',
     'LittleWigs_BurningCrusade',
     'LittleWigs_Cataclysm',
@@ -70,6 +72,8 @@ DEAD_FOLDERS = {
     'LittleWigs_TheWarWithin',
     'LittleWigs_WarlordsOfDraenor',
     'LittleWigs_WrathOfTheLichKing',
+    # 仅英文客户端使用的 DungeonsForever 强制中文开关（国服 zhCN 原生无用）
+    'DF_CNLocale',
     # Polestar 小游戏（25.6MB）与 8 个非简体中文外语包（35.6MB）
     'Polestar_Arcade',
     'Polestar_deDE',
