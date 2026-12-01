@@ -492,6 +492,38 @@ function F.CheckPatches()
         }
     end
 
+    if F.IsAddOnLoaded("OpenMap-kkowo") or F.IsAddOnLoaded("OpenMap") then
+        local om = _G.OpenMap
+        local st = type(om) == "table" and om.MapStitch or nil
+        local okOM = type(st) == "table" and (st._kkowoOpenMapPerfVer or 0) >= 2
+        results[#results + 1] = {
+            id = "openmap_perf_optimize",
+            name = "OpenMap 深层卡顿优化 v2",
+            ok = okOM,
+        }
+    end
+    if F.IsAddOnLoaded("OpenMap") and F.IsAddOnLoaded("OpenMap-kkowo") then
+        results[#results + 1] = {
+            id = "openmap_duplicate",
+            name = "OpenMap 双开冲突（原版与 OpenMap-kkowo 同时启用）",
+            ok = false,
+        }
+    end
+    if F.IsAddOnLoaded("ForeverFishing") and F.IsAddOnLoaded("ForeverFishing-kkowo") then
+        results[#results + 1] = {
+            id = "foreverfishing_duplicate",
+            name = "ForeverFishing 双开冲突（原版与 ForeverFishing-kkowo 同时启用）",
+            ok = false,
+        }
+    end
+    if F.IsAddOnLoaded("Polestar_Extras_Mei") and F.IsAddOnLoaded("Polestar_Extras-kkowo") then
+        results[#results + 1] = {
+            id = "polestar_extras_duplicate",
+            name = "Polestar 附加任务双开冲突（旧名与 Polestar_Extras-kkowo 同时启用）",
+            ok = false,
+        }
+    end
+
     local hasScalesKkowo = F.IsAddOnLoaded("Scales-kkowo") or F.IsAddOnLoaded("Scales_kkowo")
     if F.IsAddOnLoaded("Scales") and hasScalesKkowo then
         results[#results + 1] = {
@@ -526,6 +558,9 @@ local REPLACED_BY = {
     PrettyTooltip = "kkowoUI_Tooltip",
     Scales = "Scales-kkowo",
     Scales_kkowo = "Scales-kkowo",
+    OpenMap = "OpenMap-kkowo",
+    ForeverFishing = "ForeverFishing-kkowo",
+    Polestar_Extras_Mei = "Polestar_Extras-kkowo",
 }
 local CDM_ADDON = "EllesmereUICooldownManager"
 
@@ -703,7 +738,7 @@ end
 local function SyncForeverFishingGuard()
     local edb = _G.EllesmereUIDB
     if type(edb) ~= "table" then return end
-    local hasFF = F.IsAddOnLoaded("ForeverFishing")
+    local hasFF = F.IsAddOnLoaded("ForeverFishing-kkowo") or F.IsAddOnLoaded("ForeverFishing")
     if hasFF then
         local fcfg = edb.fishing
         if type(fcfg) == "table" and (fcfg.doubleClick == true or fcfg.sound == true) then

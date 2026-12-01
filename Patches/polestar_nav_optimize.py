@@ -268,6 +268,42 @@ end)''',
     ),
 ]
 
+# 兼容 Polestar 0.4.4.1+ 的演进锚点（保留 0.4.4.1 新增的 moved 驻留防重算与新版 minimapRedraw）
+ALT_HUNKS = {
+    ('Nav/Walk.lua', 2): [
+        (
+            '''\tlocal every = lastLeft > ASK_FAR and ASK_FAR_EVERY or ASK_EVERY
+\tlocal ax0, ay0 = Walk.askX, Walk.askY
+\tlocal moved = not ax0 or (px - ax0) * (px - ax0) + (py - ay0) * (py - ay0) > FAIL_MOVED * FAIL_MOVED
+\tif moved and fstate.off > STRAY and not fstate.sighted and token == nil and not wanted and GetTime() - askedAt >= every then ask(P, pc, px, py) end
+\treturn pc, ax, ay, lastLeft''',
+            '''\tlocal every = lastLeft > ASK_FAR and ASK_FAR_EVERY or ASK_EVERY
+\tlocal ax0, ay0 = Walk.askX, Walk.askY
+\tlocal moved = not ax0 or (px - ax0) * (px - ax0) + (py - ay0) * (py - ay0) > FAIL_MOVED * FAIL_MOVED
+\t-- [kkowo-polestar-nav v5] 保留 0.4.4+ moved 防原地重算，偏离超过 42 码时再无视 fstate.sighted 重算
+\tif moved and (fstate.off > 42 or (fstate.off > STRAY and not fstate.sighted)) and token == nil and not wanted and GetTime() - askedAt >= every then ask(P, pc, px, py) end
+\treturn pc, ax, ay, lastLeft''',
+        ),
+    ],
+    ('Maps/MobMarkers.lua', 3): [
+        (
+            '''function minimapRedraw()
+\tif mmOn or mmPlaced > 0 then drawMinimap() end
+end''',
+            '''function minimapRedraw()
+\tif mmOn or mmPlaced > 0 then drawMinimap() end
+end
+-- [kkowo-polestar-nav v5] 脱战重绘战斗期延后的小地图标记
+ns.RegisterEvent("PLAYER_REGEN_ENABLED", function()
+\tif mmCombatDeferred then
+\t\tmmCombatDeferred = false
+\t\tminimapRedraw()
+\tend
+end)''',
+        ),
+    ],
+}
+
 
 # 支持从 v2/v3/v4 原地无损升级至 v5（清理旧注释）
 LEGACY_UPGRADES = [
@@ -599,7 +635,13 @@ def run(addon_dir=None, check_only=False):
         if not os.path.exists(path):
             return ('MISSING', f'缺少文件: {rel} (v{ver})')
         text, crlf, has_bom = read_text(path)
-        if all(new in text for _, new in hunks) and not any(m in text for m in OLD_MARKS):
+        def _hunk_variants(idx_1, primary_pair):
+            return [primary_pair] + list(ALT_HUNKS.get((rel, idx_1), ()))
+
+        if all(
+            any(new in text for _, new in _hunk_variants(idx_1, pair))
+            for idx_1, pair in enumerate(hunks, 1)
+        ) and not any(m in text for m in OLD_MARKS):
             already += 1
             continue
         if MARK in text or any(m in text for m in OLD_MARKS):
@@ -614,18 +656,29 @@ def run(addon_dir=None, check_only=False):
                         cand = text
                         for o, n in up:
                             cand = cand.replace(o, n, 1)
-                        if all(new in cand for _, new in hunks) and not any(m in cand for m in OLD_MARKS):
+                        if all(
+                            any(new in cand for _, new in _hunk_variants(idx_1, pair))
+                            for idx_1, pair in enumerate(hunks, 1)
+                        ) and not any(m in cand for m in OLD_MARKS):
                             pending_writes.append((rel, path, cand, crlf, has_bom))
                             upgraded = True
                             break
                 if upgraded:
                     continue
                 return ('APPLIED_LEGACY', f'{rel} 已含旧版补丁 (v{ver})；下次 Polestar 更新后自动应用新版 {MARK}')
-        for idx, (old, new) in enumerate(hunks, 1):
-            cnt = text.count(old)
-            if cnt != 1:
-                return ('ANCHOR_MISMATCH', f'{rel} 第 {idx} 段锚点匹配数={cnt}（Polestar 可能已更新）')
-            text = text.replace(old, new)
+        for idx, pair in enumerate(hunks, 1):
+            matched = None
+            last_cnt = 0
+            for old, new in _hunk_variants(idx, pair):
+                cnt = text.count(old)
+                if cnt == 1:
+                    matched = (old, new)
+                    break
+                if cnt > last_cnt:
+                    last_cnt = cnt
+            if not matched:
+                return ('ANCHOR_MISMATCH', f'{rel} 第 {idx} 段锚点匹配数={last_cnt}（Polestar 可能已更新）')
+            text = text.replace(matched[0], matched[1], 1)
         pending_writes.append((rel, path, text, crlf, has_bom))
 
     if not pending_writes:

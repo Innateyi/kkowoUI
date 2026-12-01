@@ -4504,6 +4504,530 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-58：Phase 2 战斗 CPU/GC 与事件注销优化', test_58_phase2_combat_cpu_gc_optimizations)
 
+    # 59. Phase 3：F1 副本爆本与 CD 追踪 + F3 无限服脱战个人 Buff/宠物/毒药/食物提醒
+    def test_59_phase3_instance_tracker_and_buff_reminder():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function(mock)
+            local F = kkowoUI
+            -- 1) OPTION_GROUPS 注册校验
+            local hasInst, hasBuff = false, false
+            for _, g in ipairs(F.OPTION_GROUPS or {}) do
+                if g.pageMap then
+                    for _, list in pairs(g.pageMap) do
+                        for _, k in ipairs(list) do
+                            if k == "instanceTracker" then hasInst = true end
+                            if k == "buffReminder" then hasBuff = true end
+                        end
+                    end
+                end
+            end
+
+            -- 2) F1 InstanceTracker：进本计数、同本重载去重、出本统计、面板启停 0 OnUpdate
+            local it = F.Modules.Get("instanceTracker")
+            assert(it, "instanceTracker 模块未注册")
+            if not it._active then it:SetEnabled(true) end
+            local idb = it:GetDB()
+            idb.entries = {}
+            idb.recentRuns = {}
+            local fakeEpoch = 1700000000
+            local origST = _G.GetServerTime
+            local origInInst = _G.IsInInstance
+            local origInstInfo = _G.GetInstanceInfo
+            local origMoney = _G.GetMoney
+            local origXP = _G.UnitXP
+            local origXPMax = _G.UnitXPMax
+            _G.GetServerTime = function() return fakeEpoch end
+            _G.GetMoney = function() return 100000 end
+            _G.UnitXP = function() return 1000 end
+            _G.UnitXPMax = function() return 5000 end
+
+            _G.IsInInstance = function() return true, "party" end
+            _G.GetInstanceInfo = function() return "血色修道院", "party", 1, "普通", 5, 0, false, 189 end
+            mock.FireEvent("PLAYER_ENTERING_WORLD", false, false)
+            local st1 = F.InstanceTracker.GetWindowStats()
+
+            -- 模拟同副本内 /reload：不应重复记次
+            fakeEpoch = fakeEpoch + 120
+            mock.FireEvent("PLAYER_ENTERING_WORLD", false, true)
+            local stReload = F.InstanceTracker.GetWindowStats()
+
+            -- 模拟出本并获益（+25000 铜，+1200 XP）
+            fakeEpoch = fakeEpoch + 300
+            _G.GetMoney = function() return 125000 end
+            _G.UnitXP = function() return 2200 end
+            _G.IsInInstance = function() return false, "none" end
+            _G.GetInstanceInfo = function() return "提瑞斯法林地", "none", 0, "", 0, 0, false, 0 end
+            mock.FireEvent("PLAYER_ENTERING_WORLD", false, false)
+            local runsAfterExit = #(idb.recentRuns or {})
+            local lastRun = idb.recentRuns and idb.recentRuns[1]
+
+            -- 连续进出 4 个新副本，验证 5/5 爆本上限统计
+            for idx = 2, 5 do
+                fakeEpoch = fakeEpoch + 60
+                local mid = 200 + idx
+                _G.IsInInstance = function() return true, "party" end
+                _G.GetInstanceInfo = function() return "副本" .. idx, "party", 1, "普通", 5, 0, false, mid end
+                mock.FireEvent("PLAYER_ENTERING_WORLD", false, false)
+                _G.IsInInstance = function() return false, "none" end
+                mock.FireEvent("PLAYER_ENTERING_WORLD", false, false)
+            end
+            local stCap = F.InstanceTracker.GetWindowStats()
+
+            -- 面板打开 & 关闭
+            F.InstanceTracker.TogglePanel()
+            local panelOpen = _G.kkowoUI_InstanceTrackerFrame and _G.kkowoUI_InstanceTrackerFrame:IsShown() == true
+            F.InstanceTracker.TogglePanel()
+            local panelClosed = not (_G.kkowoUI_InstanceTrackerFrame and _G.kkowoUI_InstanceTrackerFrame:IsShown() == true)
+
+            _G.GetServerTime = origST
+            _G.IsInInstance = origInInst
+            _G.GetInstanceInfo = origInstInfo
+            _G.GetMoney = origMoney
+            _G.UnitXP = origXP
+            _G.UnitXPMax = origXPMax
+
+            -- 3) F3 BuffReminder：脱战缺守护/缺宠显条、进战瞬隐、机密光环 fail-closed 不误报
+            local br = F.Modules.Get("buffReminder")
+            assert(br, "buffReminder 模块未注册")
+            if not br._active then br:SetEnabled(true) end
+            local origClass = _G.UnitClass
+            local origPet = _G.UnitExists
+            local origAuras = _G.C_UnitAuras
+            local origMounted = _G.IsMounted
+            local origTaxi = _G.UnitOnTaxi
+            local origDead = _G.UnitIsDeadOrGhost
+            _G.UnitClass = function() return "猎人", "HUNTER", 3 end
+            _G.UnitExists = function(u) if u == "pet" then return false end return true end
+            _G.IsMounted = function() return false end
+            _G.UnitOnTaxi = function() return false end
+            _G.UnitIsDeadOrGhost = function() return false end
+            _G.C_UnitAuras = { GetAuraDataByIndex = function() return nil end }
+            br:OnRefresh()
+            local brShownOOC = _G.kkowoUI_BuffReminder and _G.kkowoUI_BuffReminder:IsShown() == true
+
+            -- 进战立刻隐藏
+            mock.SetInCombat(true)
+            mock.FireEvent("PLAYER_REGEN_DISABLED")
+            local brHiddenCombat = not (_G.kkowoUI_BuffReminder and _G.kkowoUI_BuffReminder:IsShown() == true)
+            mock.SetInCombat(false)
+
+            -- 机密光环 fail-closed：返回真实 12.1 机密表时不报错且隐藏防误报
+            local secAura = mock.NewSecret("secretAura")
+            _G.C_UnitAuras = { GetAuraDataByIndex = function(_, idx) if idx == 1 then return secAura end return nil end }
+            br:OnRefresh()
+            local brHiddenSecret = not (_G.kkowoUI_BuffReminder and _G.kkowoUI_BuffReminder:IsShown() == true)
+
+            -- 停用模块干净隐藏
+            br:SetEnabled(false)
+            br:SetEnabled(true)
+
+            _G.UnitClass = origClass
+            _G.UnitExists = origPet
+            _G.C_UnitAuras = origAuras
+            _G.IsMounted = origMounted
+            _G.UnitOnTaxi = origTaxi
+            _G.UnitIsDeadOrGhost = origDead
+
+            return {
+                hasInst = hasInst,
+                hasBuff = hasBuff,
+                h1 = st1.inHour,
+                hReload = stReload.inHour,
+                hCap = stCap.inHour,
+                dCap = stCap.inDay,
+                runs = runsAfterExit,
+                runMoney = lastRun and lastRun.money or 0,
+                runXP = lastRun and lastRun.xp or 0,
+                panelOpen = panelOpen,
+                panelClosed = panelClosed,
+                brShownOOC = brShownOOC,
+                brHiddenCombat = brHiddenCombat,
+                brHiddenSecret = brHiddenSecret,
+            }
+        end)''')(mock)
+        assert res['hasInst'] is True and res['hasBuff'] is True, f'F1/F3 未注册到 OPTION_GROUPS: {dict(res)}'
+        assert int(res['h1']) == 1 and int(res['hReload']) == 1, f'同本重载去重失效: {dict(res)}'
+        assert int(res['hCap']) == 5 and int(res['dCap']) == 5, f'5/hr 爆本计数异常: {dict(res)}'
+        assert int(res['runs']) == 1 and int(res['runMoney']) == 25000 and int(res['runXP']) == 1200, f'单趟结算数据异常: {dict(res)}'
+        assert res['panelOpen'] is True and res['panelClosed'] is True, f'副本追踪面板启停异常: {dict(res)}'
+        assert res['brShownOOC'] is True, '脱战缺守护/缺宠未显示 BuffReminder'
+        assert res['brHiddenCombat'] is True, '进战后 BuffReminder 未立即隐藏'
+        assert res['brHiddenSecret'] is True, '12.1 机密光环下 BuffReminder 未 fail-closed 隐藏'
+        return 'F1 5/hr计数+同本重载去重+单趟结算 + F3 脱战提醒/进战瞬隐/机密fail-closed 全部通过'
+
+    check('审计回归-59：Phase 3 F1 爆本追踪与 F3 个人 Buff 提醒', test_59_phase3_instance_tracker_and_buff_reminder)
+
+    # 60. Phase 3：F2 邮件安全一键收（严格跳过 COD/包满停手）+ F5 EUI 无限服入口与低级宏扫描升级
+    def test_60_phase3_mail_inbox_and_macro_eui_tools():
+        hub_src = (ADDON_BASE / 'kkowoUI_Options' / 'ControlHubUI.lua').read_text(encoding='utf-8')
+        hub_code_only = '\n'.join(ln.split('--', 1)[0] for ln in hub_src.splitlines())
+        assert 'EllesmereUIDB.profile' not in hub_code_only, 'ControlHubUI 代码行误写 EllesmereUIDB.profile'
+        assert 'OpenToCategory' not in hub_code_only, 'ControlHubUI 误调 OpenToCategory'
+        assert 'NavigateToElementSettings' in hub_src and '"Macros"' in hub_src and '"Threat"' in hub_src, 'ControlHubUI 缺少 EUI 宏/仇恨直达入口'
+        assert '_SpellUprank' in hub_src and 'dialogKeys' in hub_src, 'ControlHubUI 缺少 EUI Uprank/DialogKeys 快捷开关'
+
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function(mock)
+            local F = kkowoUI
+            -- 1) F2 SocialTools 收件箱筛选与 COD 绝对跳过 / 包满安全停手
+            local st = F.Modules.Get("socialTools")
+            assert(st, "socialTools 模块未注册")
+            if not st._active then st:SetEnabled(true) end
+            local origNum = _G.GetInboxNumItems
+            local origHdr = _G.GetInboxHeaderInfo
+            local origInv = _G.GetInboxInvoiceInfo
+            local origFree = _G.C_Container and _G.C_Container.GetContainerNumFreeSlots
+
+            local mails = {
+                -- #1 付费取信(COD=50000)：任何模式都绝对禁止碰
+                { sender = "拍卖行", money = 0, cod = 50000, items = 1, inv = "buyer" },
+                -- #2 拍卖行物品邮件
+                { sender = "拍卖行", money = 0, cod = 0, items = 1, inv = "buyer" },
+                -- #3 普通好友金币邮件
+                { sender = "好友", money = 12345, cod = 0, items = 0, inv = nil },
+                -- #4 普通小号附件邮件
+                { sender = "小号", money = 0, cod = 0, items = 1, inv = nil },
+            }
+            local mockFreeSlots = 6
+            _G.GetInboxNumItems = function() return #mails, #mails end
+            _G.GetInboxHeaderInfo = function(i)
+                local m = mails[i]
+                if not m then return nil end
+                return nil, nil, m.sender, "subj", m.money, m.cod, 30, m.items
+            end
+            _G.GetInboxInvoiceInfo = function(i)
+                local m = mails[i]
+                return m and m.inv or nil
+            end
+            if not _G.C_Container then _G.C_Container = {} end
+            _G.C_Container.GetContainerNumFreeSlots = function(bag)
+                return bag == 0 and mockFreeSlots or 0, 0
+            end
+
+            local gIdx, gAct, gCod = st.FindNextTakeableMail("gold")
+            local aIdx, aAct, aCod = st.FindNextTakeableMail("ah")
+            local allIdx, allAct, allCod = st.FindNextTakeableMail("all")
+
+            -- 包满时(0格)：全部收取跳过物品#2，但仍可收取金币#3（不占格）；清掉金币#3后返回 nil 且 blockedByBag=true
+            mockFreeSlots = 0
+            local fullIdx1, fullAct1, _, fullBlk1 = st.FindNextTakeableMail("all")
+            mails[3].money = 0
+            local fullIdx2, fullAct2, fullCod2, fullBlk2 = st.FindNextTakeableMail("all")
+
+            _G.GetInboxNumItems = origNum
+            _G.GetInboxHeaderInfo = origHdr
+            _G.GetInboxInvoiceInfo = origInv
+            _G.C_Container.GetContainerNumFreeSlots = origFree
+
+            -- 2) F5 BagUtility 低级宏扫描 + 战斗禁改 + 脱战一键升满级
+            local bu = F.Modules.Get("bagUtility")
+            assert(bu, "bagUtility 模块未注册")
+            if not bu._active then bu:SetEnabled(true) end
+            local origGetNumM = _G.GetNumMacros
+            local origGetMInfo = _G.GetMacroInfo
+            local origEditM = _G.EditMacro
+            local origMaxAcc = _G.MAX_ACCOUNT_MACROS
+
+            local macroStore = {
+                [1] = { name = "奥术宏", body = "#showtooltip\n/cast 奥术射击(等级 5)\n/cast 稳固射击" },
+                [2] = { name = "满级宏", body = "/cast 奥术射击(等级 8)" },
+                [121] = { name = "焦点暗箭", body = "/cast [@focus,harm] Shadow Bolt(Rank 7)" },
+            }
+            local edits = {}
+            _G.MAX_ACCOUNT_MACROS = 120
+            _G.GetNumMacros = function() return 2, 1 end
+            _G.GetMacroInfo = function(idx)
+                local m = macroStore[idx]
+                if not m then return nil end
+                return m.name, 134400, m.body
+            end
+            _G.EditMacro = function(idx, _, _, body)
+                edits[idx] = body
+                if macroStore[idx] then macroStore[idx].body = body end
+                return idx
+            end
+            local customRanks = {
+                ["奥术射击"] = { rank = 8, subText = "等级 8" },
+                ["Shadow Bolt"] = { rank = 10, subText = "Rank 10" },
+            }
+            local scanned = bu.ScanLowRankMacros(customRanks)
+            mock.SetInCombat(true)
+            local combatUp = bu.UpgradeLowRankMacros(customRanks)
+            mock.SetInCombat(false)
+            local oocUp = bu.UpgradeLowRankMacros(customRanks)
+            local scannedAfter = bu.ScanLowRankMacros(customRanks)
+
+            _G.GetNumMacros = origGetNumM
+            _G.GetMacroInfo = origGetMInfo
+            _G.EditMacro = origEditM
+            _G.MAX_ACCOUNT_MACROS = origMaxAcc
+
+            return {
+                gIdx = gIdx, gAct = gAct, gCod = gCod,
+                aIdx = aIdx, aAct = aAct, aCod = aCod,
+                allIdx = allIdx, allAct = allAct, allCod = allCod,
+                fullIdx1 = fullIdx1, fullAct1 = fullAct1, fullBlk1 = fullBlk1,
+                fullIdx2 = fullIdx2, fullBlk2 = fullBlk2, fullCod2 = fullCod2,
+                scannedCnt = #scanned,
+                combatUp = combatUp,
+                oocUp = oocUp,
+                scannedAfter = #scannedAfter,
+                edit1 = edits[1] or "",
+                edit121 = edits[121] or "",
+            }
+        end)''')(mock)
+        assert int(res['gIdx']) == 3 and res['gAct'] == 'money' and int(res['gCod']) == 1, f'只收金币未正确跳过COD/物品: {dict(res)}'
+        assert int(res['aIdx']) == 2 and res['aAct'] == 'item' and int(res['aCod']) == 1, f'只收拍卖未正确筛选: {dict(res)}'
+        assert int(res['allIdx']) == 2 and res['allAct'] == 'item' and int(res['allCod']) == 1, f'全部收取未跳过COD: {dict(res)}'
+        assert int(res['fullIdx1']) == 3 and res['fullAct1'] == 'money' and res['fullBlk1'] is True, f'包满时仍应允许收金币: {dict(res)}'
+        assert res['fullIdx2'] is None and res['fullBlk2'] is True and int(res['fullCod2']) == 1, f'包满无金币时未安全停手: {dict(res)}'
+        assert int(res['scannedCnt']) == 2, f'低级宏扫描数应为2: {dict(res)}'
+        assert int(res['combatUp']) == 0, f'战斗中不应修改宏: {dict(res)}'
+        assert int(res['oocUp']) == 2 and int(res['scannedAfter']) == 0, f'脱战宏升级未生效: {dict(res)}'
+        assert '奥术射击(等级 8)' in str(res['edit1']) and 'Shadow Bolt(Rank 10)' in str(res['edit121']), f'宏升级内容不精确: {dict(res)}'
+        return 'F2 全部/金币/拍卖+严格跳过COD+包满停手 + F5 EUI入口+低级宏扫描/战斗拦截/脱战升满级 全部通过'
+
+    check('审计回归-60：Phase 3 F2 邮件安全收取与 F5 宏/EUI 集成', test_60_phase3_mail_inbox_and_macro_eui_tools)
+
+    # 61. Phase 3：F7 目标与焦点可打断施法提示音（0 CLEU / 12.1 机密 fail-closed / 防刷屏 / 同目标去重）
+    def test_61_phase3_interrupt_sound_alert():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function(mock)
+            local F = kkowoUI
+            local cm = F.Modules.Get("castbarMotion")
+            assert(cm, "castbarMotion 模块未注册")
+            if not cm._active then cm:SetEnabled(true) end
+            local db = cm:GetDB()
+            db.interruptSound = true
+            db.interruptSoundFocus = true
+            db.interruptSoundInstanceOnly = false
+            db.interruptSoundKit = "ping"
+
+            local origPlay = _G.PlaySound
+            local origCast = _G.UnitCastingInfo
+            local origChan = _G.UnitChannelInfo
+            local origEx = _G.UnitExists
+            local origDead = _G.UnitIsDeadOrGhost
+            local origAtk = _G.UnitCanAttack
+            local origSame = _G.UnitIsUnit
+            local origInst = _G.IsInInstance
+
+            local played = {}
+            _G.PlaySound = function(kit, ch) played[#played + 1] = { kit = kit, ch = ch } end
+            _G.UnitExists = function() return true end
+            _G.UnitIsDeadOrGhost = function() return false end
+            _G.UnitCanAttack = function() return true end
+            _G.UnitIsUnit = function() return false end
+            _G.UnitChannelInfo = function() return nil end
+            _G.IsInInstance = function() return false, "none" end
+
+            -- 1) 敌对目标可打断施法 -> 播音
+            _G.UnitCastingInfo = function() return "火球术", "火球术", 135812, 1000, 3000, false, "c1", false end
+            local r1 = cm.MaybePlayInterruptSound("target", false)
+            -- 2) 1.5s 内防刷屏 -> 跳过
+            local rThrottle = cm.MaybePlayInterruptSound("target", false)
+            mock.StepTime(2.0, 2)
+            -- 3) 不可打断(notInt=true) -> 静音
+            _G.UnitCastingInfo = function() return "暗影箭", "暗影箭", 135812, 1000, 3000, false, "c2", true end
+            local rUnint = cm.MaybePlayInterruptSound("target", false)
+            -- 4) 12.1 机密 notInt -> fail-closed 静音且 0 报错
+            local secNotInt = mock.NewSecret("secretNotInt")
+            _G.UnitCastingInfo = function() return "火球术", "火球术", 135812, 1000, 3000, false, "c3", secNotInt end
+            local rSecret = cm.MaybePlayInterruptSound("target", false)
+            -- 5) 焦点与目标同体 -> 去重静音；不同体 -> 播音
+            _G.UnitCastingInfo = function() return "治疗波", "治疗波", 135812, 1000, 3000, false, "c4", false end
+            _G.UnitIsUnit = function(a, b) return a == "target" and b == "focus" end
+            local rFocusSame = cm.MaybePlayInterruptSound("focus", false)
+            _G.UnitIsUnit = function() return false end
+            local rFocusDiff = cm.MaybePlayInterruptSound("focus", false)
+            -- 6) 仅副本模式在野外 -> 静音
+            mock.StepTime(2.0, 2)
+            db.interruptSoundInstanceOnly = true
+            local rOutdoor = cm.MaybePlayInterruptSound("target", false)
+            db.interruptSoundInstanceOnly = false
+
+            _G.PlaySound = origPlay
+            _G.UnitCastingInfo = origCast
+            _G.UnitChannelInfo = origChan
+            _G.UnitExists = origEx
+            _G.UnitIsDeadOrGhost = origDead
+            _G.UnitCanAttack = origAtk
+            _G.UnitIsUnit = origSame
+            _G.IsInInstance = origInst
+
+            return {
+                r1 = r1, rThrottle = rThrottle, rUnint = rUnint, rSecret = rSecret,
+                rFocusSame = rFocusSame, rFocusDiff = rFocusDiff, rOutdoor = rOutdoor,
+                playCount = #played,
+                firstKit = played[1] and played[1].kit or 0,
+            }
+        end)''')(mock)
+        assert res['r1'] is True and int(res['firstKit']) == 3175, f'目标可打断施法未播音: {dict(res)}'
+        assert res['rThrottle'] is False, f'1.5s 防刷屏失效: {dict(res)}'
+        assert res['rUnint'] is False and res['rSecret'] is False, f'不可打断或机密 notInt 未静音: {dict(res)}'
+        assert res['rFocusSame'] is False and res['rFocusDiff'] is True, f'焦点同体去重/异体播音异常: {dict(res)}'
+        assert res['rOutdoor'] is False and int(res['playCount']) == 2, f'野外仅副本过滤或总播音次数异常: {dict(res)}'
+        return '目标/焦点可打断播音(3175) + 1.5s防刷屏 + 不可打断/机密fail-closed + 同体去重 + 仅副本过滤全部通过'
+
+    check('审计回归-61：Phase 3 F7 目标/焦点可打断施法提示音', test_61_phase3_interrupt_sound_alert)
+
+    # 62. Phase 3：OpenMap 深层优化 v2 + R1/R2/R4 -kkowo 标准化重建全链路 + Guard/BagUtility 兼容校验
+    def test_62_phase3_openmap_v2_and_kkowo_rebuilds():
+        import importlib.util
+        import shutil
+        import tempfile
+        lua, mock, _ = boot_full(extra_addons=['OpenMap-kkowo', 'ForeverFishing-kkowo'])
+
+        # A) Guard & BagUtility 对 OpenMap-kkowo / ForeverFishing-kkowo 的运行时识别与双开冲突检查
+        guard_res = lua.eval(r'''(function()
+            local F = kkowoUI
+            _G.OpenMap = { MapStitch = { _kkowoOpenMapPerfVer = 2 } }
+            local patches = F.CheckPatches()
+            local omOk = false
+            for _, p in ipairs(patches) do
+                if p.id == "openmap_perf_optimize" and p.ok == true then omOk = true end
+            end
+            -- 验证 BagUtility 与 Guard 源码均已同时兼容 ForeverFishing-kkowo
+            return { omOk = omOk }
+        end)()''')
+        assert guard_res['omOk'] is True, f'Guard.CheckPatches 未识别 OpenMap-kkowo Perf v2: {dict(guard_res)}'
+        guard_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'Guard.lua').read_text(encoding='utf-8')
+        bag_src = (ADDON_BASE / 'kkowoUI_QoL' / 'BagUtility.lua').read_text(encoding='utf-8')
+        assert 'ForeverFishing-kkowo' in guard_src and 'OpenMap-kkowo' in guard_src and 'Polestar_Extras-kkowo' in guard_src, 'Guard.lua 缺少 -kkowo 兼容项'
+        assert 'ForeverFishing-kkowo' in bag_src, 'BagUtility.lua 钓鱼拾取兼容未识别 ForeverFishing-kkowo'
+
+        compile_fn = lua.eval(r'''(function(src, chunkName)
+            local fn, err = loadstring(src, chunkName)
+            return fn ~= nil, tostring(err or "")
+        end)''')
+
+        def load_patch_mod(fname):
+            p = REPO / 'Patches' / fname
+            sp = importlib.util.spec_from_file_location(fname[:-3], str(p))
+            m = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(m)
+            return m
+
+        notes = []
+        # B) R1: OpenMap -> OpenMap-kkowo 重建 + OpenMap Perf v2 联动（在临时目录执行，绝不碰实机）
+        om_src = REPO.parent / 'other-plugins' / 'OpenMap' / 'OpenMap'
+        if om_src.is_dir():
+            r1 = load_patch_mod('openmap_kkowo_rename.py')
+            perf = load_patch_mod('openmap_perf_optimize.py')
+            with tempfile.TemporaryDirectory() as td:
+                td_p = pathlib.Path(td)
+                fake_wow = td_p / 'wow'
+                fake_bk = td_p / 'backups'
+                om_dst = fake_wow / 'Interface' / 'AddOns' / 'OpenMap'
+                shutil.copytree(om_src, om_dst)
+                # 模拟账号与角色双份 SavedVariables + AddOns.txt
+                acc_sv = fake_wow / 'WTF' / 'Account' / 'ACC1' / 'SavedVariables'
+                char_dir = fake_wow / 'WTF' / 'Account' / 'ACC1' / 'Realm1' / 'Hero'
+                char_sv = char_dir / 'SavedVariables'
+                acc_sv.mkdir(parents=True)
+                char_sv.mkdir(parents=True)
+                (acc_sv / 'OpenMap.lua').write_text('OpenMapDB = { ok = true }\n', encoding='utf-8')
+                (char_sv / 'OpenMap.lua').write_text('OpenMapCharDB = { ok = true }\n', encoding='utf-8')
+                (char_dir / 'AddOns.txt').write_text('OpenMap: enabled\n', encoding='utf-8')
+
+                st1, _ = r1.run(check_only=True, wow_root=str(fake_wow), backup_root=str(fake_bk))
+                st2, msg2 = r1.run(check_only=False, wow_root=str(fake_wow), backup_root=str(fake_bk))
+                st3, _ = r1.run(check_only=True, wow_root=str(fake_wow), backup_root=str(fake_bk))
+                assert st1 == 'READY' and st2 == 'PATCHED' and st3 == 'APPLIED', f'R1 状态异常: {st1}/{st2}({msg2})/{st3}'
+
+                new_om = fake_wow / 'Interface' / 'AddOns' / 'OpenMap-kkowo'
+                assert new_om.is_dir() and not om_dst.exists(), 'R1 未将 OpenMap 迁移为 OpenMap-kkowo'
+                assert not (new_om / 'OpenMap_Mainline.toc').exists(), 'R1 未剥离 OpenMap_Mainline.toc'
+                assert not (new_om / 'Data' / 'Retail').exists(), 'R1 未剥离 Data/Retail'
+                assert not (new_om / 'Media' / 'Textures' / 'Forever' / 'MapZones' / 'deDE').exists(), 'R1 未剥离非 zhCN MapZones/deDE'
+                assert (new_om / 'Locales' / 'zhCN.lua').is_file() and not (new_om / 'Locales' / 'deDE.lua').exists(), 'R1 未保留 zhCN/剥离外语翻译'
+                assert r1.leftover_paths(str(new_om)) == [], f'R1 存在残留旧路径: {r1.leftover_paths(str(new_om))}'
+                toc_txt = (new_om / 'OpenMap-kkowo.toc').read_text(encoding='utf-8')
+                assert '## X-Curse-Project-ID:' not in toc_txt and '@project-version@' not in toc_txt and 'X-KkowoUI-RenamedFrom: OpenMap' in toc_txt
+                assert (acc_sv / 'OpenMap-kkowo.lua').is_file() and (char_sv / 'OpenMap-kkowo.lua').is_file(), 'R1 未同时迁移账号与角色存档'
+                addons_txt = (char_dir / 'AddOns.txt').read_text(encoding='utf-8')
+                assert 'OpenMap-kkowo: enabled' in addons_txt and 'OpenMap: disabled' in addons_txt
+
+                # 叠加 OpenMap Perf v2 并对 5 个核心 Lua 做 Lua 5.1 编译检验
+                orig_bk = perf.BACKUP_ROOT
+                perf.BACKUP_ROOT = str(fake_bk)
+                try:
+                    ps1, _ = perf.run(str(new_om), check_only=True)
+                    ps2, pmsg2 = perf.run(str(new_om), check_only=False)
+                    ps3, _ = perf.run(str(new_om), check_only=True)
+                finally:
+                    perf.BACKUP_ROOT = orig_bk
+                assert ps1 == 'READY' and ps2 == 'PATCHED' and ps3 == 'APPLIED', f'OpenMap Perf v2 联动异常: {ps1}/{ps2}({pmsg2})/{ps3}'
+                for rel in ('Map/Window.lua', 'Map/Stitch.lua', 'Map/WorldMap.lua', 'Map/Extras.lua', 'Map/Combat.lua'):
+                    ok_c, err_c = compile_fn((new_om / rel).read_text(encoding='utf-8-sig'), '@' + rel)
+                    assert ok_c is True, f'OpenMap-kkowo {rel} Lua 5.1 编译失败: {err_c}'
+                notes.append('R1(OpenMap-kkowo+v2优化+5文件编译)')
+
+        # C) R2: ForeverFishing -> ForeverFishing-kkowo 全 83 路径改写校验
+        ff_cands = sorted((REPO.parent / 'other-plugins').glob('ForeverFishing-*/ForeverFishing'))
+        if ff_cands:
+            r2 = load_patch_mod('foreverfishing_kkowo_rename.py')
+            with tempfile.TemporaryDirectory() as td:
+                td_p = pathlib.Path(td)
+                fake_wow = td_p / 'wow'
+                fake_bk = td_p / 'backups'
+                ff_dst = fake_wow / 'Interface' / 'AddOns' / 'ForeverFishing'
+                shutil.copytree(ff_cands[-1], ff_dst)
+                acc_sv = fake_wow / 'WTF' / 'Account' / 'ACC1' / 'SavedVariables'
+                char_dir = fake_wow / 'WTF' / 'Account' / 'ACC1' / 'Realm1' / 'Hero'
+                acc_sv.mkdir(parents=True)
+                char_dir.mkdir(parents=True)
+                (acc_sv / 'ForeverFishing.lua').write_text('ForeverFishingDB = { v = 1 }\n', encoding='utf-8')
+                (char_dir / 'AddOns.txt').write_text('ForeverFishing: enabled\n', encoding='utf-8')
+
+                st1, _ = r2.run(check_only=True, wow_root=str(fake_wow), backup_root=str(fake_bk))
+                st2, msg2 = r2.run(check_only=False, wow_root=str(fake_wow), backup_root=str(fake_bk))
+                st3, _ = r2.run(check_only=True, wow_root=str(fake_wow), backup_root=str(fake_bk))
+                assert st1 == 'READY' and st2 == 'PATCHED' and st3 == 'APPLIED', f'R2 状态异常: {st1}/{st2}({msg2})/{st3}'
+                new_ff = fake_wow / 'Interface' / 'AddOns' / 'ForeverFishing-kkowo'
+                assert new_ff.is_dir() and not ff_dst.exists()
+                assert r2.leftover_paths(str(new_ff)) == [], f'R2 存在残留旧路径: {r2.leftover_paths(str(new_ff))}'
+                assert (new_ff / 'ForeverFishing-kkowo.toc').is_file() and (acc_sv / 'ForeverFishing-kkowo.lua').is_file()
+                addons_txt = (char_dir / 'AddOns.txt').read_text(encoding='utf-8')
+                assert 'ForeverFishing-kkowo: enabled' in addons_txt and 'ForeverFishing: disabled' in addons_txt
+                notes.append('R2(ForeverFishing-kkowo 0路径残留)')
+
+        # D) R4: Polestar_Extras_Mei -> Polestar_Extras-kkowo（字母序 < Polestar_Guides + 严禁 ## Version:）
+        r4 = load_patch_mod('polestar_extras_kkowo_rename.py')
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            fake_wow = td_p / 'wow'
+            fake_bk = td_p / 'backups'
+            pe_dst = fake_wow / 'Interface' / 'AddOns' / 'Polestar_Extras_Mei'
+            pe_dst.mkdir(parents=True)
+            (pe_dst / 'Polestar_Extras_Mei.toc').write_text(
+                '## Interface: 16001\n## Title: Polestar 附加任务\n## Dependencies: Polestar\nCore.lua\n',
+                encoding='utf-8',
+            )
+            (pe_dst / 'Core.lua').write_text(
+                'local msg = "请确认插件文件夹名是 Polestar_Extras_Mei。"\n',
+                encoding='utf-8',
+            )
+            char_dir = fake_wow / 'WTF' / 'Account' / 'ACC1' / 'Realm1' / 'Hero'
+            char_dir.mkdir(parents=True)
+            (char_dir / 'AddOns.txt').write_text('Polestar_Extras_Mei: enabled\n', encoding='utf-8')
+
+            st1, _ = r4.run(check_only=True, wow_root=str(fake_wow), backup_root=str(fake_bk))
+            st2, msg2 = r4.run(check_only=False, wow_root=str(fake_wow), backup_root=str(fake_bk))
+            st3, _ = r4.run(check_only=True, wow_root=str(fake_wow), backup_root=str(fake_bk))
+            assert st1 == 'READY' and st2 == 'PATCHED' and st3 == 'APPLIED', f'R4 状态异常: {st1}/{st2}({msg2})/{st3}'
+            new_pe = fake_wow / 'Interface' / 'AddOns' / 'Polestar_Extras-kkowo'
+            assert new_pe.is_dir() and 'Polestar_Extras-kkowo' < 'Polestar_Guides'
+            pe_toc = (new_pe / 'Polestar_Extras-kkowo.toc').read_text(encoding='utf-8')
+            assert '## Version:' not in pe_toc and '## Dependencies: Polestar' in pe_toc
+            pe_core = (new_pe / 'Core.lua').read_text(encoding='utf-8')
+            assert 'Polestar_Extras-kkowo' in pe_core and 'Polestar_Extras_Mei' not in pe_core
+            notes.append('R4(Polestar_Extras-kkowo无Version且<Guides)')
+
+        return 'Guard/BagUtility兼容 + ' + ' + '.join(notes) + ' 全部通过'
+
+    check('审计回归-62：Phase 3 OpenMap v2 与 R1/R2/R4 -kkowo 重建链路', test_62_phase3_openmap_v2_and_kkowo_rebuilds)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

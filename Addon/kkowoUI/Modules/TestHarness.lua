@@ -799,7 +799,7 @@ function TH.RunQoL()
         notes[#notes + 1] = "聊天模式=" .. tostring(cb:GetDB().dockMode or "card")
     end
     notes[#notes + 1] = "OpenMapAPI=" .. ((type(_G.OpenMapAPI) == "table") and "已接入" or "未加载")
-    notes[#notes + 1] = "ForeverFishing=" .. (F.IsAddOnLoaded("ForeverFishing") and "已加载" or "未加载")
+    notes[#notes + 1] = "ForeverFishing=" .. ((F.IsAddOnLoaded("ForeverFishing-kkowo") or F.IsAddOnLoaded("ForeverFishing")) and "已加载" or "未加载")
     ShowBanner("|cff5fd3a6/kktest qol|r QoL 轻提示与联动状态预览中")
     F.Print("|cff5fd3a6[/kktest qol]|r " .. table_concat(notes, " · "))
     state.lastReport = { mode = "qol", count = #notes }

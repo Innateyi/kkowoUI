@@ -37,6 +37,7 @@ local mod = F.RegisterModule("bagUtility", {
         hideQuestItems = true,
         alignBagMoney = true,
         enlargeMacro = true,
+        macroTools = true,
         maxRows = 8,
     },
 })
@@ -45,6 +46,8 @@ local lvilFrame = nil
 local lvilRows = {}
 local moneyHooked = false
 local macroEnlarged = setmetatable({}, { __mode = "k" })
+local macroHelperBar = nil
+local macroHelperHooked = false
 local isSilentLooting = false
 local lootRevealToken = 0
 local lootFrameHooked = false
@@ -349,6 +352,296 @@ local function EnlargeMacroFrame()
         end
         if mf:IsShown() then QueueMacroLayout() end
     end)
+end
+
+-- 2b) 宏低级法术扫描 & 常用模板快捷栏（F5；不往暴雪 MacroFrame 写任何字段）
+local function ExtractRankNumber(subText)
+    local clean = F.PlainString(subText, nil)
+    if not clean or clean == "" then return nil end
+    local num = clean:match("(%d+)")
+    return num and tonumber(num) or nil
+end
+
+local function BuildHighestSpellRanks()
+    local ranks = {}
+    local sb = _G.C_SpellBook
+    local playerBank = (_G.Enum and _G.Enum.SpellBookSpellBank and _G.Enum.SpellBookSpellBank.Player) or 0
+    if sb and type(sb.GetNumSpellBookSkillLines) == "function" and type(sb.GetSpellBookSkillLineInfo) == "function" then
+        local numLines = F.PlainNumber(sb.GetNumSpellBookSkillLines(), 0) or 0
+        for line = 1, numLines do
+            local okL, li = pcall(sb.GetSpellBookSkillLineInfo, line)
+            if okL and type(li) == "table" and not li.offSpecID then
+                local offset = F.PlainNumber(li.itemIndexOffset, 0) or 0
+                local count = F.PlainNumber(li.numSpellBookItems, 0) or 0
+                for slot = offset + 1, offset + count do
+                    local okI, info = pcall(sb.GetSpellBookItemInfo, slot, playerBank)
+                    if okI and type(info) == "table" and not info.isPassive then
+                        local name = F.PlainString(info.name, nil)
+                        local sub = F.PlainString(info.subName, nil)
+                        if not sub and info.spellID and _G.C_Spell and _G.C_Spell.GetSpellSubtext then
+                            local okS, s = pcall(_G.C_Spell.GetSpellSubtext, info.spellID)
+                            if okS then sub = F.PlainString(s, nil) end
+                        end
+                        local r = ExtractRankNumber(sub)
+                        if name and r and (not ranks[name] or r > ranks[name].rank) then
+                            ranks[name] = { rank = r, subText = sub }
+                        end
+                    end
+                end
+            end
+        end
+        return ranks
+    end
+    -- 兼容测试/经典旧 API：GetSpellBookItemName
+    if type(_G.GetSpellBookItemName) == "function" then
+        local bookType = _G.BOOKTYPE_SPELL or "spell"
+        for slot = 1, 200 do
+            local okN, name, sub = pcall(_G.GetSpellBookItemName, slot, bookType)
+            if not okN or not name then break end
+            local cname = F.PlainString(name, nil)
+            local r = ExtractRankNumber(sub)
+            if cname and r and (not ranks[cname] or r > ranks[cname].rank) then
+                ranks[cname] = { rank = r, subText = F.PlainString(sub, nil) }
+            end
+        end
+    end
+    return ranks
+end
+
+local function ScanSingleMacroBody(body, highestRanks)
+    if type(body) ~= "string" or body == "" then return nil, nil end
+    local findings = nil
+    local changed = false
+    local newBody = body:gsub("([^\r\n]+)", function(line)
+        local head, cmd, args = line:match("^(%s*(/[%a\128-\255]+)%s+)(.+)$")
+        if not head or not cmd or not args then return line end
+        local lc = cmd:lower()
+        if lc ~= "/cast" and lc ~= "/use" and lc ~= "/castsequence"
+            and cmd ~= "/施放" and cmd ~= "/使用" and cmd ~= "/连续施放" then
+            return line
+        end
+        local updated = args:gsub("([^%];,/%(%)\r\n]+)(%([%s]*[Rr][Aa][Nn][Kk]%s*(%d+)%s*%))", function(rawSpell, rankTag, rStr)
+            local spell = rawSpell:match("^%s*(.-)%s*$")
+            local curRank = tonumber(rStr)
+            local top = spell and highestRanks[spell]
+            if top and curRank and curRank < top.rank then
+                findings = findings or {}
+                findings[#findings + 1] = { spell = spell, cur = curRank, max = top.rank }
+                changed = true
+                local lead = rawSpell:match("^(%s*)") or ""
+                return lead .. spell .. "(Rank " .. tostring(top.rank) .. ")"
+            end
+            return rawSpell .. rankTag
+        end)
+        updated = updated:gsub("([^%];,/%(%)\r\n]+)(%(等级%s*(%d+)%s*%))", function(rawSpell, rankTag, rStr)
+            local spell = rawSpell:match("^%s*(.-)%s*$")
+            local curRank = tonumber(rStr)
+            local top = spell and highestRanks[spell]
+            if top and curRank and curRank < top.rank then
+                findings = findings or {}
+                findings[#findings + 1] = { spell = spell, cur = curRank, max = top.rank }
+                changed = true
+                local lead = rawSpell:match("^(%s*)") or ""
+                return lead .. spell .. "(等级 " .. tostring(top.rank) .. ")"
+            end
+            return rawSpell .. rankTag
+        end)
+        return head .. updated
+    end)
+    if not changed then return nil, nil end
+    return findings, newBody
+end
+
+local function ScanLowRankMacros(customRanks)
+    local highestRanks = customRanks or BuildHighestSpellRanks()
+    local results = {}
+    if type(_G.GetNumMacros) ~= "function" or type(_G.GetMacroInfo) ~= "function" then
+        return results
+    end
+    local okN, numAcc, numChar = pcall(_G.GetNumMacros)
+    if not okN then return results end
+    numAcc = F.PlainNumber(numAcc, 0) or 0
+    numChar = F.PlainNumber(numChar, 0) or 0
+    local maxAcc = F.PlainNumber(_G.MAX_ACCOUNT_MACROS, 120) or 120
+
+    local function checkRange(first, last, scope)
+        for idx = first, last do
+            local okM, mName, _, mBody = pcall(_G.GetMacroInfo, idx)
+            if okM then
+                local cname = F.PlainString(mName, nil)
+                local cbody = F.PlainString(mBody, nil)
+                if cname and cbody then
+                    local found, newBody = ScanSingleMacroBody(cbody, highestRanks)
+                    if found and #found > 0 then
+                        results[#results + 1] = {
+                            index = idx,
+                            scope = scope,
+                            name = cname,
+                            findings = found,
+                            newBody = newBody,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    checkRange(1, numAcc, "通用")
+    checkRange(maxAcc + 1, maxAcc + numChar, "角色")
+    return results
+end
+
+local function UpgradeLowRankMacros(customRanks)
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("|cffe0a24b战斗中无法修改宏，请脱战后再试。|r")
+        return 0, 0
+    end
+    local list = ScanLowRankMacros(customRanks)
+    if #list == 0 then
+        F.Print("|cff5fd3a6宏体检完成：未发现低等级法术宏。|r")
+        return 0, 0
+    end
+    local upgraded, skipped = 0, 0
+    for _, item in ipairs(list) do
+        if type(item.newBody) == "string" and #item.newBody <= 255 and type(_G.EditMacro) == "function" then
+            local ok = pcall(_G.EditMacro, item.index, nil, nil, item.newBody)
+            if ok then
+                upgraded = upgraded + 1
+            else
+                skipped = skipped + 1
+            end
+        else
+            skipped = skipped + 1
+        end
+    end
+    if upgraded > 0 then
+        F.Print(string_format("|cff5fd3a6已将 %d 个宏中的低级技能升至当前满级|r%s。",
+            upgraded, skipped > 0 and string_format("（跳过 %d 个超长/受限宏）", skipped) or ""))
+    else
+        F.Print("未完成任何宏升级（可能超出 255 字符上限）。")
+    end
+    return upgraded, skipped
+end
+
+mod.ScanLowRankMacros = ScanLowRankMacros
+mod.UpgradeLowRankMacros = UpgradeLowRankMacros
+
+local function InsertMacroTemplate(snippet)
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("|cffe0a24b战斗中无法编辑宏。|r")
+        return
+    end
+    local eb = _G.MacroFrameText
+    if not (eb and eb.GetText and eb.SetText) then
+        F.Print("请先在宏界面选中一个宏再插入模板。")
+        return
+    end
+    local cur = F.PlainString(eb:GetText(), "") or ""
+    local nextText = (cur == "" and snippet) or (cur .. "\n" .. snippet)
+    if #nextText > 255 then
+        F.Print("|cffe0a24b插入后超过 255 字符上限，已取消。|r")
+        return
+    end
+    pcall(eb.SetText, eb, nextText)
+    if eb.SetFocus then pcall(eb.SetFocus, eb) end
+end
+
+local function RefreshMacroHelperBar()
+    if not macroHelperBar then return end
+    local mf = _G.MacroFrame
+    if mod._active and mod:GetDB().macroTools ~= false and mf and mf:IsShown() then
+        local w = F.PlainNumber(mf:GetWidth(), 480) or 480
+        macroHelperBar:SetWidth(math_max(360, w))
+        macroHelperBar:Show()
+    else
+        macroHelperBar:Hide()
+    end
+end
+
+local function EnsureMacroHelperBar()
+    local mf = _G.MacroFrame
+    if not mf then return end
+    if not macroHelperBar then
+        macroHelperBar = CreateFrame("Frame", "kkowoUI_MacroHelperBar", mf)
+        macroHelperBar:SetSize(480, 56)
+        macroHelperBar:SetPoint("TOPLEFT", mf, "BOTTOMLEFT", 0, -4)
+        F.Theme.StylePanel(macroHelperBar, 0.92, 0.85)
+
+        local function makeBtn(text, w, x, y, tip, onClick)
+            local b = CreateFrame("Button", nil, macroHelperBar)
+            b:SetSize(w, 22)
+            b:SetPoint("TOPLEFT", macroHelperBar, "TOPLEFT", x, y)
+            F.Theme.StyleButton(b, 11)
+            local lbl = b:CreateFontString(nil, "OVERLAY")
+            F.Theme.ApplyFont(lbl, 11, "", 0.94, 0.96, 0.98, 1)
+            lbl:SetPoint("CENTER", 0, 0)
+            lbl:SetText(text)
+            b:SetScript("OnClick", onClick)
+            if tip then
+                b:SetScript("OnEnter", function(self)
+                    if GameTooltip then
+                        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+                        GameTooltip:AddLine(text, 1, 1, 1)
+                        GameTooltip:AddLine(tip, 0.72, 0.84, 0.78, true)
+                        GameTooltip:Show()
+                    end
+                end)
+                b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+            end
+            return b
+        end
+
+        makeBtn("扫描低级宏", 86, 8, -6, "扫描全部通用/角色宏中写死了低等级技能的条目。", function()
+            local list = ScanLowRankMacros()
+            if #list == 0 then
+                F.Print("|cff5fd3a6宏体检：所有显式等级法术宏均为当前满级。|r")
+                return
+            end
+            F.Print(string_format("|cffffb84d宏体检发现 %d 个包含低级法术的宏：|r", #list))
+            for _, item in ipairs(list) do
+                local parts = {}
+                for _, f in ipairs(item.findings) do
+                    parts[#parts + 1] = string_format("%s(%d→%d)", f.spell, f.cur, f.max)
+                end
+                _G.print(string_format("  • [%s] %s：%s", item.scope, item.name, table_concat(parts, "、")))
+            end
+        end)
+
+        makeBtn("一键升满级", 86, 98, -6, "脱战后将扫描到的低等级法术宏批量更新为当前最高等级。", function()
+            UpgradeLowRankMacros()
+        end)
+
+        local hintFS = macroHelperBar:CreateFontString(nil, "OVERLAY")
+        F.Theme.ApplyFont(hintFS, 10, "", 0.66, 0.74, 0.80, 1)
+        hintFS:SetPoint("LEFT", macroHelperBar, "TOPLEFT", 192, -17)
+        hintFS:SetPoint("RIGHT", macroHelperBar, "TOPRIGHT", -8, -17)
+        hintFS:SetJustifyH("RIGHT")
+        hintFS:SetWordWrap(false)
+        hintFS:SetText("脱战可一键升级 · 下方点选插入常用宏模板")
+
+        local isHunter = F.GetPlayerClass and F.GetPlayerClass() == "HUNTER"
+        local tpls = {
+            { "指向友方", 84, "#showtooltip\n/cast [@mouseover,help,nodead][help,nodead][@player] ", "插入鼠标指向治疗/驱散模板" },
+            { "焦点打断", 84, "#showtooltip\n/cast [@focus,harm,nodead][harm,nodead] ", "插入优先打断焦点、无焦点打断目标模板" },
+            { "停手瞬发", 84, "#showtooltip\n/stopcasting\n/cast ", "插入打断当前读条并立刻施法模板" },
+            isHunter
+                and { "假死收宠", 84, "#showtooltip 假死\n/stopcasting\n/petpassive\n/cast 假死", "插入猎人停手收宠并假死脱战模板" }
+                or  { "下马取消", 84, "/dismount [mounted]\n/cancelaura 保护祝福", "插入快速下马并取消保护祝福模板" },
+        }
+        local tx = 8
+        for _, t in ipairs(tpls) do
+            makeBtn(t[1], t[2], tx, -31, t[4], function() InsertMacroTemplate(t[3]) end)
+            tx = tx + t[2] + 6
+        end
+        macroHelperBar:Hide()
+    end
+
+    if not macroHelperHooked then
+        macroHelperHooked = true
+        mf:HookScript("OnShow", RefreshMacroHelperBar)
+        mf:HookScript("OnHide", function() if macroHelperBar then macroHelperBar:Hide() end end)
+    end
+    RefreshMacroHelperBar()
 end
 
 -- 3) 背包低价值物品清单（融合 Auctionator 估价）
@@ -1850,8 +2143,8 @@ end
 
 local function HandleLootTrigger(_, event, autoLoot)
     if not (mod._active and mod:GetDB().silentFastLoot ~= false) then return end
-    -- 与 ForeverFishing 无感兼容：钓鱼拾取交由 ForeverFishing 统计与处理，避免竞争拾取通道
-    if F.IsAddOnLoaded("ForeverFishing") and _G.IsFishingLoot then
+    -- 与 ForeverFishing-kkowo / ForeverFishing 无感兼容：钓鱼拾取交由其统计与处理，避免竞争拾取通道
+    if (F.IsAddOnLoaded("ForeverFishing-kkowo") or F.IsAddOnLoaded("ForeverFishing")) and _G.IsFishingLoot then
         local okF, isFish = pcall(_G.IsFishingLoot)
         if okF and not F.IsSecret(isFish) and isFish == true then return end
     end
@@ -2043,10 +2336,12 @@ function mod:OnEnable()
     self:RegisterEvent("ADDON_LOADED", function(_, _, name)
         if name == "Blizzard_MacroUI" then
             EnlargeMacroFrame()
+            EnsureMacroHelperBar()
         end
     end)
     if _G.MacroFrame then
         EnlargeMacroFrame()
+        EnsureMacroHelperBar()
     end
 end
 
@@ -2057,6 +2352,7 @@ function mod:OnDisable()
     RestoreEUIQuickLoot()
     lvilManualOpen = false
     if lvilFrame then lvilFrame:Hide() end
+    if macroHelperBar then macroHelperBar:Hide() end
     if emptyToastFrame then
         emptyToastFrame.show:Stop()
         emptyToastFrame.fade:Stop()
@@ -2194,11 +2490,20 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
         _, rh = w:DualRow(p, curY, {
             type = "toggle",
+            text = "宏助手工具栏",
+            tooltip = "在 /macro 窗口底部提供低级法术宏扫描、一键升满级与常用宏模板插入。",
+            getValue = function() return db.macroTools ~= false end,
+            setValue = function(v)
+                db.macroTools = v == true
+                if v then EnsureMacroHelperBar() else RefreshMacroHelperBar() end
+            end,
+        }, {
+            type = "toggle",
             text = "参考拍卖价",
             tooltip = "低价值排序同时参考拍卖行市价，避免误删高价材料。",
             getValue = function() return db.useAuctionPrice ~= false end,
             setValue = function(v) db.useAuctionPrice = v == true end,
-        }, blk)
+        })
         curY = curY - rh
         return curY
     end

@@ -19,7 +19,10 @@ PATCH_DIR = os.path.join(ROOT, 'Patches')
 PATCH_LIST = [
     'eui_chat_tab_fast.py',
     'polestar_nav_optimize.py',
+    'openmap_kkowo_rename.py',
     'openmap_perf_optimize.py',
+    'foreverfishing_kkowo_rename.py',
+    'polestar_extras_kkowo_rename.py',
     'scales_kkowo_rename.py',
 ]
 

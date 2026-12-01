@@ -7,6 +7,7 @@
 ## Dependencies: kkowoUI
 
 SoulstoneAlert.lua
+BuffReminder.lua
 SpellSounds.lua
 WeaponProcs.lua
 ClassEmote.lua

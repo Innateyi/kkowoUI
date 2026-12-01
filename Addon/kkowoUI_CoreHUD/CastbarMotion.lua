@@ -42,6 +42,10 @@ local mod = F.RegisterModule("castbarMotion", {
         interruptShake = true,
         enhanceTargetCast = true,     -- 同步给目标施法条加前沿光刃与打断/完成反馈
         targetInterruptVisual = true, -- 提案 #8：目标施法条可打断青绿高亮边 vs 不可打断冷灰锁盾微标
+        interruptSound = true,        -- F7：敌对目标/焦点开始可打断施法时播放轻量提示音（0 CLEU）
+        interruptSoundFocus = true,
+        interruptSoundInstanceOnly = false,
+        interruptSoundKit = "ping",   -- ping(3175) | ready(8960) | warn(8959)
         barHeight = 14,
     },
 })
@@ -52,6 +56,13 @@ local mutedERB = false
 local erbHooked = false
 local erbAlphaBusy = false
 local targetCastSpark = nil
+local focusCastEvFrame = nil
+local lastInterruptAlertAt = { target = -10, focus = -10 }
+local INTERRUPT_SOUND_KITS = {
+    ping  = 3175,  -- MapPing 清脆提示
+    ready = 8960,  -- ReadyCheck 就绪铃声
+    warn  = 8959,  -- RaidWarning 团本警报
+}
 
 local castState = {
     active = false,
@@ -1281,6 +1292,77 @@ local function HideTargetInterruptVisuals()
     if targetCastLockOverlay then targetCastLockOverlay:Hide() end
 end
 
+local function ReadUnitCastNotInterruptible(unit)
+    if _G.UnitCastingInfo then
+        local ok, n, _, _, _, _, _, _, ni = pcall(_G.UnitCastingInfo, unit)
+        if ok and not F.IsSecret(n) and type(n) ~= "nil" then
+            return true, ni
+        end
+    end
+    if _G.UnitChannelInfo then
+        local ok, n, _, _, _, _, _, ni = pcall(_G.UnitChannelInfo, unit)
+        if ok and not F.IsSecret(n) and type(n) ~= "nil" then
+            return true, ni
+        end
+    end
+    return false, nil
+end
+
+local function IsUnitHostileForInterrupt(unit)
+    if type(unit) ~= "string" then return false end
+    if _G.UnitExists then
+        local okE, ex = pcall(_G.UnitExists, unit)
+        if not okE or F.IsSecret(ex) or ex ~= true then return false end
+    end
+    if _G.UnitIsDeadOrGhost then
+        local okD, dead = pcall(_G.UnitIsDeadOrGhost, unit)
+        if okD and not F.IsSecret(dead) and dead == true then return false end
+    end
+    if _G.UnitCanAttack then
+        local okA, atk = pcall(_G.UnitCanAttack, "player", unit)
+        if not okA or F.IsSecret(atk) or atk ~= true then return false end
+    end
+    if unit == "focus" and _G.UnitIsUnit then
+        local okU, same = pcall(_G.UnitIsUnit, "target", "focus")
+        if okU and not F.IsSecret(same) and same == true then return false end
+    end
+    return true
+end
+
+local function MaybePlayInterruptSound(unit, isInterruptibleEvent)
+    local db = mod:GetDB()
+    if not (mod._active and db.interruptSound ~= false) then return false end
+    if unit == "focus" and db.interruptSoundFocus == false then return false end
+    if db.interruptSoundInstanceOnly == true and _G.IsInInstance then
+        local okI, inInst, instType = pcall(_G.IsInInstance)
+        if not okI or F.IsSecret(inInst) or inInst ~= true then return false end
+        local cleanType = F.PlainString(instType, "none")
+        if cleanType ~= "party" and cleanType ~= "raid" and cleanType ~= "pvp" and cleanType ~= "arena" then
+            return false
+        end
+    end
+    if not IsUnitHostileForInterrupt(unit) then return false end
+
+    if not isInterruptibleEvent then
+        local casting, notInt = ReadUnitCastNotInterruptible(unit)
+        if not casting then return false end
+        -- 12.1 机密布尔严格 fail-closed：不可确认可打断时不误报
+        if F.IsSecret(notInt) or notInt == true then return false end
+    end
+
+    local now = GetTime()
+    local last = lastInterruptAlertAt[unit] or -10
+    if (now - last) < 1.5 then return false end
+    lastInterruptAlertAt[unit] = now
+
+    local kitID = INTERRUPT_SOUND_KITS[db.interruptSoundKit] or INTERRUPT_SOUND_KITS.ping
+    if type(_G.PlaySound) == "function" then
+        pcall(_G.PlaySound, kitID, "Master")
+    end
+    return true
+end
+mod.MaybePlayInterruptSound = MaybePlayInterruptSound
+
 local function UpdateTargetInterruptVisuals()
     local db = mod:GetDB()
     if not (mod._active and db.enhanceTargetCast ~= false and db.targetInterruptVisual ~= false) then
@@ -1456,6 +1538,11 @@ function mod:OnEnable()
                 HideTargetInterruptVisuals()
             else
                 UpdateTargetInterruptVisuals()
+                if ev == "UNIT_SPELLCAST_START" or ev == "UNIT_SPELLCAST_CHANNEL_START" then
+                    MaybePlayInterruptSound("target", false)
+                elseif ev == "UNIT_SPELLCAST_INTERRUPTIBLE" then
+                    MaybePlayInterruptSound("target", true)
+                end
             end
         end)
     end
@@ -1467,6 +1554,22 @@ function mod:OnEnable()
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_CHANNEL_STOP", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_INTERRUPTED", "target")
     pcall(targetCastEvFrame.RegisterUnitEvent, targetCastEvFrame, "UNIT_SPELLCAST_FAILED", "target")
+
+    -- 焦点施法可打断提示音（独立事件帧，0 CLEU，0 OnUpdate）
+    if not focusCastEvFrame then
+        focusCastEvFrame = CreateFrame("Frame")
+        focusCastEvFrame:SetScript("OnEvent", function(_, ev)
+            if not mod._active then return end
+            if ev == "UNIT_SPELLCAST_START" or ev == "UNIT_SPELLCAST_CHANNEL_START" then
+                MaybePlayInterruptSound("focus", false)
+            elseif ev == "UNIT_SPELLCAST_INTERRUPTIBLE" then
+                MaybePlayInterruptSound("focus", true)
+            end
+        end)
+    end
+    pcall(focusCastEvFrame.RegisterUnitEvent, focusCastEvFrame, "UNIT_SPELLCAST_START", "focus")
+    pcall(focusCastEvFrame.RegisterUnitEvent, focusCastEvFrame, "UNIT_SPELLCAST_CHANNEL_START", "focus")
+    pcall(focusCastEvFrame.RegisterUnitEvent, focusCastEvFrame, "UNIT_SPELLCAST_INTERRUPTIBLE", "focus")
     self:RegisterEvent("PLAYER_TARGET_CHANGED", UpdateTargetInterruptVisuals)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         if castState.active then
@@ -1509,6 +1612,7 @@ function mod:OnDisable()
     end
     if targetCastSpark then targetCastSpark:SetShown(false) end
     if targetCastEvFrame then targetCastEvFrame:UnregisterAllEvents() end
+    if focusCastEvFrame then focusCastEvFrame:UnregisterAllEvents() end
     HideTargetInterruptVisuals()
     ApplyHostMute(false)
 end
@@ -1591,6 +1695,44 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "打断红底抖动",
         getValue = function() return db.interruptShake ~= false end,
         setValue = function(v) db.interruptShake = v == true end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "可打断音效",
+        tooltip = "敌对目标施放可打断法术时播放轻量提示音（1.5 秒防刷屏）。",
+        getValue = function() return db.interruptSound ~= false end,
+        setValue = function(v) db.interruptSound = v == true end,
+    }, {
+        type = "toggle",
+        text = "含焦点打断音",
+        tooltip = "同时监控焦点目标的可打断施法（与当前目标相同时不重复响）。",
+        disabled = function() return db.interruptSound == false end,
+        getValue = function() return db.interruptSoundFocus ~= false end,
+        setValue = function(v) db.interruptSoundFocus = v == true end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "仅副本打断音",
+        tooltip = "仅在五人本、团队本与战场内播报可打断音效，野外保持安静。",
+        disabled = function() return db.interruptSound == false end,
+        getValue = function() return db.interruptSoundInstanceOnly == true end,
+        setValue = function(v) db.interruptSoundInstanceOnly = v == true end,
+    }, {
+        type = "dropdown",
+        text = "打断提示音",
+        disabled = function() return db.interruptSound == false end,
+        values = { ping = "清脆提示", ready = "就绪铃声", warn = "团本警报" },
+        order = { "ping", "ready", "warn" },
+        getValue = function() return db.interruptSoundKit or "ping" end,
+        setValue = function(v)
+            db.interruptSoundKit = v
+            local kit = INTERRUPT_SOUND_KITS[v] or INTERRUPT_SOUND_KITS.ping
+            if type(_G.PlaySound) == "function" then pcall(_G.PlaySound, kit, "Master") end
+        end,
     })
     y = y - h
 

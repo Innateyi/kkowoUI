@@ -191,6 +191,25 @@ UPSTREAM_SPECS = [
         'mode': 'addon',
     },
     {
+        'key': 'BugGrabber',
+        'repo': 'funkydude/BugGrabber',
+        'asset_glob': 'BugGrabber-*.zip',
+        'exclude_glob': None,
+        'primary_folder': '!BugGrabber',
+        'allow_folders': {'!BugGrabber'},
+        'mode': 'addon',
+    },
+    {
+        'key': 'OpenMap',
+        'repo': 'openmap-world/openmap',
+        'asset_glob': 'OpenMap-*.zip',
+        'exclude_glob': None,
+        'primary_folder': 'OpenMap-kkowo',
+        'allow_folders': {'OpenMap'},
+        # 已标准化重建为 OpenMap-kkowo（带 v2 深层性能补丁与非 zhCN 精简），只拉取做 Diff 审核，不盲目覆盖
+        'mode': 'vendor_diff',
+    },
+    {
         'key': 'PrettyTooltip',
         'repo': 'FallenShard/PrettyTooltip',
         'asset_glob': 'PrettyTooltip-*.zip',

@@ -26,6 +26,7 @@ SocialTools.lua
 BagUtility.lua
 LootToast.lua
 Durability.lua
+InstanceTracker.lua
 MountAndHunterQoL.lua
 GearList.lua
 ExtraFrameMover.lua

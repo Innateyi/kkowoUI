@@ -75,7 +75,7 @@ F.OPTION_GROUPS = {
         pageMap = {
             ["双翼与目标"]   = { "coreHUD", "lowHealthAlert" },
             ["施法与挥砍"]   = { "castbarMotion", "swingTimerMotion" },
-            ["动作条与提醒"] = { "actionBarMotion", "combatAlert", "cdPresets" },
+            ["动作条与提醒"] = { "actionBarMotion", "combatAlert", "cdPresets", "buffReminder" },
             ["姓名板"]       = { "nameplateMotion", "nameplateSmart", "euiRuntimeFixes" },
             ["标记与标记条"] = { "markBar" },
         },
@@ -100,7 +100,7 @@ F.OPTION_GROUPS = {
         pageMap = {
             ["聊天条"]     = { "chatBar" },
             ["气泡与社交"] = { "chatBubbles", "socialTools" },
-            ["拾取与耐久"] = { "bagUtility", "lootToast", "durability", "mountSpeedSwap" },
+            ["拾取与耐久"] = { "bagUtility", "lootToast", "durability", "instanceTracker", "mountSpeedSwap" },
         },
     },
     {

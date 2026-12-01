@@ -1085,7 +1085,7 @@ local function CreateBar()
         if def.mainMenu then
             btn:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
         elseif def.resetInstances then
-            btn:RegisterForClicks("LeftButtonUp")
+            btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         else
             btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             btn:SetAttribute("useOnKeyDown", false)
@@ -1110,7 +1110,13 @@ local function CreateBar()
         btn._badge = badge
 
         if def.resetInstances then
-            btn:SetScript("OnClick", function()
+            btn:SetScript("OnClick", function(_, mouseBtn)
+                if mouseBtn == "RightButton" then
+                    if F.InstanceTracker and F.InstanceTracker.TogglePanel then
+                        F.InstanceTracker.TogglePanel()
+                    end
+                    return
+                end
                 local inInst, instType = _G.IsInInstance and _G.IsInInstance()
                 if inInst and (instType == "party" or instType == "raid") then
                     F.Print("|cffe0a24b当前仍在副本内，请离开副本后再重置。|r")
@@ -1227,6 +1233,9 @@ local function CreateBar()
                 end
             elseif def.resetInstances then
                 GameTooltip:AddLine("左键：重置所有副本（副本内自动防误触）", 0.78, 0.80, 0.84)
+                if F.InstanceTracker and F.InstanceTracker.AppendTooltip then
+                    F.InstanceTracker.AppendTooltip(GameTooltip)
+                end
             elseif def.rightFUI then
                 GameTooltip:AddLine("左键：打开游戏系统菜单", 0.78, 0.80, 0.84)
                 GameTooltip:AddLine("右键：打开 kkowoUI 设置 (/kk)", ar, ag, ab)

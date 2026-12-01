@@ -89,7 +89,7 @@ foreach ($pkg in $pkgDirs) {
     Write-Host "已复制到：$dst（$nDst 个文件）" -ForegroundColor Green
 }
 
-# ---------- 2b) 配套外置插件同步（ForeverFishing + OpenMap）与过期 163UI_Info 归档 ----------
+# ---------- 2b) 配套外置插件同步（ForeverFishing -> ForeverFishing-kkowo、OpenMap -> OpenMap-kkowo）与过期 163UI_Info 归档 ----------
 $otherRoot = Join-Path (Split-Path -Parent $root) 'other-plugins'
 $ffSrc = Join-Path $otherRoot 'ForeverFishing-0.9.264\ForeverFishing'
 if (Test-Path -LiteralPath $otherRoot) {
@@ -99,28 +99,46 @@ if (Test-Path -LiteralPath $otherRoot) {
     }
 }
 $companionMap = @(
-    @{ Name = 'ForeverFishing'; Src = $ffSrc; ExcludeFiles = @(); ExcludeDirs = @() },
     @{
-        Name = 'OpenMap'
+        Name = 'ForeverFishing-kkowo'
+        LegacyName = 'ForeverFishing'
+        Src = $ffSrc
+        ExcludeFiles = @()
+        ExcludeDirs = @()
+    },
+    @{
+        Name = 'OpenMap-kkowo'
+        LegacyName = 'OpenMap'
         Src = (Join-Path $otherRoot 'OpenMap\OpenMap')
         # OpenMap 源码仓同时含 Forever (16001) 与 Retail (120105)：
         # WoW _forever_ 基于 Mainline 12.x 引擎，若目录内同时存在 OpenMap_Mainline.toc 会优先读取它导致「不兼容」并误载正式服数据。
-        # 按上游 tools/package/build.py --client=forever 排除正式服 .toc 与 Retail 数据/贴图目录。
+        # 按上游 tools/package/build.py --client=forever 排除正式服 .toc、Retail 目录及非 zhCN MapZones（省 ~224MB）。
         ExcludeFiles = @('OpenMap_Mainline.toc')
-        ExcludeDirs  = @('Data\Retail', 'Media\Textures\Retail')
+        ExcludeDirs  = @(
+            'Data\Retail',
+            'Media\Textures\Retail',
+            'Media\Textures\Forever\MapZones\deDE',
+            'Media\Textures\Forever\MapZones\ptBR',
+            'Media\Textures\Forever\MapZones\ruRU'
+        )
     }
 )
 $syncedCompanions = @()
 foreach ($cm in $companionMap) {
     if (-not (Test-Path -LiteralPath $cm.Src)) { continue }
     $dst = Join-Path $AddOns $cm.Name
-    if (Test-Path -LiteralPath $dst) {
-        $existing = Get-Item -LiteralPath $dst -Force
-        if ($existing.LinkType -in @('Junction', 'SymbolicLink')) {
-            [System.IO.Directory]::Delete($existing.FullName, $false)
-        } else {
-            Ensure-Dir (Join-Path $bk 'AddOns')
-            Move-Item -LiteralPath $existing.FullName -Destination (Join-Path $bk ('AddOns\' + $cm.Name))
+    # 归档旧原名目录（如 OpenMap / ForeverFishing）与旧目标目录（绝不删除）
+    foreach ($oldCompName in @($cm.LegacyName, $cm.Name)) {
+        if (-not $oldCompName) { continue }
+        $oldPath = Join-Path $AddOns $oldCompName
+        if (Test-Path -LiteralPath $oldPath) {
+            $existing = Get-Item -LiteralPath $oldPath -Force
+            if ($existing.LinkType -in @('Junction', 'SymbolicLink')) {
+                [System.IO.Directory]::Delete($existing.FullName, $false)
+            } else {
+                Ensure-Dir (Join-Path $bk 'AddOns')
+                Move-Item -LiteralPath $existing.FullName -Destination (Join-Path $bk ('AddOns\' + $oldCompName))
+            }
         }
     }
     $rcArgs = @($cm.Src, $dst, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
@@ -139,6 +157,28 @@ foreach ($cm in $companionMap) {
     $nComp = @(Get-ChildItem -LiteralPath $dst -File -Recurse).Count
     Write-Host "已同步配套插件：$($cm.Name) -> $dst（$nComp 个文件）" -ForegroundColor Green
     $syncedCompanions += $cm.Name
+}
+# 自动完成配套 -kkowo 重写（TOC/路径/存档迁移）与 OpenMap v2 深层性能补丁
+$pyCmd = Get-Command python -ErrorAction SilentlyContinue
+if ($pyCmd -and $syncedCompanions.Count -gt 0) {
+    $prevWowEnv = $env:WOW_FOREVER_DIR
+    $prevBkEnv = $env:WOW_BACKUP_ROOT
+    $env:WOW_FOREVER_DIR = Split-Path -Parent (Split-Path -Parent $AddOns)
+    $env:WOW_BACKUP_ROOT = $backupRoot
+    try {
+        foreach ($pscr in @('foreverfishing_kkowo_rename.py', 'openmap_kkowo_rename.py', 'openmap_perf_optimize.py')) {
+            $sp = Join-Path $root ('Patches\' + $pscr)
+            if (Test-Path -LiteralPath $sp) {
+                & $pyCmd.Source -I $sp --apply
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "警告：$pscr 执行返回 $LASTEXITCODE，请随后运行 python -I Tools/apply_patches.py --check 核验。" -ForegroundColor Yellow
+                }
+            }
+        }
+    } finally {
+        $env:WOW_FOREVER_DIR = $prevWowEnv
+        $env:WOW_BACKUP_ROOT = $prevBkEnv
+    }
 }
 $stale163 = Join-Path $AddOns '163UI_Info'
 if (Test-Path -LiteralPath $stale163) {

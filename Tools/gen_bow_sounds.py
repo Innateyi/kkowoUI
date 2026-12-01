@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-kkowoUI — 猎人弓箭技能音效合成器 v2.0（纯冷兵器物理拨弦建模 · 零气声 / 零人声共振）
-设计原则：
-  • 彻底移除共振峰带通扫频白噪（消除「喘气/呼气/哈声」）与慢速中低频正弦滑降（消除「啊/嗯」人声听感）
-  • 采用 Karplus-Strong 真实弦波导延迟线 + 短促干燥皮革/硬木弓梢瞬态 + 高频(>4.5kHz)极短羽箭锐掠
-  • 6 枚 16-bit PCM 32kHz WAV 音效输出至 Addon/kkowoUI_Media/Media/SpellSounds/：
-      - bow_autoshot.wav  : 猎弓利弦（自动射击，干脆短促不吵耳）
-      - bow_arcane.wav    : 奥术晶弦（奥术射击，清脆弦鸣 + 晶莹高音钟琴）
-      - bow_multishot.wav : 三连快弦（多重射击，三声颗粒分明连发）
-      - bow_aimed.wav     : 重战弓破甲（瞄准射击，紧实硬木回弹 + 金属破甲锐音）
-      - bow_volley.wav    : 齐射箭雨（乱射，6 秒引导，齐射拨弦 + 干脆箭雨入土，零呼吸底噪）
-      - bow_sniper.wav    : 猎龙音爆（狙击射击，高压钢弦崩响 + 干燥高频音爆鞭响）
+kkowoUI — 猎人弓箭技能音效合成器 v3.0（高冲击冷兵器 / 重战弓与猎龙弩建模 · 对标枪械爽感）
+声学设计原则（对标 98K / M24 / 喷子 / AWM / 加特林 / 巴雷特实测响度与冲击曲线）：
+  • 匹配枪械前 80ms 瞬态冲击（-6.0 ~ -9.0 dB）与厚实低频胸腔震感（30-600Hz 占 45-65%）
+  • 彻底摒弃单薄吉他式 Karplus-Strong 中频嗡鸣与 40%+ 刺耳白噪风声；坚持零气声 / 零人声共振
+  • 三段式强反馈结构（释放爆点 → 钢弦/箭簇破空 → 穿甲命中/上弦机械收尾）：
+      - bow_autoshot.wav  : 重弦猎弓（0.52s，复合弓闷重回弹 + 破空穿靶 + 极轻搭箭卡扣）
+      - bow_arcane.wav    : 奥术磁轨弓（0.92s，对标 M24 消音：深潜能量重击 + 钢弦震鸣 + 晶爆碎响）
+      - bow_multishot.wav : 重弩三连射（0.85s，对标喷子：三连重弩轰发 + 破甲脆响 + 机械上弦咔哒）
+      - bow_aimed.wav     : 百磅重战弓（1.12s，对标 AWM：巨弓炮击低频 + 钢弦裂空 + 穿甲碎铁回响）
+      - bow_volley.wav    : 战阵箭雨（5.95s，对标加特林：低频密集重箭齐射与扎甲/入土重节奏，压低刺耳风噪）
+      - bow_sniper.wav    : 猎龙重弩（1.18s，对标巴雷特：超高压弩机击发 + 胸腔冲击波 + 78ms 延迟音爆鞭响）
 """
 import os
 import wave
@@ -31,139 +31,212 @@ def make_time(dur: float) -> np.ndarray:
 def butter_filter(x: np.ndarray, cutoff, btype: str, order: int = 2) -> np.ndarray:
     nyq = SR * 0.5
     if isinstance(cutoff, (tuple, list)):
-        wn = [max(25.0, min(cutoff[0], nyq - 200.0)) / nyq,
+        wn = [max(24.0, min(cutoff[0], nyq - 200.0)) / nyq,
               max(60.0, min(cutoff[1], nyq - 50.0)) / nyq]
         if wn[1] <= wn[0] + 0.005:
             wn[1] = min(0.98, wn[0] + 0.02)
     else:
-        wn = max(25.0, min(cutoff, nyq - 50.0)) / nyq
+        wn = max(24.0, min(cutoff, nyq - 50.0)) / nyq
     sos = signal.butter(order, wn, btype=btype, output="sos")
     return signal.sosfilt(sos, x)
 
 
-def ks_bowstring(
+def shift_add(dst: np.ndarray, src: np.ndarray, delay_sec: float, gain: float = 1.0):
+    i0 = int(round(delay_sec * SR))
+    if i0 >= len(dst) or len(src) == 0:
+        return
+    if i0 < 0:
+        src = src[-i0:]
+        i0 = 0
+    m = min(len(src), len(dst) - i0)
+    if m > 0:
+        dst[i0 : i0 + m] += src[:m] * gain
+
+
+def kinetic_sub_punch(
     dur: float,
-    freq: float,
-    damping: float = 0.991,
-    brightness: float = 0.55,
-    pluck_pos: float = 0.24,
-    seed: int = 42,
+    f_start: float = 190.0,
+    f_end: float = 46.0,
+    pitch_ms: float = 24.0,
+    decay_ms: float = 82.0,
+    sat: float = 1.85,
 ) -> np.ndarray:
-    """Karplus-Strong 真实物理拨弦波导：干脆机械弓弦质感，无任何模拟人声滑音。"""
-    n_samples = int(dur * SR)
-    period = max(12, int(round(SR / max(60.0, freq))))
-    rng = np.random.default_rng(seed)
-
-    # 干燥拨弦激励：短促宽带脉冲 + 拨弦位置梳状抵消（真实弦在 1/4 处松手）
-    exc = rng.standard_normal(period)
-    exc = butter_filter(exc, 160.0, "highpass", order=2)
-    comb_delay = max(2, int(round(period * pluck_pos)))
-    if comb_delay < period:
-        exc[comb_delay:] -= 0.72 * exc[:-comb_delay]
-    # 归一化激励
-    exc = exc / (np.max(np.abs(exc)) + 1e-9)
-
-    buf = np.zeros(n_samples + period + 4, dtype=np.float64)
-    buf[:period] = exc
-
-    # 一阶阻尼低通弦桥反射（brightness 越高，金属/复合弦泛音越清亮）
-    a0 = 0.35 + 0.45 * np.clip(brightness, 0.0, 1.0)
-    a1 = 1.0 - a0
-    g = float(np.clip(damping, 0.90, 0.9985))
-
-    for i in range(period, n_samples + period):
-        buf[i] = g * (a0 * buf[i - period] + a1 * buf[i - period - 1])
-
-    out = buf[period : period + n_samples]
-    # 1.2ms 极短平顺起音防爆音 + 自然尾部收束
-    t = np.arange(n_samples, dtype=np.float64) / SR
-    attack = np.minimum(1.0, t / 0.0012)
-    return out * attack
-
-
-def leather_release_snap(dur: float, decay_ms: float = 4.5, hi_cut: float = 2400.0, seed: int = 10) -> np.ndarray:
-    """护指/弓弦离手极短瞬态弹击（仅 3-6ms，全高频，绝无任何气声拖尾）。"""
+    """高磅数战弓/重弩释放瞬间胸腔冲击波（类枪口冲击低频，干净厚重、无拖泥带水）。"""
     t = make_time(dur)
-    rng = np.random.default_rng(seed)
-    noise = rng.standard_normal(len(t))
-    crisp = butter_filter(noise, (hi_cut, 11500.0), "bandpass", order=2)
-    env = np.exp(-t / (decay_ms / 1000.0)) * np.minimum(1.0, t / 0.0006)
-    return crisp * env
-
-
-def wood_limb_knock(dur: float, f_body: float = 115.0, decay_ms: float = 26.0, click_hz: float = 980.0) -> np.ndarray:
-    """硬木/牛角弓臂回弹紧实短击（纯低频木质敲击，20-35ms 立即收干净）。"""
-    t = make_time(dur)
-    # 低频硬木箱体冲量（绝不拖长）
-    f_inst = f_body * 0.65 + (f_body * 0.85) * np.exp(-t / 0.008)
+    f_inst = f_end + (f_start - f_end) * np.exp(-t / (pitch_ms / 1000.0))
     ph = 2.0 * np.pi * np.cumsum(f_inst) / SR
-    body = np.sin(ph) * np.exp(-t / (decay_ms / 1000.0))
-    # 极短 7ms 硬木撞弦清脆木节声
-    tap = np.sin(2.0 * np.pi * click_hz * t) * np.exp(-t / 0.007)
-    env = np.minimum(1.0, t / 0.001)
-    return (body + 0.28 * tap) * env
+    body = np.sin(ph) + 0.38 * np.sin(2.0 * ph + 0.4)
+    env = np.minimum(1.0, t / 0.0012) * np.exp(-t / (decay_ms / 1000.0))
+    sig = np.tanh(body * sat) * env
+    return butter_filter(sig, (34.0, 420.0), "bandpass", order=2)
 
 
-def feather_air_zip(
+def taut_cable_whip(
     dur: float,
-    delay: float = 0.010,
-    zip_ms: float = 48.0,
-    hp_hz: float = 5200.0,
-    seed: int = 99,
+    f_base: float = 148.0,
+    decay_ms: float = 95.0,
+    tension_drop: float = 0.22,
+    seed: int = 11,
 ) -> np.ndarray:
-    """极短高频箭羽破空锐掠（严格 >4.8kHz，仅 35-65ms，彻底杜绝 250-2000Hz 喘气/呼气感）。"""
+    """高张力钢缆/重弓弦崩响：短促紧绷、含非谐金属张力瞬态，绝无单薄吉他长嗡音。"""
     t = make_time(dur)
-    out = np.zeros_like(t)
-    i0 = int(delay * SR)
-    n = min(int((zip_ms * 2.8 / 1000.0) * SR), len(t) - i0)
-    if n <= 16:
-        return out
     rng = np.random.default_rng(seed)
-    lt = np.arange(n, dtype=np.float64) / SR
-    hi_noise = butter_filter(rng.standard_normal(n), (hp_hz, 13200.0), "bandpass", order=3)
-    tau = zip_ms / 1000.0
-    env = np.minimum(1.0, lt / 0.004) * np.exp(-lt / tau)
-    seg = hi_noise * env
-    rms = np.sqrt(np.mean(seg ** 2)) + 1e-9
-    out[i0 : i0 + n] = (seg / rms) * 0.14
+    # 弦松手瞬间微下坠张力调制（真实重弓物理）
+    f_t = f_base * (1.0 + tension_drop * np.exp(-t / 0.014))
+    ph = 2.0 * np.pi * np.cumsum(f_t) / SR
+    # 奇偶次紧绷张力泛音，快速按阶衰减
+    out = np.zeros_like(t)
+    harmonics = [
+        (1.00, 1.00, decay_ms),
+        (2.01, 0.62, decay_ms * 0.68),
+        (3.04, 0.42, decay_ms * 0.45),
+        (4.11, 0.28, decay_ms * 0.30),
+        (5.22, 0.18, decay_ms * 0.20),
+    ]
+    for mult, amp, dms in harmonics:
+        out += amp * np.sin(mult * ph) * np.exp(-t / (dms / 1000.0))
+    # 叠加 10ms 高张力卡扣瞬态爆裂
+    burst = butter_filter(rng.standard_normal(len(t)), (1100.0, 7800.0), "bandpass", order=2)
+    burst *= np.exp(-t / 0.009)
+    sig = (out * 0.72 + burst * 0.85) * np.minimum(1.0, t / 0.0007)
+    return np.tanh(sig * 1.45)
+
+
+def trigger_cam_snap(
+    dur: float,
+    decay_ms: float = 13.0,
+    band: tuple = (1400.0, 10800.0),
+    click_hz: float = 2900.0,
+    seed: int = 21,
+) -> np.ndarray:
+    """复合弓滑轮/重弩扳机干脆击发爆裂（高能量锐利起音，赋予枪械级清脆爆破手感）。"""
+    t = make_time(dur)
+    rng = np.random.default_rng(seed)
+    # 主裂响（宽带脆爆，经归一化确保在低频冲击之上依然清脆透亮）
+    crisp = butter_filter(rng.standard_normal(len(t)), band, "bandpass", order=2)
+    crisp = crisp / (np.max(np.abs(crisp)) + 1e-9)
+    crisp *= np.exp(-t / (decay_ms / 1000.0)) * np.minimum(1.0, t / 0.00035)
+    # 金属扳机/钢弦卡扣瞬态谐波
+    metal = (
+        0.75 * np.sin(2.0 * np.pi * click_hz * t) * np.exp(-t / 0.011)
+        + 0.55 * np.sin(2.0 * np.pi * (click_hz * 1.58) * t) * np.exp(-t / 0.008)
+        + 0.35 * np.sin(2.0 * np.pi * (click_hz * 2.27) * t) * np.exp(-t / 0.006)
+    ) * np.minimum(1.0, t / 0.00035)
+    return crisp * 1.45 + metal * 0.72
+
+
+def steel_arrow_slash(
+    dur: float,
+    span_ms: float = 42.0,
+    f_hi: float = 7200.0,
+    f_lo: float = 3100.0,
+    seed: int = 31,
+) -> np.ndarray:
+    """极短高频钢羽掠空切裂（严格 >3kHz，杜绝喘气/哈声，只留利箭破风锋利感）。"""
+    t = make_time(dur)
+    rng = np.random.default_rng(seed)
+    raw = butter_filter(rng.standard_normal(len(t)), (f_lo, min(13200.0, f_hi * 1.8)), "bandpass", order=3)
+    raw = raw / (np.max(np.abs(raw)) + 1e-9)
+    tau = span_ms / 1000.0
+    env = np.minimum(1.0, t / 0.0025) * np.exp(-t / tau)
+    seg = raw * env
+    blade_f = f_lo + (f_hi - f_lo) * np.exp(-t / (tau * 0.65))
+    blade = np.sin(2.0 * np.pi * np.cumsum(blade_f) / SR) * env * 0.24
+    return seg * 0.85 + blade
+
+
+def broadhead_impact(
+    dur: float,
+    heavy: float = 1.0,
+    metallic: float = 0.55,
+    seed: int = 41,
+) -> np.ndarray:
+    """箭簇穿甲/钉靶第二拍爽点反馈（低频闷锤入体 + 高亮破甲钢刃脆裂）。"""
+    t = make_time(dur)
+    rng = np.random.default_rng(seed)
+    thud = kinetic_sub_punch(
+        dur,
+        f_start=155.0 * (0.9 + 0.18 * heavy),
+        f_end=48.0,
+        pitch_ms=15.0,
+        decay_ms=46.0 * (0.75 + 0.30 * heavy),
+        sat=1.55,
+    )
+    crunch = butter_filter(rng.standard_normal(len(t)), (1400.0, 10600.0), "bandpass", order=2)
+    crunch = crunch / (np.max(np.abs(crunch)) + 1e-9)
+    crunch *= np.exp(-t / 0.016) * np.minimum(1.0, t / 0.0004)
+    ring = (
+        0.58 * np.sin(2.0 * np.pi * 2340.0 * t) * np.exp(-t / 0.065)
+        + 0.45 * np.sin(2.0 * np.pi * 3680.0 * t) * np.exp(-t / 0.048)
+        + 0.32 * np.sin(2.0 * np.pi * 5420.0 * t) * np.exp(-t / 0.034)
+    ) * np.minimum(1.0, t / 0.0008)
+    return thud * (0.62 * heavy) + crunch * (1.05 * heavy) + ring * (metallic * 1.15)
+
+
+def mechanical_nock_clack(dur: float, crisp_gain: float = 1.0, double: bool = True, seed: int = 51) -> np.ndarray:
+    """搭箭/重弩上弦机械双声咔哒（对应 98K 拉栓 / 喷子退壳的清脆机械收尾）。"""
+    out = np.zeros(int(dur * SR), dtype=np.float64)
+    c1 = trigger_cam_snap(0.06, decay_ms=7.0, band=(2000.0, 11000.0), click_hz=3150.0, seed=seed)
+    b1 = kinetic_sub_punch(0.06, f_start=290.0, f_end=135.0, pitch_ms=7.0, decay_ms=14.0, sat=1.15)
+    shift_add(out, c1 * 0.92 + b1 * 0.25, 0.000, crisp_gain)
+    if double:
+        c2 = trigger_cam_snap(0.08, decay_ms=8.5, band=(2400.0, 12000.0), click_hz=4180.0, seed=seed + 1)
+        b2 = kinetic_sub_punch(0.08, f_start=340.0, f_end=150.0, pitch_ms=6.0, decay_ms=16.0, sat=1.25)
+        shift_add(out, c2 * 1.15 + b2 * 0.32, 0.082, crisp_gain)
     return out
 
 
-def metal_arrow_ping(dur: float, delay: float, freqs_amps_decays, seed: int = 55) -> np.ndarray:
-    """纯金属箭头/奥术晶鸣高音泛音（全 >1200Hz 纯清脆铃音，0 气声）。"""
+def supersonic_whip_crack(dur: float, seed: int = 61) -> np.ndarray:
+    """猎龙弩/狙击箭音爆裂空双峰鞭响（暴烈干燥高频冲击 + 次声压回荡）。"""
     t = make_time(dur)
-    out = np.zeros_like(t)
-    lt = np.maximum(0.0, t - delay)
-    mask = (t >= delay).astype(np.float64)
-    attack = np.minimum(1.0, lt / 0.0025)
-    for f0, amp, dec in freqs_amps_decays:
-        out += amp * np.sin(2.0 * np.pi * f0 * lt) * np.exp(-lt / dec)
-    return out * attack * mask
+    rng = np.random.default_rng(seed)
+    n1 = butter_filter(rng.standard_normal(len(t)), (1200.0, 12200.0), "bandpass", order=2)
+    n1 = n1 / (np.max(np.abs(n1)) + 1e-9)
+    e1 = np.minimum(1.0, t / 0.0004) * np.exp(-t / 0.022)
+    n2 = butter_filter(rng.standard_normal(len(t)), (2400.0, 13000.0), "bandpass", order=2)
+    n2 = n2 / (np.max(np.abs(n2)) + 1e-9)
+    t2 = np.maximum(0.0, t - 0.018)
+    e2 = (t >= 0.018) * np.minimum(1.0, t2 / 0.0005) * np.exp(-t2 / 0.042)
+    boom = kinetic_sub_punch(dur, f_start=145.0, f_end=38.0, pitch_ms=30.0, decay_ms=115.0, sat=1.85)
+    return n1 * e1 * 1.65 + n2 * e2 * 1.10 + boom * 0.65
 
 
-def crisp_early_reflections(x: np.ndarray, mix: float = 0.10) -> np.ndarray:
-    """极克制开阔场地早期反射（不拖糊瞬态）。"""
-    taps = [(0.015, 0.42), (0.029, 0.28), (0.047, 0.16)]
+def tight_room_tail(x: np.ndarray, mix: float = 0.14) -> np.ndarray:
+    """紧实战场空间早期反射（增加厚重包围感，不拖糊起音瞬态）。"""
+    taps = [(0.018, 0.48), (0.037, 0.34), (0.064, 0.22), (0.098, 0.13), (0.142, 0.07)]
     wet = np.zeros_like(x)
     for d_sec, gain in taps:
         d = int(d_sec * SR)
         if d < len(x):
             wet[d:] += x[:-d] * gain
-    wet = butter_filter(wet, 4200.0, "lowpass", order=1)
-    return x * (1.0 - mix * 0.25) + wet * mix
+    wet = butter_filter(wet, (90.0, 3800.0), "bandpass", order=1)
+    return x * (1.0 - mix * 0.18) + wet * mix
 
 
-def finish_and_save(path: str, x: np.ndarray, target_peak: float = 0.86, drive: float = 1.15):
+def master_punch_and_save(
+    path: str,
+    x: np.ndarray,
+    target_peak: float = 0.94,
+    drive: float = 2.05,
+    low_boost: float = 1.04,
+    hi_shelf: float = 1.38,
+):
+    """枪械级母带收口：稳固低频冲击 + 高频清脆增益 + 软削波瞬态增厚 + 精准响度校准。"""
     x = x - np.mean(x)
-    x = butter_filter(x, 45.0, "highpass", order=2)
+    x = butter_filter(x, 34.0, "highpass", order=2)
+    low = butter_filter(x, 160.0, "lowpass", order=2)
+    hi = butter_filter(x, 1800.0, "highpass", order=2)
+    x = x + low * (low_boost - 1.0) + hi * (hi_shelf - 1.0)
+
     peak = np.max(np.abs(x)) + 1e-9
     x = x / peak
     x = np.tanh(x * drive) / np.tanh(drive)
+    x = butter_filter(x, 34.0, "highpass", order=2)
     peak2 = np.max(np.abs(x)) + 1e-9
     x = x * (target_peak / peak2)
 
-    fade_in = min(int(0.0012 * SR), len(x) // 8)
-    fade_out = min(int(0.028 * SR), len(x) // 4)
+    fade_in = min(int(0.0008 * SR), len(x) // 8)
+    fade_out = min(int(0.025 * SR), len(x) // 4)
     if fade_in > 1:
         x[:fade_in] *= np.linspace(0.0, 1.0, fade_in)
     if fade_out > 1:
@@ -175,171 +248,145 @@ def finish_and_save(path: str, x: np.ndarray, target_peak: float = 0.86, drive: 
         wf.setsampwidth(2)
         wf.setframerate(SR)
         wf.writeframes(pcm.tobytes())
-    print(f"Wrote {os.path.basename(path):20s}  {len(pcm)/SR:.2f}s  {os.path.getsize(path):7d} bytes")
+
+    win = max(1, int(0.08 * SR))
+    punch = np.sqrt(np.max(np.convolve(x ** 2, np.ones(win) / win, mode="valid"))) + 1e-9
+    rms = np.sqrt(np.mean(x ** 2)) + 1e-9
+    freqs = np.fft.rfftfreq(len(x), 1.0 / SR)
+    m2 = np.abs(np.fft.rfft(x)) ** 2
+    tot = np.sum(m2) + 1e-12
+    sub = np.sum(m2[(freqs >= 30) & (freqs < 150)]) / tot * 100.0
+    low_b = np.sum(m2[(freqs >= 150) & (freqs < 600)]) / tot * 100.0
+    mid = np.sum(m2[(freqs >= 600) & (freqs < 2500)]) / tot * 100.0
+    hi_b = np.sum(m2[(freqs >= 2500) & (freqs < 8000)]) / tot * 100.0
+    air = np.sum(m2[freqs >= 8000]) / tot * 100.0
+    print(
+        f"Wrote {os.path.basename(path):18s} {len(pcm)/SR:4.2f}s {os.path.getsize(path):7d}B"
+        f" | rms={20*np.log10(rms):5.1f}dB punch={20*np.log10(punch):5.1f}dB"
+        f" | sub={sub:4.1f}% low={low_b:4.1f}% mid={mid:4.1f}% hi={hi_b:4.1f}% air={air:4.1f}%"
+    )
 
 
 def gen_bow_autoshot():
-    """自动射击（0.34s）：利落紧绷的猎弓弦弹 + 干燥护指离弦 + 极短高频羽掠，高频连射绝不烦耳。"""
-    dur = 0.34
-    string = ks_bowstring(dur, freq=288.0, damping=0.976, brightness=0.58, pluck_pos=0.22, seed=11)
-    snap = leather_release_snap(dur, decay_ms=4.2, hi_cut=2600.0, seed=12)
-    wood = wood_limb_knock(dur, f_body=128.0, decay_ms=20.0, click_hz=1180.0)
-    air = feather_air_zip(dur, delay=0.008, zip_ms=36.0, hp_hz=5600.0, seed=13)
-    mix = 0.92 * string + 0.48 * snap + 0.36 * wood + 0.32 * air
-    return crisp_early_reflections(mix, mix=0.08)
+    """自动射击（0.52s）：重复合弓干脆瞬发重击 + 82ms 穿靶脆锤 + 225ms 轻脆搭箭卡扣。"""
+    dur = 0.52
+    mix = np.zeros(int(dur * SR), dtype=np.float64)
+    shift_add(mix, kinetic_sub_punch(0.22, f_start=210.0, f_end=56.0, pitch_ms=18.0, decay_ms=62.0, sat=1.85), 0.000, 0.78)
+    shift_add(mix, taut_cable_whip(0.22, f_base=168.0, decay_ms=68.0, tension_drop=0.26, seed=11), 0.000, 0.62)
+    shift_add(mix, trigger_cam_snap(0.11, decay_ms=11.0, band=(1500.0, 10200.0), click_hz=3100.0, seed=12), 0.000, 1.15)
+    shift_add(mix, steel_arrow_slash(0.14, span_ms=36.0, f_hi=7200.0, f_lo=3400.0, seed=13), 0.006, 0.58)
+    shift_add(mix, broadhead_impact(0.20, heavy=0.80, metallic=0.55, seed=14), 0.082, 0.85)
+    shift_add(mix, mechanical_nock_clack(0.16, crisp_gain=0.42, double=False, seed=15), 0.225, 1.0)
+    return tight_room_tail(mix, mix=0.11)
 
 
 def gen_bow_arcane():
-    """奥术射击（0.68s）：清脆高张力弓弦 + 晶莹奥术星辉钟琴泛音（纯高频清铃，0 气声）。"""
-    dur = 0.68
-    string = ks_bowstring(dur, freq=342.0, damping=0.984, brightness=0.72, pluck_pos=0.26, seed=21)
-    snap = leather_release_snap(dur, decay_ms=4.5, hi_cut=3200.0, seed=22)
-    wood = wood_limb_knock(dur, f_body=145.0, decay_ms=18.0, click_hz=1380.0)
-    # 纯清亮奥术钟琴和弦（E6 / B6 / E7 / F#7，微双音闪烁）
-    chime = metal_arrow_ping(
-        dur,
-        delay=0.006,
-        freqs_amps_decays=[
-            (1318.51, 0.34, 0.24),
-            (1324.20, 0.22, 0.22),
-            (1975.53, 0.28, 0.26),
-            (2637.02, 0.20, 0.20),
-            (2959.96, 0.14, 0.16),
-            (3951.07, 0.08, 0.12),
-        ],
-        seed=23,
-    )
-    air = feather_air_zip(dur, delay=0.010, zip_ms=42.0, hp_hz=6400.0, seed=24)
-    mix = 0.78 * string + 0.42 * snap + 0.26 * wood + 0.62 * chime + 0.24 * air
-    return crisp_early_reflections(mix, mix=0.14)
+    """奥术射击（0.92s）：对标 M24 消音——深潜磁轨低频重击 + 钢弦脆震 + 晶莹奥术裂晶爆响。"""
+    dur = 0.92
+    mix = np.zeros(int(dur * SR), dtype=np.float64)
+    shift_add(mix, kinetic_sub_punch(0.32, f_start=185.0, f_end=44.0, pitch_ms=26.0, decay_ms=98.0, sat=1.95), 0.000, 0.88)
+    shift_add(mix, taut_cable_whip(0.28, f_base=205.0, decay_ms=85.0, tension_drop=0.22, seed=21), 0.000, 0.56)
+    shift_add(mix, trigger_cam_snap(0.11, decay_ms=11.5, band=(2000.0, 11400.0), click_hz=3650.0, seed=22), 0.000, 1.12)
+    t = make_time(0.75)
+    chime = (
+        0.38 * np.sin(2.0 * np.pi * 1318.5 * t) * np.exp(-t / 0.16)
+        + 0.32 * np.sin(2.0 * np.pi * 1975.5 * t) * np.exp(-t / 0.20)
+        + 0.28 * np.sin(2.0 * np.pi * 2637.0 * t) * np.exp(-t / 0.15)
+        + 0.20 * np.sin(2.0 * np.pi * 3951.1 * t) * np.exp(-t / 0.11)
+    ) * np.minimum(1.0, t / 0.0025)
+    shift_add(mix, chime, 0.006, 0.58)
+    shift_add(mix, broadhead_impact(0.28, heavy=0.95, metallic=0.85, seed=23), 0.105, 0.88)
+    shift_add(mix, mechanical_nock_clack(0.20, crisp_gain=0.46, double=True, seed=24), 0.340, 1.0)
+    return tight_room_tail(mix, mix=0.16)
 
 
 def gen_bow_multishot():
-    """多重射击（0.54s）：三箭密集干脆连发，三声颗粒分明物理拨弦，绝不糊成气声。"""
-    dur = 0.54
-    n_total = int(dur * SR)
-    mix = np.zeros(n_total, dtype=np.float64)
+    """多重射击（0.85s）：对标喷子退壳——三发重弩密集轰射 + 破甲齐中 + 机械上弦咔哒！"""
+    dur = 0.85
+    mix = np.zeros(int(dur * SR), dtype=np.float64)
     shots = [
-        (0.000, 296.0, 132.0, 1.00, 31),
-        (0.052, 338.0, 146.0, 0.92, 32),
-        (0.104, 264.0, 118.0, 0.96, 33),
+        (0.000, 205.0, 52.0, 155.0, 1.05, 31),
+        (0.056, 225.0, 58.0, 182.0, 0.95, 32),
+        (0.114, 190.0, 48.0, 142.0, 1.08, 33),
     ]
-    for delay, f0, fb, gain, sd in shots:
-        sdur = dur - delay
-        i0 = int(delay * SR)
-        st = ks_bowstring(sdur, freq=f0, damping=0.974, brightness=0.64, pluck_pos=0.23, seed=sd)
-        sn = leather_release_snap(sdur, decay_ms=3.8, hi_cut=2800.0, seed=sd + 10)
-        wd = wood_limb_knock(sdur, f_body=fb, decay_ms=17.0, click_hz=1240.0)
-        ar = feather_air_zip(sdur, delay=0.006, zip_ms=32.0, hp_hz=5800.0, seed=sd + 20)
-        seg = gain * (0.88 * st + 0.48 * sn + 0.34 * wd + 0.28 * ar)
-        m = min(len(seg), n_total - i0)
-        mix[i0 : i0 + m] += seg[:m]
-    return crisp_early_reflections(mix, mix=0.10)
+    for delay, fs, fe, fstr, gain, sd in shots:
+        shift_add(mix, kinetic_sub_punch(0.20, f_start=fs, f_end=fe, pitch_ms=16.0, decay_ms=56.0, sat=1.80), delay, 0.72 * gain)
+        shift_add(mix, taut_cable_whip(0.18, f_base=fstr, decay_ms=58.0, tension_drop=0.25, seed=sd), delay, 0.54 * gain)
+        shift_add(mix, trigger_cam_snap(0.10, decay_ms=10.5, band=(1600.0, 10800.0), click_hz=3150.0 + (sd - 31) * 320.0, seed=sd + 10), delay, 1.18 * gain)
+        shift_add(mix, steel_arrow_slash(0.11, span_ms=28.0, f_hi=7400.0, f_lo=3600.0, seed=sd + 20), delay + 0.005, 0.48 * gain)
+        shift_add(mix, broadhead_impact(0.18, heavy=0.70, metallic=0.68, seed=sd + 30), delay + 0.078, 0.72 * gain)
+    shift_add(mix, mechanical_nock_clack(0.22, crisp_gain=0.68, double=True, seed=39), 0.355, 1.0)
+    return tight_room_tail(mix, mix=0.14)
 
 
 def gen_bow_aimed():
-    """瞄准射击（0.78s）：百磅重战弓劲射，紧实硬木低频冲击 + 复合钢弦深震 + 破甲锐鸣。"""
-    dur = 0.78
-    string = ks_bowstring(dur, freq=172.0, damping=0.986, brightness=0.76, pluck_pos=0.19, seed=41)
-    string_hi = ks_bowstring(dur, freq=344.0, damping=0.978, brightness=0.82, pluck_pos=0.27, seed=42)
-    wood = wood_limb_knock(dur, f_body=92.0, decay_ms=34.0, click_hz=860.0)
-    snap = leather_release_snap(dur, decay_ms=5.5, hi_cut=2200.0, seed=43)
-    steel = metal_arrow_ping(
-        dur,
-        delay=0.004,
-        freqs_amps_decays=[
-            (2480.0, 0.20, 0.085),
-            (3720.0, 0.16, 0.065),
-            (5160.0, 0.11, 0.045),
-        ],
-        seed=44,
-    )
-    air = feather_air_zip(dur, delay=0.010, zip_ms=52.0, hp_hz=5000.0, seed=45)
-    mix = 0.86 * string + 0.34 * string_hi + 0.78 * wood + 0.56 * snap + 0.36 * steel + 0.30 * air
-    return crisp_early_reflections(mix, mix=0.12)
+    """瞄准射击（1.12s）：对标 AWM——180 磅巨型战弓/弩炮轰发 + 钢弦震荡 + 64ms 瞬发破甲重击 + 445ms 重弩复位。"""
+    dur = 1.12
+    mix = np.zeros(int(dur * SR), dtype=np.float64)
+    shift_add(mix, kinetic_sub_punch(0.42, f_start=176.0, f_end=40.0, pitch_ms=26.0, decay_ms=118.0, sat=2.15), 0.000, 1.06)
+    shift_add(mix, taut_cable_whip(0.34, f_base=122.0, decay_ms=105.0, tension_drop=0.28, seed=41), 0.000, 0.70)
+    shift_add(mix, trigger_cam_snap(0.13, decay_ms=13.5, band=(1300.0, 10200.0), click_hz=2680.0, seed=42), 0.000, 1.28)
+    shift_add(mix, steel_arrow_slash(0.16, span_ms=42.0, f_hi=6800.0, f_lo=3100.0, seed=43), 0.006, 0.58)
+    shift_add(mix, broadhead_impact(0.36, heavy=1.18, metallic=0.95, seed=44), 0.064, 0.96)
+    shift_add(mix, mechanical_nock_clack(0.24, crisp_gain=0.62, double=True, seed=45), 0.445, 1.0)
+    return tight_room_tail(mix, mix=0.18)
 
 
 def gen_bow_sniper():
-    """狙击射击（0.82s）：超高压猎龙长弓崩弦 + 85ms 后清脆高频音爆裂空鞭响。"""
-    dur = 0.82
-    string = ks_bowstring(dur, freq=226.0, damping=0.985, brightness=0.86, pluck_pos=0.18, seed=71)
-    wood = wood_limb_knock(dur, f_body=106.0, decay_ms=28.0, click_hz=1040.0)
-    snap = leather_release_snap(dur, decay_ms=5.0, hi_cut=2800.0, seed=72)
-    # 85ms 处干燥高频音爆裂空鞭响（纯瞬态 14ms，绝非长风声/喘气声）
-    t = make_time(dur)
-    rng = np.random.default_rng(73)
-    ct = np.maximum(0.0, t - 0.085)
-    cmask = (t >= 0.085).astype(np.float64)
-    crack = butter_filter(rng.standard_normal(len(t)), (2600.0, 11800.0), "bandpass", order=3)
-    crack *= np.exp(-ct / 0.014) * np.minimum(1.0, ct / 0.0008) * cmask
-    # 清冽钢弦高频泛音
-    wire = metal_arrow_ping(
-        dur,
-        delay=0.002,
-        freqs_amps_decays=[
-            (1760.0, 0.16, 0.14),
-            (3520.0, 0.13, 0.095),
-            (5280.0, 0.08, 0.055),
-        ],
-        seed=74,
-    )
-    air = feather_air_zip(dur, delay=0.008, zip_ms=44.0, hp_hz=5800.0, seed=75)
-    mix = 0.84 * string + 0.58 * wood + 0.52 * snap + 0.62 * crack + 0.34 * wire + 0.24 * air
-    return crisp_early_reflections(mix, mix=0.14)
+    """狙击射击（1.18s）：对标巴雷特——猎龙重弩炸裂击发 + 78ms 超级音爆裂空鞭响 + 钢弓深鸣。"""
+    dur = 1.18
+    mix = np.zeros(int(dur * SR), dtype=np.float64)
+    shift_add(mix, kinetic_sub_punch(0.40, f_start=205.0, f_end=38.0, pitch_ms=24.0, decay_ms=120.0, sat=2.25), 0.000, 1.04)
+    shift_add(mix, taut_cable_whip(0.32, f_base=138.0, decay_ms=105.0, tension_drop=0.30, seed=71), 0.000, 0.68)
+    shift_add(mix, trigger_cam_snap(0.13, decay_ms=13.0, band=(1400.0, 11200.0), click_hz=3300.0, seed=72), 0.000, 1.32)
+    shift_add(mix, supersonic_whip_crack(0.46, seed=73), 0.078, 1.18)
+    shift_add(mix, broadhead_impact(0.34, heavy=1.02, metallic=0.95, seed=74), 0.145, 0.85)
+    shift_add(mix, mechanical_nock_clack(0.24, crisp_gain=0.65, double=True, seed=75), 0.510, 1.0)
+    return tight_room_tail(mix, mix=0.20)
 
 
 def gen_bow_volley():
-    """乱射（5.95s 引导）：开场 5 声清脆齐射拨弦 + 48 枚清晰箭矢破空与入土笃笃声（彻底移除呼吸风噪）。"""
+    """乱射（5.95s 引导）：对标加特林——密集重战弓齐射 + 厚实低频箭雨砸甲连击，清脆有劲。"""
     dur = 5.95
-    n_total = int(dur * SR)
-    mix = np.zeros(n_total, dtype=np.float64)
-    rng = np.random.default_rng(51)
+    mix = np.zeros(int(dur * SR), dtype=np.float64)
+    rng = np.random.default_rng(81)
 
-    # 1) 前 0.32s 五声错落齐射拨弦
-    for k in range(5):
-        d = k * 0.062
-        sdur = min(0.36, dur - d)
-        i0 = int(d * SR)
-        st = ks_bowstring(sdur, freq=255.0 + k * 20.0, damping=0.974, brightness=0.62, pluck_pos=0.22, seed=60 + k)
-        sn = leather_release_snap(sdur, decay_ms=4.0, hi_cut=2600.0, seed=70 + k)
-        wd = wood_limb_knock(sdur, f_body=120.0 + k * 8.0, decay_ms=18.0, click_hz=1120.0)
-        seg = 0.52 * st + 0.30 * sn + 0.22 * wd
-        m = min(len(seg), n_total - i0)
-        mix[i0 : i0 + m] += seg[:m]
+    for k in range(6):
+        d = k * 0.056
+        shift_add(mix, kinetic_sub_punch(0.17, f_start=185.0 + k * 8.0, f_end=50.0, pitch_ms=15.0, decay_ms=52.0, sat=1.75), d, 0.58)
+        shift_add(mix, taut_cable_whip(0.15, f_base=150.0 + k * 12.0, decay_ms=50.0, tension_drop=0.22, seed=90 + k), d, 0.42)
+        shift_add(mix, trigger_cam_snap(0.09, decay_ms=9.0, band=(1600.0, 9800.0), click_hz=2850.0 + k * 140.0, seed=100 + k), d, 0.82)
 
-    # 2) 48 枚错落箭矢高频短掠 + 清脆扎地/箭靶木响（绝无低中频气声风床）
-    num_arrows = 48
-    times = np.sort(rng.uniform(0.12, 5.45, size=num_arrows))
-    for idx, t0 in enumerate(times):
-        gain = float(rng.uniform(0.45, 0.92))
-        hp = float(rng.uniform(4900.0, 7600.0))
-        zms = float(rng.uniform(26.0, 44.0))
-        seg_dur = 0.16
-        ar = feather_air_zip(seg_dur, delay=0.0, zip_ms=zms, hp_hz=hp, seed=200 + idx)
-        # 紧接高频掠空后 45ms 一声干脆短促的箭矢入地/木靶笃响
-        hit_d = 0.042
-        th = wood_limb_knock(seg_dur, f_body=float(rng.uniform(105.0, 175.0)), decay_ms=16.0, click_hz=float(rng.uniform(920.0, 1550.0)))
-        th_shift = np.zeros_like(th)
-        hd = int(hit_d * SR)
-        if hd < len(th):
-            th_shift[hd:] = th[:-hd]
-        seg = gain * (0.62 * ar + 0.34 * th_shift)
-        i0 = int(t0 * SR)
-        m = min(len(seg), n_total - i0)
-        mix[i0 : i0 + m] += seg[:m]
+    t_cursor = 0.18
+    idx = 0
+    while t_cursor < 5.58:
+        jitter = float(rng.uniform(-0.014, 0.014))
+        t0 = max(0.14, t_cursor + jitter)
+        wave_mod = 0.78 + 0.28 * np.sin(2.0 * np.pi * t0 * 1.15)
+        gain = float(rng.uniform(0.62, 1.05)) * wave_mod
+        heavy = float(rng.uniform(0.72, 1.15))
 
-    return crisp_early_reflections(mix, mix=0.10)
+        shift_add(mix, steel_arrow_slash(0.09, span_ms=24.0, f_hi=6200.0, f_lo=3300.0, seed=200 + idx), t0, 0.28 * gain)
+        shift_add(mix, broadhead_impact(0.15, heavy=heavy, metallic=float(rng.uniform(0.40, 0.75)), seed=300 + idx), t0 + 0.022, 0.72 * gain)
+        if idx % 3 == 0:
+            shift_add(mix, trigger_cam_snap(0.08, decay_ms=8.0, band=(1500.0, 9600.0), click_hz=2700.0 + (idx % 5) * 220.0, seed=400 + idx), t0, 0.62 * gain)
+
+        t_cursor += float(rng.uniform(0.060, 0.082))
+        idx += 1
+
+    shift_add(mix, broadhead_impact(0.26, heavy=1.18, metallic=0.75, seed=999), 5.62, 0.92)
+    return tight_room_tail(mix, mix=0.13)
 
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
-    finish_and_save(os.path.join(OUT_DIR, "bow_autoshot.wav"), gen_bow_autoshot(), target_peak=0.84, drive=1.14)
-    finish_and_save(os.path.join(OUT_DIR, "bow_arcane.wav"),   gen_bow_arcane(),   target_peak=0.84, drive=1.12)
-    finish_and_save(os.path.join(OUT_DIR, "bow_multishot.wav"),gen_bow_multishot(),target_peak=0.86, drive=1.16)
-    finish_and_save(os.path.join(OUT_DIR, "bow_aimed.wav"),    gen_bow_aimed(),    target_peak=0.88, drive=1.22)
-    finish_and_save(os.path.join(OUT_DIR, "bow_volley.wav"),   gen_bow_volley(),   target_peak=0.82, drive=1.14)
-    finish_and_save(os.path.join(OUT_DIR, "bow_sniper.wav"),   gen_bow_sniper(),   target_peak=0.88, drive=1.24)
-    print("All 6 v2.0 clean cold-weapon bow spell sounds generated successfully.")
+    master_punch_and_save(os.path.join(OUT_DIR, "bow_autoshot.wav"),  gen_bow_autoshot(),  target_peak=0.95, drive=2.15, low_boost=1.00, hi_shelf=1.42)
+    master_punch_and_save(os.path.join(OUT_DIR, "bow_arcane.wav"),    gen_bow_arcane(),    target_peak=0.94, drive=2.05, low_boost=1.02, hi_shelf=1.45)
+    master_punch_and_save(os.path.join(OUT_DIR, "bow_multishot.wav"), gen_bow_multishot(), target_peak=0.95, drive=2.15, low_boost=0.96, hi_shelf=1.52)
+    master_punch_and_save(os.path.join(OUT_DIR, "bow_aimed.wav"),     gen_bow_aimed(),     target_peak=0.96, drive=2.25, low_boost=1.06, hi_shelf=1.40)
+    master_punch_and_save(os.path.join(OUT_DIR, "bow_volley.wav"),    gen_bow_volley(),    target_peak=0.92, drive=1.95, low_boost=1.00, hi_shelf=1.35)
+    master_punch_and_save(os.path.join(OUT_DIR, "bow_sniper.wav"),    gen_bow_sniper(),    target_peak=0.97, drive=2.35, low_boost=1.06, hi_shelf=1.48)
+    print("All 6 v3.0 high-impact warbow/crossbow spell sounds generated successfully.")
 
 
 if __name__ == "__main__":

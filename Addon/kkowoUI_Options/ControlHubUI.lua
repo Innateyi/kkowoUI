@@ -79,6 +79,9 @@ local RETIRED_OVERLAPS = {
     "VamoosesSlipstream_kkowo",
     "PrettyTooltip",
     "Scales",
+    "OpenMap",
+    "ForeverFishing",
+    "Polestar_Extras_Mei",
     "EllesmereUIDataBars",
     "EllesmereUIMythicTimer",
     "EllesmereUIQuickdraw",
@@ -173,6 +176,9 @@ local function CollectHealthReport()
         if F.IsAddOnLoaded(name) then
             local skip = (name == "PrettyTooltip" and not F.IsAddOnLoaded("kkowoUI_Tooltip"))
                 or (name == "Scales" and not (F.IsAddOnLoaded("Scales-kkowo") or F.IsAddOnLoaded("Scales_kkowo")))
+                or (name == "OpenMap" and not F.IsAddOnLoaded("OpenMap-kkowo"))
+                or (name == "ForeverFishing" and not F.IsAddOnLoaded("ForeverFishing-kkowo"))
+                or (name == "Polestar_Extras_Mei" and not F.IsAddOnLoaded("Polestar_Extras-kkowo"))
             if not skip then
                 loadedOverlaps[#loadedOverlaps + 1] = name
             end
@@ -474,6 +480,132 @@ function mod:BuildLauncherPage(W, parent, y, blank)
                 pcall(EUI.Hide, EUI)
             end
             F.RunSlashCommand("/kktest", "ui")
+        end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "labeledButton",
+        text = "副本进度与爆本",
+        buttonText = "打开",
+        width = 110,
+        tooltip = "查看 1 小时 5 次 / 24 小时 30 次爆本配额、跨角色团本进度与快捷重置（/kk inst）。",
+        onClick = function()
+            if F.InstanceTracker and type(F.InstanceTracker.TogglePanel) == "function" then
+                F.InstanceTracker.TogglePanel()
+            else
+                F.Print("副本进度与爆本计时模块尚未启用。")
+            end
+        end,
+    }, blank)
+    y = y - h
+
+    _, h = W:Spacer(parent, y, 8)
+    y = y - h
+    _, h = W:SectionHeader(parent, "无限服内置工具（EUI Forever）", y)
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "labeledButton",
+        text = "EUI 宏管理器",
+        buttonText = "打开",
+        width = 110,
+        tooltip = "启用并直达 EUI 无限服可视化宏编辑器（/euimacros）。",
+        onClick = function()
+            if InCombatLockdown and InCombatLockdown() then
+                F.Print("|cffe0a24b战斗中无法打开宏管理器，脱战后再试。|r")
+                return
+            end
+            if not F.IsAddOnLoaded("EllesmereUIForeverEssentials") then
+                F.Print("未启用 EllesmereUIForeverEssentials，请在插件列表勾选。")
+                return
+            end
+            local EUI = _G.EllesmereUI
+            local mm = EUI and EUI._MacroManager
+            if mm and type(mm.Cfg) == "function" then
+                local okC, cfg = pcall(mm.Cfg)
+                if okC and type(cfg) == "table" and cfg.enabled ~= true then
+                    cfg.enabled = true
+                end
+                if type(mm.Apply) == "function" then pcall(mm.Apply) end
+            elseif type(_G.EllesmereUIDB) == "table" then
+                if type(_G.EllesmereUIDB.macroManager) ~= "table" then _G.EllesmereUIDB.macroManager = {} end
+                _G.EllesmereUIDB.macroManager.enabled = true
+            end
+            if EUI and type(EUI.NavigateToElementSettings) == "function" then
+                pcall(EUI.NavigateToElementSettings, EUI, "EllesmereUIForeverEssentials", "Macros")
+            else
+                F.RunSlashCommand("/euimacros", "")
+            end
+        end,
+    }, {
+        type = "labeledButton",
+        text = "EUI 仇恨监视器",
+        buttonText = "打开设置",
+        width = 110,
+        tooltip = "直达 EUI 无限服内置仇恨条配置与实时预览页。",
+        onClick = function()
+            if InCombatLockdown and InCombatLockdown() then
+                F.Print("|cffe0a24b战斗中无法打开设置，脱战后再试。|r")
+                return
+            end
+            if not F.IsAddOnLoaded("EllesmereUIForeverEssentials") then
+                F.Print("未启用 EllesmereUIForeverEssentials，请在插件列表勾选。")
+                return
+            end
+            local EUI = _G.EllesmereUI
+            if EUI and type(EUI.NavigateToElementSettings) == "function" then
+                pcall(EUI.NavigateToElementSettings, EUI, "EllesmereUIForeverEssentials", "Threat")
+            end
+        end,
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "自动升技能等级",
+        tooltip = "EUI Uprank：学到高等级技能后自动替换动作条与宠物栏上的低级技能。",
+        disabled = function() return not F.IsAddOnLoaded("EllesmereUIForeverEssentials") end,
+        getValue = function()
+            local EUI = _G.EllesmereUI
+            local up = EUI and EUI._SpellUprank
+            if up and type(up.Get) == "function" then
+                local ok, v = pcall(up.Get, "enabled")
+                if ok and not F.IsSecret(v) then return v == true end
+            end
+            local edb = _G.EllesmereUIDB
+            return type(edb) == "table" and type(edb.spellUprank) == "table" and edb.spellUprank.enabled == true
+        end,
+        setValue = function(v)
+            local on = v == true
+            local EUI = _G.EllesmereUI
+            local up = EUI and EUI._SpellUprank
+            if up and type(up.Cfg) == "function" then
+                local ok, cfg = pcall(up.Cfg)
+                if ok and type(cfg) == "table" then cfg.enabled = on end
+                if type(up.Apply) == "function" then pcall(up.Apply) end
+            elseif type(_G.EllesmereUIDB) == "table" then
+                if type(_G.EllesmereUIDB.spellUprank) ~= "table" then _G.EllesmereUIDB.spellUprank = {} end
+                _G.EllesmereUIDB.spellUprank.enabled = on
+            end
+        end,
+    }, {
+        type = "toggle",
+        text = "空格数字键对话",
+        tooltip = "EUI DialogKeys：与 NPC 交互时按空格接交任务、按 1-9 选择对话与奖励。",
+        disabled = function() return not F.IsAddOnLoaded("EllesmereUIQoL") end,
+        getValue = function()
+            local edb = _G.EllesmereUIDB
+            return type(edb) == "table" and edb.dialogKeys == true
+        end,
+        setValue = function(v)
+            local edb = _G.EllesmereUIDB
+            if type(edb) ~= "table" then return end
+            edb.dialogKeys = v == true
+            local EUI = _G.EllesmereUI
+            if EUI and type(EUI._applyDialogKeys) == "function" then
+                pcall(EUI._applyDialogKeys)
+            end
         end,
     })
     y = y - h

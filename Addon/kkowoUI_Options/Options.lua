@@ -332,7 +332,7 @@ UI.SLIM_GROUPS = {
     },
     {
         title = "保留核心插件",
-        items = "kkowoUI 9 目录、EUI 核心、北极星指南、任务助手、无限副本手册、装备评分、首领警报、拍卖助手、站位警报、报错口袋、ForeverFishing（独立可选）",
+        items = "kkowoUI 9 目录、EUI 核心、北极星指南、任务助手、无限副本手册、装备评分(Scales-kkowo)、首领警报、拍卖助手、站位警报、报错口袋、OpenMap-kkowo、ForeverFishing-kkowo（独立可选）",
     },
 }
 
@@ -628,6 +628,12 @@ function UI.HandleSlash(msg)
             if wp and wp.DumpDiagnostics then wp:DumpDiagnostics() end
         elseif wp and wp.TogglePreview then
             wp:TogglePreview()
+        end
+    elseif cmd == "inst" or cmd == "cd" then
+        if F.InstanceTracker and type(F.InstanceTracker.TogglePanel) == "function" then
+            F.InstanceTracker.TogglePanel()
+        else
+            F.Print("副本进度与爆本计时模块尚未启用。")
         end
     elseif cmd == "keys" or cmd == "keybind" then
         local kb = F.EnsureKeybindBoardLoaded and F.EnsureKeybindBoardLoaded() or F.Modules.Get("keybindBoard")

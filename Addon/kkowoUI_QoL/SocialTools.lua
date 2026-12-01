@@ -7,19 +7,20 @@
 local _G = _G
 local F = _G.kkowoUI
 if not F then return end
-local ipairs, pairs, pcall, type = ipairs, pairs, pcall, type
+local ipairs, pairs, pcall, tostring, type = ipairs, pairs, pcall, tostring, type
 local table_sort = table.sort
 local CreateFrame = CreateFrame
 
 local mod = F.RegisterModule("socialTools", {
     title = "社交与邮件工具",
-    desc = "右键玩家增加复制名字与公会邀请，寄信页右侧列出小号联系人。",
+    desc = "右键玩家增加复制名字与公会邀请，收件箱一键安全收取，寄信页列出小号联系人。",
     group = "social",
     order = 20,
     defaults = {
         enabled = true,
         contextMenu = true,
         mailContacts = true,
+        mailInboxTools = true,
         alts = {},
         favorites = {},
         v2CleanedLegacyFavs = false,
@@ -75,6 +76,326 @@ local copyBoxFrame = nil
 local mailDrawer = nil
 local mailRows = {}
 local menuHooked = false
+
+-- ---------------------------------------------------------------------------
+-- 收件箱一键安全收取（F2：全部 / 只收金币 / 只收拍卖；自动跳过 COD 与包满停手）
+-- ---------------------------------------------------------------------------
+local inboxBar = nil
+local inboxBarHooked = false
+local inboxBusy = false
+local inboxMode = nil
+local inboxGen = 0
+local inboxTaken = 0
+local inboxLastKey = nil
+local inboxSameCount = 0
+local inboxStatusFS = nil
+local inboxBtns = {}
+
+local function GetFreeGeneralBagSlots()
+    local C = _G.C_Container
+    if not (C and type(C.GetContainerNumFreeSlots) == "function") then
+        return 1
+    end
+    local total = 0
+    for bag = 0, 4 do
+        local ok, free, bagType = pcall(C.GetContainerNumFreeSlots, bag)
+        if ok then
+            local f = F.PlainNumber(free, 0) or 0
+            local bt = F.PlainNumber(bagType, 0) or 0
+            if bt == 0 and f > 0 then
+                total = total + f
+            end
+        end
+    end
+    return total
+end
+
+local function IsAuctionHouseMail(index, sender)
+    if type(_G.GetInboxInvoiceInfo) == "function" then
+        local ok, invoiceType = pcall(_G.GetInboxInvoiceInfo, index)
+        if ok then
+            local inv = F.PlainString(invoiceType, nil)
+            if inv and inv ~= "" then
+                return true
+            end
+        end
+    end
+    local cleanSender = F.PlainString(sender, nil)
+    if cleanSender and cleanSender ~= "" then
+        if cleanSender:find("拍卖行", 1, true) or cleanSender:find("Auction House", 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function UpdateInboxBarStatus(text)
+    if inboxStatusFS then
+        inboxStatusFS:SetText(text or "自动跳过付费邮件")
+    end
+    for _, b in ipairs(inboxBtns) do
+        if b and b._label then
+            if inboxBusy and b._mode == inboxMode then
+                b._label:SetText("停止")
+            else
+                b._label:SetText(b._origText)
+            end
+        end
+    end
+end
+
+local function StopInboxTake(reason)
+    local wasBusy = inboxBusy
+    inboxBusy = false
+    inboxMode = nil
+    inboxGen = inboxGen + 1
+    inboxLastKey = nil
+    inboxSameCount = 0
+    UpdateInboxBarStatus(reason or "自动跳过付费邮件")
+    if wasBusy and reason and reason ~= "" then
+        F.Print(reason)
+    end
+end
+
+local function FindNextTakeableMail(mode)
+    if type(_G.GetInboxNumItems) ~= "function" or type(_G.GetInboxHeaderInfo) ~= "function" then
+        return nil, nil, 0, false
+    end
+    local okN, rawNum = pcall(_G.GetInboxNumItems)
+    local num = okN and (F.PlainNumber(rawNum, 0) or 0) or 0
+    if num <= 0 then
+        return nil, nil, 0, false
+    end
+    local skippedCOD = 0
+    local blockedByBag = false
+    local freeSlots = nil
+
+    for i = 1, num do
+        local okH, _, _, sender, _, money, cod, _, hasItem = pcall(_G.GetInboxHeaderInfo, i)
+        if okH then
+            local codAmt = F.PlainNumber(cod, 0) or 0
+            local moneyAmt = F.PlainNumber(money, 0) or 0
+            local itemCnt = F.PlainNumber(hasItem, 0) or 0
+            if codAmt > 0 then
+                skippedCOD = skippedCOD + 1
+            elseif mode ~= "ah" or IsAuctionHouseMail(i, sender) then
+                if moneyAmt > 0 then
+                    return i, "money", skippedCOD, blockedByBag
+                elseif mode ~= "gold" and itemCnt > 0 then
+                    if freeSlots == nil then
+                        freeSlots = GetFreeGeneralBagSlots()
+                    end
+                    if freeSlots > 0 then
+                        return i, "item", skippedCOD, blockedByBag
+                    else
+                        blockedByBag = true
+                    end
+                end
+            end
+        end
+    end
+    return nil, nil, skippedCOD, blockedByBag
+end
+
+local function TakeMailItemSafely(index)
+    if type(_G.AutoLootMailItem) == "function" then
+        local ok = pcall(_G.AutoLootMailItem, index)
+        if ok then return true end
+    end
+    if type(_G.TakeInboxItem) == "function" then
+        local maxAtt = _G.ATTACHMENTS_MAX_RECEIVE or 12
+        for att = 1, maxAtt do
+            local has = true
+            if type(_G.GetInboxItem) == "function" then
+                local okI, itemName = pcall(_G.GetInboxItem, index, att)
+                has = okI and F.PlainString(itemName, nil) ~= nil
+            end
+            if has then
+                pcall(_G.TakeInboxItem, index, att)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local StepInboxTake
+StepInboxTake = function(gen)
+    if not inboxBusy or gen ~= inboxGen then return end
+    if not mod._active then
+        StopInboxTake(nil)
+        return
+    end
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        StopInboxTake("进入战斗，已暂停收件箱一键收取。")
+        return
+    end
+    if _G.MailFrame and _G.MailFrame.IsShown and not _G.MailFrame:IsShown() then
+        StopInboxTake(nil)
+        return
+    end
+
+    local idx, action, skippedCOD, blockedByBag = FindNextTakeableMail(inboxMode)
+    if not idx then
+        local summary
+        if inboxTaken > 0 then
+            summary = "邮件收取完成（处理 " .. tostring(inboxTaken) .. " 次）"
+        else
+            summary = "没有可安全收取的邮件"
+        end
+        if skippedCOD > 0 then
+            summary = summary .. "，已安全跳过 " .. tostring(skippedCOD) .. " 封付费邮件(COD)"
+        end
+        if blockedByBag then
+            summary = summary .. "，背包已满已跳过附件"
+        end
+        StopInboxTake(summary .. "。")
+        return
+    end
+
+    local key = tostring(idx) .. ":" .. tostring(action)
+    if key == inboxLastKey then
+        inboxSameCount = inboxSameCount + 1
+        if inboxSameCount > 3 then
+            StopInboxTake("邮件收取受阻（可能唯一物品已拥有或网络延迟），已安全停止。")
+            return
+        end
+    else
+        inboxLastKey = key
+        inboxSameCount = 1
+    end
+
+    if action == "money" then
+        if type(_G.TakeInboxMoney) == "function" then
+            pcall(_G.TakeInboxMoney, idx)
+            inboxTaken = inboxTaken + 1
+        end
+    elseif action == "item" then
+        if TakeMailItemSafely(idx) then
+            inboxTaken = inboxTaken + 1
+        end
+    end
+
+    UpdateInboxBarStatus("收取中…已处理 " .. tostring(inboxTaken))
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0.28, function()
+            StepInboxTake(gen)
+        end)
+    end
+end
+
+local function StartInboxTake(mode)
+    if not (mod._active and mod:GetDB().mailInboxTools ~= false) then return false end
+    if inboxBusy then
+        StopInboxTake("已手动停止收取邮件。")
+        return false
+    end
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("战斗中无法自动收取邮件。")
+        return false
+    end
+    inboxBusy = true
+    inboxMode = mode or "all"
+    inboxGen = inboxGen + 1
+    inboxTaken = 0
+    inboxLastKey = nil
+    inboxSameCount = 0
+    UpdateInboxBarStatus("开始收取…")
+    StepInboxTake(inboxGen)
+    return true
+end
+
+mod.StartInboxTake = StartInboxTake
+mod.StopInboxTake = StopInboxTake
+mod.FindNextTakeableMail = FindNextTakeableMail
+mod.IsInboxBusy = function() return inboxBusy end
+
+local function RefreshInboxBar()
+    if not inboxBar then return end
+    local db = mod:GetDB()
+    local show = mod._active and db.mailInboxTools ~= false
+        and _G.MailFrame and _G.MailFrame:IsShown()
+        and (not _G.SendMailFrame or not _G.SendMailFrame:IsShown())
+    if show then
+        inboxBar:Show()
+    else
+        inboxBar:Hide()
+    end
+end
+
+local function EnsureInboxBar()
+    if not _G.MailFrame then return end
+    if not inboxBar then
+        inboxBar = CreateFrame("Frame", "kkowoUI_MailInboxBar", _G.MailFrame)
+        inboxBar:SetSize(336, 34)
+        inboxBar:SetPoint("TOPLEFT", _G.MailFrame, "BOTTOMLEFT", 0, -4)
+        F.Theme.StylePanel(inboxBar, 0.92, 0.85)
+
+        local defs = {
+            { mode = "all",  text = "全部收取", tip = "一键收取所有金币与附件，严格跳过付费取信(COD)并在包满时停手。" },
+            { mode = "gold", text = "只收金币", tip = "仅收取邮件中的金币，不取物品附件，自动跳过 COD。" },
+            { mode = "ah",   text = "只收拍卖", tip = "仅收取拍卖行退回/售出/购得邮件，自动跳过 COD。" },
+        }
+        local x = 8
+        for i, d in ipairs(defs) do
+            local b = CreateFrame("Button", nil, inboxBar)
+            b:SetSize(72, 22)
+            b:SetPoint("LEFT", inboxBar, "LEFT", x, 0)
+            F.Theme.StyleButton(b, 11)
+            local lbl = b:CreateFontString(nil, "OVERLAY")
+            F.Theme.ApplyFont(lbl, 11, "", 0.95, 0.96, 0.98, 1)
+            lbl:SetPoint("CENTER", 0, 0)
+            lbl:SetText(d.text)
+            b._label = lbl
+            b._origText = d.text
+            b._mode = d.mode
+            b:SetScript("OnClick", function(self)
+                StartInboxTake(self._mode)
+            end)
+            b:SetScript("OnEnter", function(self)
+                if _G.GameTooltip then
+                    _G.GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+                    _G.GameTooltip:AddLine(d.text, 1, 1, 1)
+                    _G.GameTooltip:AddLine(d.tip, 0.72, 0.84, 0.78, true)
+                    _G.GameTooltip:AddLine("收取中再次点击任意按钮可立即停止。", 0.65, 0.70, 0.78)
+                    _G.GameTooltip:Show()
+                end
+            end)
+            b:SetScript("OnLeave", function()
+                if _G.GameTooltip then _G.GameTooltip:Hide() end
+            end)
+            inboxBtns[i] = b
+            x = x + 76
+        end
+
+        inboxStatusFS = inboxBar:CreateFontString(nil, "OVERLAY")
+        F.Theme.ApplyFont(inboxStatusFS, 10, "", 0.66, 0.74, 0.80, 1)
+        inboxStatusFS:SetPoint("LEFT", inboxBar, "LEFT", x + 2, 0)
+        inboxStatusFS:SetPoint("RIGHT", inboxBar, "RIGHT", -8, 0)
+        inboxStatusFS:SetJustifyH("RIGHT")
+        inboxStatusFS:SetWordWrap(false)
+        inboxStatusFS:SetText("自动跳过付费邮件")
+        inboxBar:Hide()
+    end
+
+    if not inboxBarHooked then
+        inboxBarHooked = true
+        if _G.InboxFrame and _G.InboxFrame.HookScript then
+            _G.InboxFrame:HookScript("OnShow", RefreshInboxBar)
+            _G.InboxFrame:HookScript("OnHide", RefreshInboxBar)
+        end
+        if _G.SendMailFrame and _G.SendMailFrame.HookScript then
+            _G.SendMailFrame:HookScript("OnShow", RefreshInboxBar)
+            _G.SendMailFrame:HookScript("OnHide", RefreshInboxBar)
+        end
+        if _G.MailFrame.HookScript then
+            _G.MailFrame:HookScript("OnHide", function()
+                StopInboxTake(nil)
+                if inboxBar then inboxBar:Hide() end
+            end)
+        end
+    end
+end
 
 local function ShowCopyDialog(text)
     if not copyBoxFrame then
@@ -422,14 +743,35 @@ function mod:OnEnable()
     RecordCurrentAlt()
     HookContextMenus()
     EnsureMailDrawer()
+    EnsureInboxBar()
     self:RegisterEvent("PLAYER_ENTERING_WORLD", RecordCurrentAlt)
     self:RegisterEvent("MAIL_SHOW", function()
         EnsureMailDrawer()
+        EnsureInboxBar()
         RefreshMailDrawer()
+        RefreshInboxBar()
+    end)
+    self:RegisterEvent("MAIL_CLOSED", function()
+        StopInboxTake(nil)
+        if inboxBar then inboxBar:Hide() end
+    end)
+    self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+        if inboxBusy then
+            StopInboxTake("进入战斗，已暂停收件箱一键收取。")
+        end
+    end)
+    self:RegisterEvent("UI_ERROR_MESSAGE", function(_, _, _, msg)
+        if not inboxBusy then return end
+        local cleanMsg = F.PlainString(msg, nil)
+        if cleanMsg and (cleanMsg == _G.ERR_INV_FULL or cleanMsg == _G.ERR_ITEM_MAX_COUNT) then
+            StopInboxTake("背包已满或唯一物品达上限，已安全停止收取。")
+        end
     end)
 end
 
 function mod:OnDisable()
+    StopInboxTake(nil)
+    if inboxBar then inboxBar:Hide() end
     if mailDrawer then mailDrawer:Hide() end
     if copyBoxFrame then copyBoxFrame:Hide() end
 end
@@ -448,11 +790,24 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
+        text = "收件箱一键收",
+        tooltip = "在邮箱底部提供全部收取 / 只收金币 / 只收拍卖，自动跳过付费邮件(COD)与包满停手。",
+        getValue = function() return db.mailInboxTools ~= false end,
+        setValue = function(v)
+            db.mailInboxTools = v == true
+            if not v then StopInboxTake(nil) end
+            RefreshInboxBar()
+        end,
+    }, {
+        type = "toggle",
         text = "寄信联系人",
         tooltip = "寄信时在右侧列出同服小号与常用收件人，左键填入右键移除。",
         getValue = function() return db.mailContacts ~= false end,
         setValue = function(v) db.mailContacts = v == true; RefreshMailDrawer() end,
-    }, {
+    })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
         type = "button",
         text = "清空联系人",
         noCapture = true,
@@ -462,7 +817,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             RefreshMailDrawer()
             F.Print("已清空快捷收件人中的常用收藏列表。")
         end,
-    })
+    }, blank)
     y = y - h
     return y
 end
