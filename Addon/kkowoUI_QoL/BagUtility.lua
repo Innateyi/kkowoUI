@@ -1589,7 +1589,7 @@ local function PositionEmptyLootToast(f, feedAnchor, getOpt)
     end
     local kToast = _G.kkowoUI_LootToast
     if kToast then
-        f:SetPoint("BOTTOMLEFT", kToast, "BOTTOMLEFT", 0, 0)
+        f:SetPoint("TOPLEFT", kToast, "TOPLEFT", 0, 0)
         return
     end
     local euiDB = _G.EllesmereUIDB
@@ -1763,11 +1763,44 @@ local function ScheduleEmptyToastReposition()
     end)
 end
 
+-- 空包裹优先并入 kkowoUI「拾取微播报」抽屉队列：与普通拾取条目同款右侧滑入、
+-- 按序堆叠、到点滑出；只有播报模块关闭或让位 EUI 拾取信息时，才回退到独立浮框。
+-- （旧实现把独立浮框钉在容器 BOTTOMLEFT，永远停在列表最下方，也不参与堆叠位移。）
+local function PushEmptyLootIntoFeed()
+    local modules = F.Modules
+    local lt = modules and modules.Get and modules.Get("lootToast")
+    if not (lt and type(lt.PushCustomToast) == "function") then return false end
+    local okPush, pushed = pcall(lt.PushCustomToast, lt, {
+        key = "emptyLoot",
+        icon = EMPTY_LOOT_ICON,
+        title = "空包裹",
+        amount = 1,
+        r = 0.62, g = 0.66, b = 0.74,
+        tr = 0.84, tg = 0.86, tb = 0.89,
+        rr = 0.72, rg = 0.76, rb = 0.84,
+        formatRight = function(n) return n > 1 and ("x" .. n) or "" end,
+    })
+    return (okPush and pushed == true) and true or false
+end
+
+local function HideEmptyLootToastFrame()
+    if not emptyToastFrame then return end
+    emptyToastFrame.show:Stop()
+    emptyToastFrame.fade:Stop()
+    emptyToastFrame:Hide()
+    emptyToastCount = 0
+end
+
 local function ShowEmptyLootToast()
     if not (mod._active and mod:GetDB().showEmptyLoot ~= false) then return end
     local now = _G.GetTime()
     if (now - lastEmptyToastTime) < 0.25 then return end
     lastEmptyToastTime = now
+
+    if PushEmptyLootIntoFeed() then
+        HideEmptyLootToastFrame()
+        return
+    end
 
     local f = EnsureEmptyLootToast()
     local feedAnchor, getOpt = GetEUILootFeedContext()
@@ -1795,6 +1828,7 @@ local function ShowEmptyLootToast()
         end
     end
 end
+mod.ShowEmptyLootToast = ShowEmptyLootToast
 
 local function NotifyEmptyLootOnce()
     if notifiedEmptyThisOpen then return end

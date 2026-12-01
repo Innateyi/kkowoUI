@@ -3846,6 +3846,92 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-53：触发特效飘字不再出方块', test_53_proc_float_text_without_tofu_glyph)
 
+    # 54. 「空包裹」必须并入「拾取微播报」抽屉队列：同款滑入、同款堆叠、同款滑出，
+    #     而不是另建固定浮框钉在列表最下方（旧实现 BOTTOMLEFT 死钉容器底边）。
+    def test_54_empty_loot_joins_toast_drawer():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''(function()
+            local lt = kkowoUI.Modules.Get("lootToast")
+            local bu = kkowoUI.Modules.Get("bagUtility")
+            lt._active = true
+            bu._active = true
+            lt:GetDB().euiConflictMode = "takeover"
+            lt:GetDB().growUp = false
+            bu:GetDB().showEmptyLoot = true
+            EllesmereUIDB = EllesmereUIDB or {}
+            EllesmereUIDB.lootFeed = { enabled = false }
+            bu.ShowEmptyLootToast()
+            local container = _G.kkowoUI_LootToast
+            local row
+            for _, ch in ipairs({ container:GetChildren() }) do
+                if ch._key == "emptyLoot" then row = ch end
+            end
+            local legacy = _G.kkowoUI_EmptyLootToast
+            local out = {
+                hasRow = row ~= nil,
+                inContainer = (row ~= nil and row:GetParent() == container) or false,
+                shown = (row ~= nil and row:IsShown()) or false,
+                title = (row ~= nil and row._name:GetText()) or "",
+                alpha = (row ~= nil and row:GetAlpha()) or -1,
+                animPlaying = (row ~= nil and row._animIn:IsPlaying()) or false,
+                slotPt = (row ~= nil and row._slotPt) or "",
+                slotY = (row ~= nil and row._slotY) or 999,
+                legacyShown = (legacy ~= nil and legacy:IsShown()) or false,
+                amountBefore = (row ~= nil and row._amount) or 0,
+            }
+            -- 短时间连开两个空包裹：必须原地合并成 x2，不能另起一张浮框
+            lt:PushCustomToast({
+                key = "emptyLoot", icon = 133784, title = "空包裹", amount = 1,
+                r = 0.62, g = 0.66, b = 0.74,
+                formatRight = function(n) return n > 1 and ("x" .. n) or "" end,
+            })
+            out.amountAfter = (row ~= nil and row._amount) or 0
+            out.rightText = (row ~= nil and row._right:GetText()) or ""
+            return out
+        end)()''')
+        assert res['hasRow'] is True, f'空包裹没有进入拾取抽屉队列（仍走独立浮框）: {res}'
+        assert res['inContainer'] is True, f'空包裹行不在拾取播报容器内: {res}'
+        assert res['shown'] is True and float(res['alpha']) == 0, f'空包裹行未按零闪烁入场（先 Alpha=0 再滑入）: {res}'
+        assert res['animPlaying'] is True, f'空包裹行没有播放右侧滑入动画: {res}'
+        assert str(res['title']) == '空包裹', f'空包裹行标题异常: {res["title"]!r}'
+        assert str(res['slotPt']) == 'TOPLEFT', f'空包裹行未按抽屉堆叠点排布: {res}'
+        assert res['legacyShown'] is False, f'空包裹仍弹出独立浮框钉在列表底部: {res}'
+        assert res['amountBefore'] == 1, f'空包裹行初始数量异常: {res}'
+        assert res['amountAfter'] == 2 and str(res['rightText']) == 'x2', f'连续空包裹未原地合并: {res}'
+        # 错峰窗口过后再进一条普通拾取：空包裹行必须仍留在同一容器同一套堆叠里
+        mock.StepTime(0.2, 2)
+        res2 = lua.eval(r'''(function()
+            local lt = kkowoUI.Modules.Get("lootToast")
+            lt:PushCustomToast({
+                key = "item:999", icon = 134400, title = "麻布", amount = 1,
+                r = 0.9, g = 0.9, b = 0.9,
+                formatRight = function(n) return "x" .. n end,
+            })
+            local container = _G.kkowoUI_LootToast
+            local row, siblings = nil, 0
+            for _, ch in ipairs({ container:GetChildren() }) do
+                if ch:IsShown() then
+                    siblings = siblings + 1
+                    if ch._key == "emptyLoot" then row = ch end
+                end
+            end
+            return {
+                rowStillThere = (row ~= nil and row:GetParent() == container) or false,
+                slotStill = (row ~= nil and row._slotPt) or "",
+                siblings = siblings,
+            }
+        end)()''')
+        assert res2['rowStillThere'] is True and str(res2['slotStill']) == 'TOPLEFT', f'新拾取进场后空包裹行被挤掉: {res2}'
+        assert res2['siblings'] >= 2, f'空包裹未与普通拾取共同堆叠: {res2}'
+        src = (ADDON_BASE / 'kkowoUI_QoL' / 'BagUtility.lua').read_text(encoding='utf-8')
+        assert 'PushEmptyLootIntoFeed' in src and 'PushCustomToast' in src, 'BagUtility 未接入拾取播报抽屉队列'
+        assert 'SetPoint("BOTTOMLEFT", kToast, "BOTTOMLEFT", 0, 0)' not in src, '空包裹仍在死钉容器底边'
+        lt_src = (ADDON_BASE / 'kkowoUI_QoL' / 'LootToast.lua').read_text(encoding='utf-8')
+        assert 'function mod:PushCustomToast' in lt_src, 'LootToast 未提供对外播报入口'
+        return '空包裹并入拾取抽屉：TOPLEFT 堆叠、Alpha=0 滑入、同键合并 x2、独立浮框不再出现'
+
+    check('审计回归-54：空包裹跟随拾取抽屉滑入滑出', test_54_empty_loot_joins_toast_drawer)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

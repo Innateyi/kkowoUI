@@ -672,6 +672,16 @@ local function PushToast(spec)
     end
 end
 
+-- 对外播报入口：让其它模块（「空包裹」等）复用同一套抽屉队列，享受同款右侧滑入、
+-- 按序堆叠与到点滑出，而不是另建固定浮框钉在列表底部。返回 true 表示已进入队列。
+function mod:PushCustomToast(spec)
+    if type(spec) ~= "table" then return false end
+    if not self._active then return false end
+    if ShouldYieldToEUILootFeed() then return false end
+    PushToast(spec)
+    return true
+end
+
 function mod:OnChatLoot(_, text)
     if ShouldYieldToEUILootFeed() then return end
     local db = self:GetDB()
