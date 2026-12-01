@@ -2070,6 +2070,49 @@ def run_all():
 
     check('审计回归-26：超距目标脱离与超距宠物解散不复活（ESC 关不掉根因）', test_26_out_of_range_target_clear_no_zombie)
 
+    # 26b. CheckInteractDistance 在 Forever 战斗中受保护：超距轮询必须跳过它，
+    #      否则客户端每次轮询都发 ADDON_ACTION_BLOCKED（BugSack「尝试调用保护功能 UNKNOWN()」），
+    #      pcall 只吞 Lua 错误、吞不掉这个事件。
+    def test_26b_range_fallback_skips_protected_in_combat():
+        lua, mock, _ = boot_full()
+        mock.SetUnit('target', lua.table_from({
+            'exists': True, 'name': '暴风城旅店老板', 'guid': 'Creature-0-1-0-1-6740-1',
+            'hp': 5000, 'hpMax': 5000, 'canAttack': False, 'isFriend': True,
+        }))
+        # 让链路走到最后的 CheckInteractDistance 兜底：无 UnitInRange / 无法术探测结果
+        lua.execute(r'''
+            _G.__T26B_ORIG_CID = _G.CheckInteractDistance
+            _G.__T26B_CID_OOC = 0
+            _G.__T26B_CID_BLOCKED = 0
+            _G.CheckInteractDistance = function()
+                if _G.InCombatLockdown and _G.InCombatLockdown() then
+                    _G.__T26B_CID_BLOCKED = _G.__T26B_CID_BLOCKED + 1
+                    return nil
+                end
+                _G.__T26B_CID_OOC = _G.__T26B_CID_OOC + 1
+                return false
+            end
+        ''')
+        mock.FireEvent('PLAYER_TARGET_CHANGED')
+        mock.AdvanceTime(0.30)
+        lua.execute('kkowoUI._CoreHUD.UpdateRangeFade()')
+        ooc = dict(lua.eval('{ calls = __T26B_CID_OOC, blocked = __T26B_CID_BLOCKED }'))
+        mock.SetInCombat(True)
+        lua.execute('kkowoUI._CoreHUD.UpdateRangeFade()')
+        mock.AdvanceTime(1.00)  # 0.2s 轮询若干拍
+        combat = dict(lua.eval('{ calls = __T26B_CID_OOC, blocked = __T26B_CID_BLOCKED }'))
+        mock.SetInCombat(False)
+        lua.execute('_G.CheckInteractDistance = _G.__T26B_ORIG_CID')
+
+        assert ooc['calls'] >= 1, f'脱战时超距兜底未生效（应用 CheckInteractDistance）: {ooc}'
+        assert combat['blocked'] == 0, \
+            f'战斗中仍调用了受保护的 CheckInteractDistance（ADDON_ACTION_BLOCKED 根因）: {combat}'
+        assert combat['calls'] == ooc['calls'], \
+            f'战斗中 CheckInteractDistance 调用次数不应增加: 脱战 {ooc["calls"]} -> 战斗 {combat["calls"]}'
+        return f'超距兜底脱战调用 {ooc["calls"]} 次保留、战斗中 0 次受保护调用'
+
+    check('审计回归-26b：超距兜底在战斗中跳过受保护的 CheckInteractDistance', test_26b_range_fallback_skips_protected_in_combat)
+
     # 27. Reproducing regression suite for ALL bugs found & fixed in this full Code Review
     def test_27_full_code_review_bug_regressions():
         lua, mock, _ = boot_full()

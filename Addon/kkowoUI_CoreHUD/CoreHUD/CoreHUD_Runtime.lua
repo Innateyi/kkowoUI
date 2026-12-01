@@ -1530,7 +1530,10 @@ local function IsUnitOutOfRangeSafe(unit)
             end
         end
     end
-    if _G.CheckInteractDistance then
+    -- CheckInteractDistance 在 Forever 战斗中受保护（BigWigs Proximity 同样用
+    -- InCombatLockdown 关掉它）：战斗中跳过，退化为“在范围内”，不触发拦截事件。
+    local inCombat = InCombatLockdown and InCombatLockdown()
+    if _G.CheckInteractDistance and not inCombat then
         local okC, near = pcall(_G.CheckInteractDistance, unit, 4)
         if okC and not F.IsSecret(near) and type(near) == "boolean" then
             return near == false
