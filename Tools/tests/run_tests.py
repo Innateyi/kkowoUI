@@ -270,6 +270,57 @@ def run_all():
 
     check('全模块生命周期开关测试', t_lifecycle)
 
+    # 7. Phase 2 QoL modules: ChannelBar, InstanceTracker DataTexts, TransportGuide, WorldNames, NodeReminder, MarkBar, MacroAndSocial, NameplateAndPerf
+    def t_phase2_qol():
+        F = lua.globals().kkowoUI
+        DUI = lua.globals().DaylightUI
+        # ChannelBar: 9 buttons + Mover + active channel detection
+        cb_fr = lua.globals().kkowoUI_ChannelBar
+        assert cb_fr is not None and cb_fr.IsShown(cb_fr), 'ChannelBar 未创建或未显示'
+        assert DUI._Mock.Movers['plugin.kkowoUI.ChannelBar'] is not None, 'ChannelBar 未注册 DaylightUI Mover'
+        cb_mod = F.Modules.Get('channelBar')
+        assert cb_mod.SetWorldChannelName(cb_mod, '大脚世界频道') is True
+        assert cb_mod.SetWorldChannelName(cb_mod, '12345') is False
+
+        # InstanceTracker: instances & xprate DataTexts registered
+        dts = DUI._Mock.DataTexts
+        inst_dt = dts['kkowoUI:instances']
+        xp_dt = dts['kkowoUI:xprate']
+        assert inst_dt is not None, '未注册 instances DataText'
+        assert xp_dt is not None, '未注册 xprate DataText'
+        inst_txt = inst_dt.text()
+        xp_txt = xp_dt.text()
+        assert '爆本' in str(inst_txt), f'instances DataText 文本异常: {inst_txt}'
+        assert ('经验' in str(xp_txt)) or ('满级' in str(xp_txt)), f'xprate DataText 文本异常: {xp_txt}'
+        mock.RunSlash('/kk', 'inst')
+        assert lua.globals().kkowoUI_InstanceTrackerFrame.IsShown(lua.globals().kkowoUI_InstanceTrackerFrame), '/kk inst 未打开面板'
+        mock.RunSlash('/kk', 'inst')
+
+        # TransportGuide: 15 zones + unit tooltip API callback
+        tg_mod = F.Modules.Get('transportGuide')
+        assert len(list(tg_mod.ROUTES.keys())) >= 15, 'TransportGuide 航线区域不足 15 个'
+        assert len(list(DUI._Mock.TooltipLines.unit.values())) >= 1, 'TransportGuide 未接入 me.AddTooltipLines("unit")'
+
+        # WorldNames & NodeReminder
+        wn_mod = F.Modules.Get('worldNames')
+        assert wn_mod.Translate("Portal to Grom'gol") == '传送门：格罗姆高', 'WorldNames 翻译失败'
+        assert wn_mod.Translate('已汉化传送门') is None, 'WorldNames 不应改动中文名'
+        nr_mod = F.Modules.Get('nodeReminder')
+        assert nr_mod.ClassifyName('宁神花') == 'herbs' and nr_mod.ClassifyName('富瑟银矿') == 'ore', 'NodeReminder 分类失败'
+
+        # MarkBar: SecureActionButtonTemplate & Mover
+        mb_fr = lua.globals().kkowoUI_MarkBar
+        assert mb_fr is not None and DUI._Mock.Movers['plugin.kkowoUI.MarkBar'] is not None, 'MarkBar 未注册 Mover'
+
+        # NameplateAndPerf slash commands
+        mock.RunSlash('/kk', 'friendly keep')
+        mock.RunSlash('/kk', 'friendly city')
+        mock.RunSlash('/kk', 'perf')
+        mock.RunSlash('/kk', 'perf')
+        return 'ChannelBar / DataTexts(instances+xprate) / TransportGuide / WorldNames / NodeReminder / MarkBar / NameplateAndPerf 全部通过'
+
+    check('Phase 2 独占 QoL 与精简频道条功能验证', t_phase2_qol)
+
     print(f'\n汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 

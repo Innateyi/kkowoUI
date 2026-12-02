@@ -18,3 +18,15 @@ Core\AnimKit.lua
 Core\Plugin.lua
 Core\LiveRecorder.lua
 Modules\TestHarness.lua
+QoL\Data\NodeReminderData.lua
+QoL\ChannelBar.lua
+QoL\WaypointBridge.lua
+QoL\GroundPin.lua
+QoL\NodeReminder.lua
+QoL\TransportGuide.lua
+QoL\WorldNames.lua
+QoL\InstanceTracker.lua
+QoL\MarkBar.lua
+QoL\NameplateAndPerf.lua
+QoL\MacroAndSocial.lua
+QoL\PolishAndAudio.lua

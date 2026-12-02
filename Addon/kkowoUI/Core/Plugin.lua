@@ -515,6 +515,10 @@ local function PrintHelp()
     _G.print("  /kk status           — 查看版本、模块与 zhCN 词条状态")
     _G.print("  /kk keys 或 /dui keys — 打开可视化实体键盘绑键器")
     _G.print("  /kk world            — 加入或切换世界频道")
+    _G.print("  /kk inst             — 打开爆本计数与全账号副本进度面板")
+    _G.print("  /kk friendly [模式]  — 切换主城友方玩家名字隐藏策略")
+    _G.print("  /kk perf             — 切换团本强力稳帧预设")
+    _G.print("  /kk navprobe         — 运行鼠标点地插旗探针诊断")
     _G.print("  /kk selftest         — 运行快速自检")
     _G.print("  /kk clickcheck       — 检查鼠标下方框体栈")
     _G.print("  /kk loginlog         — 回看本次登录被静音的第三方横幅")
@@ -541,10 +545,36 @@ local function HandleSlash(msg)
     elseif cmd == "world" then
         local cb = Modules.Get("channelBar")
         if cb and type(cb.ToggleWorldChannel) == "function" then
-            cb:ToggleWorldChannel()
+            if rest ~= "" and type(cb.SetWorldChannelName) == "function" then
+                cb:SetWorldChannelName(rest)
+            else
+                cb:ToggleWorldChannel()
+            end
         else
             F.Print("频道条模块未启用。")
         end
+    elseif cmd == "inst" or cmd == "cd" then
+        if F.InstanceTracker and type(F.InstanceTracker.TogglePanel) == "function" then
+            F.InstanceTracker.TogglePanel()
+        end
+    elseif cmd == "friendly" then
+        local np = Modules.Get("nameplateAndPerf")
+        if np and type(np.CycleFriendlyMode) == "function" then
+            np:CycleFriendlyMode(rest ~= "" and rest or nil)
+        end
+    elseif cmd == "perf" then
+        local np = Modules.Get("nameplateAndPerf")
+        if np and type(np.ToggleForceBoost) == "function" then
+            np:ToggleForceBoost()
+        end
+    elseif cmd == "navprobe" then
+        local gp = Modules.Get("groundPin")
+        if gp and type(gp.RunNavProbe) == "function" then gp:RunNavProbe() end
+    elseif cmd == "groundpin" then
+        local gp = Modules.Get("groundPin")
+        if gp and type(gp.HandleSlash) == "function" then gp:HandleSlash(rest) end
+    elseif cmd == "trainerdebug" then
+        if F.DumpTrainerDebug then F.DumpTrainerDebug() end
     elseif cmd == "selftest" then
         F.RunSelfTest()
     elseif cmd == "clickcheck" then

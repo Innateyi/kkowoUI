@@ -130,6 +130,61 @@ def run_all():
 
     check('回归-04：脱战队列保序与去重安全', test_04_ooc_queue)
 
+    # 5. Phase 2 regression: MarkBar useOnKeyDown=false + secret raid idx, Macro low-rank upgrade, Quest best vendor reward safety
+    def test_05_phase2_regressions():
+        lua, mock, _ = boot_all()
+        s = mock.NewSecret('raidIdx')
+        lua.globals().__TEST_RAID_S = s
+        ok = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            -- 1) MarkBar: all child buttons have useOnKeyDown == false, secret SetRaidTargetIconTexture safe
+            local mb = _G.kkowoUI_MarkBar
+            assert(mb ~= nil, "MarkBar missing")
+            local kids = { mb:GetChildren() }
+            assert(#kids == 11, "MarkBar should have 11 secure buttons, got " .. tostring(#kids))
+            for i = 1, #kids do
+                assert(kids[i]:GetAttribute("useOnKeyDown") == false, "button missing useOnKeyDown=false")
+            end
+            local tex = mb:CreateTexture(nil, "ARTWORK")
+            SetRaidTargetIconTexture(tex, _G.__TEST_RAID_S)
+
+            -- 2) MacroAndSocial: low-rank spell scanner & upgrader
+            local ms = F.Modules.Get("macroAndSocial")
+            _G.GetNumMacros = function() return 1, 0 end
+            _G.GetMacroInfo = function(idx)
+                if idx == 1 then return "Arcane", 1, "/cast 奥术射击(等级 1)" end
+            end
+            local editedBody = nil
+            _G.EditMacro = function(idx, _, _, body) editedBody = body end
+            local up = ms.UpgradeLowRankMacros({ ["奥术射击"] = { rank = 5 } })
+            assert(up == 1 and editedBody == "/cast 奥术射击(等级 5)", "Macro upgrade failed: " .. tostring(editedBody))
+
+            -- 3) Quest multi-reward best vendor price picker: skips usable equip, picks highest non-usable item
+            local picked = nil
+            _G.GetNumQuestChoices = function() return 2 end
+            _G.GetQuestItemLink = function(_, i) return "item:" .. tostring(i) end
+            _G.GetQuestReward = function(i) picked = i end
+            _G.IsUsableItem = function() return false end
+            _G.C_Item = _G.C_Item or {}
+            _G.C_Item.GetItemInfo = function(link)
+                if link == "item:1" then return "ItemA", link, 2, 10, 1, "Armor", "Cloth", 1, "INVTYPE_HEAD", 1, 500 end
+                if link == "item:2" then return "ItemB", link, 2, 10, 1, "Armor", "Plate", 1, "INVTYPE_CHEST", 1, 2500 end
+            end
+            ms:GetDB().autoPickBestReward = true
+            local best = ms.PickBestVendorReward()
+            assert(best == 2 and picked == 2, "Best vendor reward failed: " .. tostring(best))
+
+            -- Now mark item 1 as usable -> must NOT auto-pick
+            picked = nil
+            _G.IsUsableItem = function(link) return link == "item:1" end
+            assert(ms.PickBestVendorReward() == nil and picked == nil, "Must stop when usable equip present")
+            return true
+        end)()''')
+        assert ok is True
+        return 'MarkBar(useOnKeyDown=false+机密索引) / 宏升满级 / 任务选最贵卖店装(含可用装备保护)全通过'
+
+    check('回归-05：Phase 2 安全按钮、宏升满级与任务多选奖励保护', test_05_phase2_regressions)
+
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 
