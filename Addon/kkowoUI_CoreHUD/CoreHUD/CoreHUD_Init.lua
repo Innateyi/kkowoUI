@@ -66,6 +66,8 @@ local mod = F.RegisterModule("coreHUD", {
         enableTopTarget = true,
         showTargetBuffs = true,
         showTargetDebuffs = true,
+        -- 顶部目标长舱内嵌施法细条（接管目标后 EUI 目标施法条随框体隐藏，这里补上）
+        showTargetCastbar = true,
         targetAuraSize = 22,
         -- 按目标类型决定「姓名板 / 目标条 / 两者」与目标条大小
         targetModeNormal = "both",

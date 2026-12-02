@@ -5460,6 +5460,115 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-65：Phase 5 视觉统一、轻动效、棱镜双翼与重建插件美化', test_65_phase5_visual_motion_prism_and_companion_skin)
 
+    # 66. 顶部目标条接管后目标施法条不可见（EUI 目标框 SetAlpha(0) 连带其子施法条）→ 长舱内嵌施法细条
+    def test_66_top_target_cast_strip():
+        lua, mock, _ = boot_full()
+        mock.SetUnit('target', lua.table_from({'exists': True, 'name': '迪菲亚巫师', 'guid': 'Creature-0-1-1-1-450-1',
+                                               'hp': 900, 'hpMax': 1200, 'canAttack': True, 'isFriend': False}))
+        res = lua.eval(r'''function(mock)
+            local F = kkowoUI
+            local CH = F._CoreHUD
+            local core = F.Modules.Get("coreHUD")
+            local tf = CH.topTargetFrame
+            local strip = tf and tf._castStrip
+            if not strip then return { built = false } end
+            mock.FireEvent("PLAYER_TARGET_CHANGED")
+            local origCast, origChan = _G.UnitCastingInfo, _G.UnitChannelInfo
+            local CAST = { notInt = false, secretTime = false }
+            _G.UnitCastingInfo = function(unit)
+                if unit ~= "target" or not CAST.on then return nil end
+                local now = GetTime() * 1000
+                local s, e = now - 200, now + 1800
+                if CAST.secretTime then s, e = mock.NewSecret("castStart"), mock.NewSecret("castEnd") end
+                return "暗影箭", "暗影箭", 136197, s, e, false, mock.NewSecret("castGUID"), CAST.notInt, 686
+            end
+            _G.UnitChannelInfo = function() return nil end
+            local out = { built = true }
+
+            -- A) 可打断读条：长舱下方显示，交给 C 端计时，暖金无锁盾；CastbarMotion 不再往隐形 EUI 条上挂描边
+            CAST.on = true
+            mock.FireEvent("UNIT_SPELLCAST_START", "target")
+            out.shownA = strip:IsShown() == true
+            out.nameA = strip._nameText:GetText()
+            out.nativeA = (strip._bar._timerSetCount or 0) > 0
+            out.shieldA = strip._shield:IsShown() == true
+            out.owned = CH.IsTargetCastOwnedByStrip() == true
+            mock.StepTime(0.3, 3)
+            out.timeA = strip._timeText:GetText()
+            out.onUpdateA = strip:GetScript("OnUpdate") ~= nil
+
+            -- B) 明文不可打断：锁盾显示
+            CAST.notInt = true
+            mock.FireEvent("UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "target")
+            out.shieldB = strip._shield:IsShown() == true and strip._shield:GetAlpha() == 1
+
+            -- C) 机密不可打断 + 机密起止时间：只走 SetAlphaFromBoolean，绝不比较机密值
+            local secretNI = mock.NewSecret("notInterruptible")
+            CAST.notInt = secretNI
+            CAST.secretTime = true
+            mock.FireEvent("UNIT_SPELLCAST_START", "target")
+            local lab = strip._lockTex._lastAlphaFromBool
+            out.secretChecked = mock.WasSecretChecked(secretNI) > 0
+            out.secretRouted = lab ~= nil and lab.val == secretNI
+            mock.StepTime(0.3, 3)
+            out.timeC = strip._timeText:GetText()
+
+            -- D) 被打断：闪红「已打断」后淡出；读条结束无 OnUpdate 残留
+            CAST.secretTime = false
+            CAST.notInt = false
+            mock.FireEvent("UNIT_SPELLCAST_START", "target")
+            CAST.on = false
+            mock.FireEvent("UNIT_SPELLCAST_INTERRUPTED", "target")
+            out.nameD = strip._nameText:GetText()
+            mock.StepTime(1.0, 6)
+            out.hiddenD = strip:IsShown() ~= true
+            out.onUpdateD = strip:GetScript("OnUpdate") ~= nil
+
+            -- E) 正常结束：STOP 后淡出
+            CAST.on = true
+            mock.FireEvent("UNIT_SPELLCAST_START", "target")
+            CAST.on = false
+            mock.FireEvent("UNIT_SPELLCAST_STOP", "target")
+            mock.StepTime(0.6, 4)
+            out.hiddenE = strip:IsShown() ~= true
+
+            -- F) 光环容器为施法条预留空间；关闭开关后释放并停止接管
+            local function auraY()
+                local _, _, _, _, y = tf._auraHost:GetPoint(1)
+                return y or 0
+            end
+            out.auraOnY = auraY()
+            core:GetDB().showTargetCastbar = false
+            CH.SetTargetCastEnabled(true)
+            local cm = F.Modules.Get("coreHUD")
+            if cm.OnRefresh then cm:OnRefresh() end
+            CAST.on = true
+            mock.FireEvent("UNIT_SPELLCAST_START", "target")
+            out.auraOffY = auraY()
+            out.hiddenOff = strip:IsShown() ~= true
+            out.ownedOff = CH.IsTargetCastOwnedByStrip() == true
+            core:GetDB().showTargetCastbar = true
+            CH.SetTargetCastEnabled(true)
+
+            _G.UnitCastingInfo, _G.UnitChannelInfo = origCast, origChan
+            return out
+        end''')(mock)
+        mock.SetUnit('target', None)
+        assert res.built, '顶部目标条未创建施法细条'
+        assert res.shownA and res.nameA == '暗影箭' and res.nativeA and not res.shieldA, \
+            f'可打断读条未显示/未交给 C 端计时/误显锁盾: {dict(res)}'
+        assert res.owned, '施法细条启用后 CastbarMotion 仍以隐形 EUI 目标施法条为宿主'
+        assert res.timeA not in (None, '') and res.onUpdateA, f'明文读条剩余时间未显示: {dict(res)}'
+        assert res.shieldB, f'明文不可打断未显示锁盾: {dict(res)}'
+        assert res.secretChecked and res.secretRouted, f'机密不可打断标志未经 SetAlphaFromBoolean 路由: {dict(res)}'
+        assert res.nameD == '已打断' and res.hiddenD and not res.onUpdateD, f'被打断反馈/淡出/OnUpdate 摘除异常: {dict(res)}'
+        assert res.hiddenE, f'读条结束后施法细条未淡出: {dict(res)}'
+        assert float(res.auraOnY) < float(res.auraOffY), f'光环容器未为施法条预留/关闭后未释放空间: {dict(res)}'
+        assert res.hiddenOff and not res.ownedOff, f'关闭目标施法条后仍在显示或接管: {dict(res)}'
+        return '可打断暖金/不可打断锁盾/机密标志 C 端路由 + C 端计时 + 打断闪红淡出 + 0 残留 OnUpdate + 光环预留与开关释放 全部通过'
+
+    check('审计回归-66：顶部目标条内嵌目标施法条（替代被隐藏的 EUI 目标施法条）', test_66_top_target_cast_strip)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

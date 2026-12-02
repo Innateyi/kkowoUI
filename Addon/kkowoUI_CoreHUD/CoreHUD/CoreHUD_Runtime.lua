@@ -1430,9 +1430,10 @@ local function ApplyTargetGeometry(forceStyle)
         end
     end
 
+    local castReserve = (CH.LayoutTargetCastStrip and CH.LayoutTargetCastStrip(f, ts, totalW)) or 0
     if f._auraHost then
         f._auraHost:ClearAllPoints()
-        f._auraHost:SetPoint("TOPLEFT", f._chassis, "BOTTOMLEFT", 0, -ScalePx(6, ts, 4))
+        f._auraHost:SetPoint("TOPLEFT", f._chassis, "BOTTOMLEFT", 0, -(ScalePx(6, ts, 4) + castReserve))
         f._auraHost:SetHeight(ScalePx(52, ts, 36))
         if CH.UpdateTargetAuraWidth then
             CH.UpdateTargetAuraWidth(f._totBar and f._totBar:IsShown() == true)
@@ -2075,6 +2076,7 @@ function mod:OnEnable()
     self:RegisterUnitEvent("UNIT_EXITED_VEHICLE", "player", OnStateResetRefresh)
 
     ApplyLayoutAndTheme()
+    if CH.SetTargetCastEnabled then CH.SetTargetCastEnabled(true) end
     -- 通知施法条同步左图标显示（已移除中央圆球）
     local cm = F.Modules and F.Modules.Get and F.Modules.Get("castbarMotion")
     if cm and cm._active and cm.OnRefresh then pcall(cm.OnRefresh, cm) end
@@ -2114,6 +2116,7 @@ function mod:OnDisable()
         M.UnregisterTextTick(RANGE_TICK_KEY)
     end
     HidePetFeedMenu()
+    if CH.SetTargetCastEnabled then CH.SetTargetCastEnabled(false) end
     if CH.ReleaseTargetAuras then CH.ReleaseTargetAuras() end
     if CH.petFrame then
         if CH.petFrame._iconBox and CH.petFrame._iconBox._unhappyAG then
@@ -2311,6 +2314,20 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             if CH.SyncTargetAuras then CH.SyncTargetAuras() end
         end,
     })
+    y = y - h
+
+    _, h = W:DualRow(parent, y, {
+        type = "toggle",
+        text = "目标施法条",
+        tooltip = "在顶部目标条正下方显示目标读条：可打断为暖金色，不可打断为灰色并带锁盾，被打断时闪红。",
+        disabled = function() return db.enableTopTarget == false end,
+        getValue = function() return db.showTargetCastbar ~= false end,
+        setValue = function(v)
+            db.showTargetCastbar = v == true
+            ApplyTargetGeometry(true)
+            if CH.SetTargetCastEnabled then CH.SetTargetCastEnabled(mod._active) end
+        end,
+    }, blank)
     y = y - h
 
     local TARGET_RULE_UI = {

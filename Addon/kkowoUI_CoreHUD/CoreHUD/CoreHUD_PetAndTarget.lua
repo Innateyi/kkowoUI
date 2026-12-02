@@ -1007,6 +1007,8 @@ local function BuildTopTargetHUD()
     auraHost:EnableMouse(false)
     f._auraHost = auraHost
 
+    if CH.BuildTargetCastStrip then CH.BuildTargetCastStrip(f) end
+
     f:HookScript("OnShow", function()
         for _, holder in ipairs({ f._hpBar, f._ppBar, f._totBar }) do
             if holder and holder._flow then

@@ -12,6 +12,7 @@ AuraBarSkin.lua
 CoreHUD\CoreHUD_Init.lua
 CoreHUD\CoreHUD_Wings.lua
 CoreHUD\CoreHUD_PetAndTarget.lua
+CoreHUD\CoreHUD_TargetCast.lua
 CoreHUD\CoreHUD_Runtime.lua
 LowHealthAlert.lua
 CastbarMotion.lua

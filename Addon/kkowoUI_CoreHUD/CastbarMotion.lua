@@ -1239,6 +1239,11 @@ local targetCastLockOverlay = nil
 local targetCastEvFrame = nil
 
 local function GetActiveTargetCastbar()
+    -- 顶部目标条接管目标时 EUI 目标框被透明隐藏，其施法条不可见；读条与可打断状态由长舱施法细条呈现
+    local CH = F._CoreHUD
+    if CH and CH.IsTargetCastOwnedByStrip and CH.IsTargetCastOwnedByStrip() then
+        return nil
+    end
     local tf = _G.EllesmereUIUnitFrames_Target
     if tf and not F.IsForbiddenFrame(tf) and tf.Castbar and not F.IsForbiddenFrame(tf.Castbar) and tf.Castbar.GetStatusBarTexture then
         return tf.Castbar
