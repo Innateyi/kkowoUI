@@ -117,7 +117,7 @@ local function IsHostileAliveTarget()
     end
     if _G.UnitCanAttack then
         local okA, atk = pcall(_G.UnitCanAttack, "player", "target")
-        if okA and not F.IsSecret(atk) and atk == false then return false end
+        if okA and not F.IsSecret(atk) and not atk then return false end
     end
     return true
 end

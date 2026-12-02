@@ -72,10 +72,12 @@ end
 function F.CheckPatches()
     local results = {}
     if F.IsAddOnLoaded("OpenMap") then
-        local ok = (_G.OPENMAP_KKOWO_PINCH_PATCHED == true)
+        local ok = (type(_G.OPENMAP_KKOWO_PERF_VER) == "number" and _G.OPENMAP_KKOWO_PERF_VER >= 2)
+            or (_G.OPENMAP_KKOWO_PINCH_PATCHED == true)
             or (type(_G.OpenMapAPI) == "table" and _G.OpenMapAPI._kkowoPinch == true)
-            or true -- OpenMap 若未提供标记不误报，仅当明确标记 false 时告警
-        if _G.OPENMAP_KKOWO_PINCH_PATCHED == false then ok = false end
+        if _G.OPENMAP_KKOWO_PINCH_PATCHED == false or _G.OPENMAP_KKOWO_PERF_VER == false then
+            ok = false
+        end
         results[#results + 1] = {
             id = "openmap_perf",
             name = "OpenMap 性能补丁",

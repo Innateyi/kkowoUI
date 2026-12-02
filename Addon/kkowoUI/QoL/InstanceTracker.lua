@@ -53,11 +53,14 @@ local questXPDirty = true
 -- 升级还需击杀数估算（纯事件驱动，无 OnUpdate）
 local KILL_WINDOW_SIZE = 10
 local QUEST_XP_IGNORE_WINDOW = 2.0
+local QUEST_XP_ROLLBACK_WINDOW = 0.5
 local killXPHistory = {}
 local lastQuestTurnInAt = -100
+local lastKillSampleAt = -100
 local killPrevXP = nil
 local killPrevMaxXP = nil
 local killPrevLevel = nil
+local killPendingLevel = nil
 
 ----------------------------------------------------------------------
 --  1. 通用辅助
@@ -455,13 +458,25 @@ local function ResetKillXPEstimator(keepHistory)
     killPrevXP = SafeXP()
     killPrevMaxXP = SafeXPMax()
     killPrevLevel = SafeLevel()
+    killPendingLevel = nil
+    lastKillSampleAt = -100
     if not keepHistory then
         for i = #killXPHistory, 1, -1 do killXPHistory[i] = nil end
     end
 end
 
-local function OnQuestTurnedIn()
-    lastQuestTurnInAt = GetTime()
+local function OnQuestTurnedIn(_, _, _, xpReward)
+    local now = GetTime()
+    lastQuestTurnInAt = now
+    -- 经典/无限服偶发 PLAYER_XP_UPDATE 先于 QUEST_TURNED_IN 同帧到达：
+    -- 仅当 0.5 秒内刚写入的末条样本与本次任务经验 xpReward 一致时回滚，绝不误删正常击杀样本
+    local qxp = F.PlainNumber(xpReward, nil)
+    if qxp and qxp > 0 and #killXPHistory > 0 and (now - lastKillSampleAt) <= QUEST_XP_ROLLBACK_WINDOW then
+        if killXPHistory[#killXPHistory] == qxp then
+            table_remove(killXPHistory, #killXPHistory)
+            lastKillSampleAt = -100
+        end
+    end
 end
 
 local function RecordKillXPSample()
@@ -472,14 +487,26 @@ local function RecordKillXPSample()
         killPrevXP = newXP
         killPrevMaxXP = newMaxXP
         killPrevLevel = newLevel
+        killPendingLevel = nil
         return 0, false
     end
     -- 防止登出/加载瞬间瞬态 0 污染缓存
     if newXP == 0 and newMaxXP == 0 then
         return 0, false
     end
+    local leveled = (killPrevLevel ~= nil and newLevel > killPrevLevel)
+    local prepaid = leveled and killPendingLevel ~= nil and newLevel <= killPendingLevel
+    local wrapped = (not leveled) and newXP < killPrevXP
+    if leveled and (prepaid or newXP == killPrevXP) then
+        -- 跨级前 XP 已先回绕计入，此处仅同步新等级/上限，严禁二次累加满级经验
+        killPrevXP = newXP
+        killPrevMaxXP = newMaxXP
+        killPrevLevel = newLevel
+        killPendingLevel = nil
+        return 0, false
+    end
     local delta = 0
-    if newXP < killPrevXP or (killPrevLevel ~= nil and newLevel > killPrevLevel) then
+    if (leveled and not prepaid) or wrapped then
         -- 跨级瞬间按 (prevMaxXP - prevXP) + newXP 计算真实正向增量
         delta = math_max(0, killPrevMaxXP - killPrevXP) + newXP
     else
@@ -488,6 +515,11 @@ local function RecordKillXPSample()
     killPrevXP = newXP
     killPrevMaxXP = newMaxXP
     killPrevLevel = newLevel
+    if wrapped then
+        killPendingLevel = newLevel + 1
+    elseif leveled then
+        killPendingLevel = nil
+    end
 
     local now = GetTime()
     if (now - lastQuestTurnInAt) <= QUEST_XP_IGNORE_WINDOW then
@@ -498,6 +530,7 @@ local function RecordKillXPSample()
         while #killXPHistory > KILL_WINDOW_SIZE do
             table_remove(killXPHistory, 1)
         end
+        lastKillSampleAt = now
         return delta, true
     end
     return 0, false

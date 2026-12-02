@@ -524,8 +524,11 @@ function mod:OnEnable()
     if wmf and not hookedMap then
         hookedMap = true
         wmf:HookScript("OnShow", function() if mod._active then ScheduleRedraw() end end)
-        if type(wmf.OnMapChanged) == "function" then
-            _G.hooksecurefunc(wmf, "OnMapChanged", function() if mod._active then ScheduleRedraw() end end)
+        local reg = _G.EventRegistry
+        if reg and type(reg.RegisterCallback) == "function" then
+            pcall(reg.RegisterCallback, reg, "MapCanvas.MapSet", function()
+                if mod._active then ScheduleRedraw() end
+            end, mod)
         end
     end
     RegisterTooltipLinesOnce()

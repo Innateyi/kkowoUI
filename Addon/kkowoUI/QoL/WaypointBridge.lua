@@ -339,24 +339,31 @@ end
 
 function mod:ShareWaypointLink(overrideMapID)
     local CM = _G.C_Map
-    -- 1) 若输入框内有有效坐标且尚无航点，则先落点以便生成标准地图链接
+    local hasWp = false
+    if CM and type(CM.HasUserWaypoint) == "function" then
+        local okH, has = pcall(CM.HasUserWaypoint)
+        hasWp = okH and not F.IsSecret(has) and has == true
+    end
+    -- 1) 仅当尚无用户航点（或输入框正处于聚焦编辑态）且输入框内有有效坐标时才落点，避免陈旧输入覆盖新标点
     if coordEditBox and type(coordEditBox.GetText) == "function" then
-        local txt = F.PlainString(coordEditBox:GetText(), "") or ""
-        local nx, ny = ParseCoords(txt)
-        if nx and ny then
-            self:SetWaypointFromCoords(txt, overrideMapID)
+        local focused = type(coordEditBox.HasFocus) == "function" and coordEditBox:HasFocus() == true
+        if (not hasWp) or focused then
+            local txt = F.PlainString(coordEditBox:GetText(), "") or ""
+            local nx, ny = ParseCoords(txt)
+            if nx and ny then
+                if self:SetWaypointFromCoords(txt, overrideMapID) then
+                    hasWp = true
+                end
+            end
         end
     end
     -- 2) 优先发送暴雪原生可点击地图航点链接
-    if CM and type(CM.HasUserWaypoint) == "function" and type(CM.GetUserWaypointHyperlink) == "function" then
-        local okH, has = pcall(CM.HasUserWaypoint)
-        if okH and not F.IsSecret(has) and has == true then
-            local okL, link = pcall(CM.GetUserWaypointHyperlink)
-            local plain = okL and F.PlainString(link, nil) or nil
-            if plain and plain ~= "" then
-                OpenChatWithWaypointLink(plain)
-                return true, plain
-            end
+    if hasWp and CM and type(CM.GetUserWaypointHyperlink) == "function" then
+        local okL, link = pcall(CM.GetUserWaypointHyperlink)
+        local plain = okL and F.PlainString(link, nil) or nil
+        if plain and plain ~= "" then
+            OpenChatWithWaypointLink(plain)
+            return true, plain
         end
     end
     -- 3) 兜底：发送玩家当前所在地图与坐标文本
@@ -506,9 +513,7 @@ local function EnsureWorldMapCoordBar()
     if not coordMapHooked and type(wm.HookScript) == "function" then
         coordMapHooked = true
         wm:HookScript("OnShow", SyncCoordBarVisibility)
-        if type(_G.hooksecurefunc) == "function" and type(wm.SynchronizeDisplayState) == "function" then
-            pcall(_G.hooksecurefunc, wm, "SynchronizeDisplayState", PositionCoordBar)
-        end
+        wm:HookScript("OnSizeChanged", PositionCoordBar)
     end
     SyncCoordBarVisibility()
 end

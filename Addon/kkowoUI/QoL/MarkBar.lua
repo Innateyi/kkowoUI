@@ -157,6 +157,8 @@ local ringActionBtns = {}
 local ringAllBtns = {}
 local boundTargetFrame = nil
 local boundTargetPortrait = nil
+local boundPortraitShown = false
+local boundPortraitSize = 0
 local unitPaintHandle = nil
 local ringDriversActive = false
 
@@ -420,7 +422,7 @@ local function EnsureRing()
     end
     anchorFrame:SetAttribute("_onstate-targetexists", [[
         local ring = self:GetFrameRef("ringFrame")
-        if ring and newstate ~= 1 then
+        if ring and newstate ~= 1 and newstate ~= "1" then
             ring:Hide()
         end
     ]])
@@ -533,11 +535,18 @@ local function BindUnitFramePaint(frame, a2, a3)
     if not isTarget then return end
 
     local newPortrait = (type(parts) == "table" and parts.portrait) or nil
-    if boundTargetFrame == frame and boundTargetPortrait == newPortrait and anchorFrame ~= nil then
+    local prevPortrait = boundTargetPortrait
+    boundTargetPortrait = newPortrait
+    local resolvedPortrait, resolvedSize = ResolvePortraitRegion()
+    local newShown = resolvedPortrait ~= nil
+    if boundTargetFrame == frame and prevPortrait == newPortrait
+        and boundPortraitShown == newShown and boundPortraitSize == resolvedSize
+        and anchorFrame ~= nil then
         return
     end
     boundTargetFrame = frame
-    boundTargetPortrait = newPortrait
+    boundPortraitShown = newShown
+    boundPortraitSize = resolvedSize
 
     if InCombatLockdown and InCombatLockdown() then
         F.RunOutOfCombat("kkowoUI_MarkRingLayout", function()
