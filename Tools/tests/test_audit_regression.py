@@ -5634,6 +5634,70 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-67：目标条高频事件拆分刷新（P1-3 性能）', test_67_top_target_split_refresh)
 
+    # 68. CompanionSkin：按需创建的窗口也能美化（P1-4）+ 战斗中停用脱战后还原、字体还原（P2-1）+ 羊皮纸图鉴/Inset 不被抹掉（P2-2）
+    def test_68_companion_skin_lazy_restore_light():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function(mock)
+            local F = kkowoUI
+            local cs = F.Modules.Get("companionSkin")
+            local out = {}
+
+            -- A) 登录后才首次创建（OpenMap 图钉编辑器 / 钓鱼设置）：创建后下一帧补刷
+            local ed = CreateFrame("Frame", "OpenMapPinEditor", UIParent)
+            ed:SetSize(300, 200)
+            local edBg = ed:CreateTexture(nil, "BACKGROUND")
+            edBg:SetAlpha(0.9)
+            local edTitle = ed:CreateFontString(nil, "OVERLAY")
+            edTitle:SetFont("Fonts\\FRIZQT__.TTF", 13, "OUTLINE")
+            local edInset = CreateFrame("Frame", nil, ed)
+            ed.Inset = edInset
+            edInset:SetAlpha(1)
+            out.bgBeforeFrame = edBg:GetAlpha()
+            mock.StepTime(0.05, 2)
+            out.bgLazy = edBg:GetAlpha()
+            local _, _, flags = edTitle:GetFont()
+            out.fontFlagsSkinned = flags
+            out.insetAlpha = edInset:GetAlpha()
+
+            -- B) 羊皮纸图鉴（light 档）：不动底图，只统一字体
+            local jr = CreateFrame("Frame", "ForeverFishingJournal", UIParent)
+            jr:SetSize(500, 400)
+            local jrBg = jr:CreateTexture(nil, "BACKGROUND")
+            jrBg:SetAlpha(1)
+            local jrText = jr:CreateFontString(nil, "OVERLAY")
+            jrText:SetFont("Fonts\\FRIZQT__.TTF", 12, "OUTLINE")
+            mock.StepTime(0.05, 2)
+            out.journalBg = jrBg:GetAlpha()
+            local _, _, jf = jrText:GetFont()
+            out.journalFontFlags = jf
+            out.journalMode = cs.GetFrameMode and cs.GetFrameMode("ForeverFishingJournal") or "?"
+
+            -- C) 战斗中停用：脱战后必须真正还原（旧实现因 _active=false 而永不还原），字体写回 OUTLINE
+            mock.SetInCombat(true)
+            cs:SetEnabled(false)
+            out.bgDuringCombat = edBg:GetAlpha()
+            mock.SetInCombat(false)
+            mock.FireEvent("PLAYER_REGEN_ENABLED")
+            mock.StepTime(0.1, 2)
+            out.bgAfterCombat = edBg:GetAlpha()
+            local _, _, rf = edTitle:GetFont()
+            out.fontFlagsRestored = rf
+            cs:SetEnabled(true)
+
+            _G.OpenMapPinEditor, _G.ForeverFishingJournal = nil, nil
+            return out
+        end''')(mock)
+        assert abs(float(res.bgLazy)) < 1e-6, f'登录后才创建的 OpenMap 窗口未被美化（底图未静默）: {dict(res)}'
+        assert res.fontFlagsSkinned == '', f'按需窗口字体未统一（仍带 OUTLINE）: {dict(res)}'
+        assert abs(float(res.insetAlpha) - 1) < 1e-6, f'Inset 内容子框被整块调透明: {dict(res)}'
+        assert res.journalMode == 'light' and abs(float(res.journalBg) - 1) < 1e-6 and res.journalFontFlags == '', \
+            f'图鉴 light 档应保留底图、只统一字体: {dict(res)}'
+        assert abs(float(res.bgAfterCombat) - 0.9) < 1e-6, f'战斗中停用，脱战后未还原底图: {dict(res)}'
+        assert res.fontFlagsRestored == 'OUTLINE', f'停用后字体未写回原始 OUTLINE: {dict(res)}'
+        return '按需创建窗口下一帧补刷 + Inset 不透明化 + 图鉴 light 档保留底图 + 战斗中停用脱战还原 + 字体写回'
+
+    check('审计回归-68：扩展插件美化按需窗口/停用还原/图鉴保留底图', test_68_companion_skin_lazy_restore_light)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

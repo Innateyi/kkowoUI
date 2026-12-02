@@ -996,24 +996,29 @@ print = function(...)
     _prints[#_prints + 1] = table.concat(parts, "\t")
 end
 
+-- 与实机一致：后置钩子不改变原函数的返回值个数（否则被钩的 CreateFrame 会多返回 nil，
+-- 经 lupa unpack_returned_tuples 变成元组）
+local function packRets(...)
+    return select("#", ...), { ... }
+end
 function hooksecurefunc(a, b, c)
     if type(a) == "string" then
         local fnName, hookFn = a, b
         local orig = _G[fnName]
         _G[fnName] = function(...)
-            local r1, r2, r3, r4
-            if type(orig) == "function" then r1, r2, r3, r4 = orig(...) end
+            local n, rets = 0, nil
+            if type(orig) == "function" then n, rets = packRets(orig(...)) end
             hookFn(...)
-            return r1, r2, r3, r4
+            if rets then return unpack(rets, 1, n) end
         end
     elseif type(a) == "table" and type(b) == "string" and type(c) == "function" then
         local tbl, fnName, hookFn = a, b, c
         local orig = tbl[fnName]
         tbl[fnName] = function(...)
-            local r1, r2, r3, r4
-            if type(orig) == "function" then r1, r2, r3, r4 = orig(...) end
+            local n, rets = 0, nil
+            if type(orig) == "function" then n, rets = packRets(orig(...)) end
             hookFn(...)
-            return r1, r2, r3, r4
+            if rets then return unpack(rets, 1, n) end
         end
     end
 end
