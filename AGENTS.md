@@ -10,8 +10,9 @@
      - `## Title:` 必须以 `(DaylightUI Plugin)` 结尾，且全套件永久免费。
      - `## Category: DaylightUI Plugins` 与 `## Group: <文件夹名>` 必须齐备。
      - 核心包 `kkowoUI.toc` 必须将 `Core\LocaleFix.lua` 列为**首个加载的 `.lua` 文件**。
-   - **测试环境引用**：离线测试需要 `DaylightUI` 环境或 stub 时，通过本地路径引用 `D:\code\wow\DaylightUI`，严禁复制到本仓库。
-   - **朋友整合包仓库隔离**：`kkowoUI` Git 仓库内严禁存放任何 `DaylightUI` 文件与打包产物（输出目录与 `.zip` 均在 `.gitignore` 中）；本地执行 `Tools/make_friend_pack.py` 时，直接从本地 `D:\code\wow\DaylightUI`（或游戏 `Interface\AddOns`）**原样抓取**完整 `DaylightUI` 目录（保留原版 `LICENSE`，不做任何修改），并随包脱敏 `DaylightUIDB`、排除 `DaylightUIAuctionDB`。
+   - **测试环境引用**：离线测试需要 `DaylightUI` 环境或 stub 时，仅按本地路径只读引用，严禁复制到本仓库。
+   - **朋友整合包仓库隔离**：`kkowoUI` Git 仓库内严禁存放任何 `DaylightUI` 文件与打包产物（输出目录与 `.zip` 均在 `.gitignore` 中）；本地执行 `Tools/make_friend_pack.py` 时，直接从本地源目录（或游戏 `Interface\AddOns`）**原样抓取**完整 `DaylightUI` 目录（保留原版 `LICENSE`，不做任何修改），并随包脱敏 `DaylightUIDB`、排除 `DaylightUIAuctionDB`。
+   - **原版与 PR 仓隔离及脚本路径联动**：`D:\code\wow\DaylightUI` 固定保持纯净原版上游（`dayightt/DaylightUI` `main`，只读不污染）；所有基于 `DaylightUI` 的上游 PR 改动统一落在私有仓 `D:\code\wow\DaylightUI-PR`（`Innateyi/DaylightUI-PR` `feat/kkowo-extensions`，含原版基线 + PR-1..6）。`Tools/deploy.ps1`、`Tools/make_friend_pack.py` 与 `Tools/tests/run_tests.py` 均默认读取 `D:\code\wow\DaylightUI-PR`，并支持通过环境变量 `DAYLIGHTUI_DIR` 覆写（如切换回原版 `D:\code\wow\DaylightUI` 对照验证）。
 2. **仅使用公开 API（`D:\code\wow\DaylightUI\API.md`，API v1.22）**：
    - 只调用 `API.md` 承诺的 `DaylightUI:RegisterPlugin` / `RegisterModule` / `DaylightUI.API.*` / `me.*` / `DaylightUI.AuctionPrices` 与 `Core/LocaleFix.lua` 的 `DaylightUI.LOCALE` / `DaylightUI.L` 运行时词条补齐。
    - **严禁依赖内部字段**：禁止使用 `Style.ClipLike`、`f.cost`、`DaylightUI:GetModule("UnitFrames").ns`（及任何 `GetModule(...).ns` 内部访问）。确无公开接口的能力，记录到「建议向上游提 PR」清单，严禁硬编码内部字段。

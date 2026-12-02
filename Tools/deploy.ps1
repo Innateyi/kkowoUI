@@ -22,7 +22,7 @@ if (-not $AddOns) {
     $wowRoot = Split-Path -Parent (Split-Path -Parent $AddOns)
 }
 if (-not $DaylightSrc) {
-    $DaylightSrc = Join-Path $wowParent 'DaylightUI'
+    $DaylightSrc = if ($env:DAYLIGHTUI_DIR) { $env:DAYLIGHTUI_DIR } else { Join-Path $wowParent 'DaylightUI-PR' }
 }
 
 $addonBase = Join-Path $root 'Addon'
@@ -97,7 +97,7 @@ foreach ($name in $toArchive) {
     }
 }
 
-# ---------- 2) 原样同步 DaylightUI（14 包，仅读取本地 D:\code\wow\DaylightUI，绝不修改源） ----------
+# ---------- 2) 原样同步 DaylightUI（14 包，仅读取本地 DaylightUI-PR / $DaylightSrc，绝不修改源） ----------
 $daylightDeployed = @()
 if (Test-Path -LiteralPath (Join-Path $DaylightSrc 'DaylightUI.toc')) {
     $duiSubs = @(Get-ChildItem -LiteralPath $DaylightSrc -Directory | Where-Object {

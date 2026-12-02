@@ -2,7 +2,7 @@
 """
 kkowoUI (DaylightUI Plugin) 离线 Lua 5.1 自动化回归测试套件（基于 lupa + wow_mock.lua）
 注意：需要核验 DaylightUI 源文件（如 Locales/zhCN.lua 或 API.md）时，按本地路径引用
-D:\\code\\wow\\DaylightUI，严禁向 kkowoUI 仓库复制任何 DaylightUI 文件。
+D:\\code\\wow\\DaylightUI-PR（可用 DAYLIGHTUI_DIR 覆写），严禁向 kkowoUI 仓库复制任何 DaylightUI 文件。
 """
 import os
 import pathlib
@@ -13,7 +13,7 @@ from lupa.lua51 import LuaRuntime
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 ADDON_BASE = REPO / 'Addon'
-DAYLIGHT_DIR = pathlib.Path(os.environ.get('DAYLIGHTUI_DIR', str(REPO.parent / 'DaylightUI')))
+DAYLIGHT_DIR = pathlib.Path(os.environ.get('DAYLIGHTUI_DIR', str(REPO.parent / 'DaylightUI-PR')))
 
 LOAD_ORDER = [
     'kkowoUI_Media',
