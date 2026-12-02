@@ -5569,6 +5569,71 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-66：顶部目标条内嵌目标施法条（替代被隐藏的 EUI 目标施法条）', test_66_top_target_cast_strip)
 
+    # 67. 目标高频事件不再整套重建：UNIT_HEALTH / UNIT_POWER_FREQUENT 只动血/蓝条，身份层（名字/分类/边框/ToT/姓名板）零调用
+    def test_67_top_target_split_refresh():
+        lua, mock, _ = boot_full()
+        mock.SetUnit('target', lua.table_from({'exists': True, 'name': '迪菲亚巫师', 'guid': 'Creature-0-1-1-1-450-1',
+                                               'hp': 1200, 'hpMax': 1200, 'power': 800, 'powerMax': 1000,
+                                               'canAttack': True, 'isFriend': False}))
+        mock.SetUnit('targettarget', lua.table_from({'exists': True, 'name': '测试玩家', 'guid': 'Player-1-1',
+                                                     'hp': 3000, 'hpMax': 3000, 'sameAsPlayer': True}))
+        res = lua.eval(r'''function(mock)
+            local F = kkowoUI
+            local CH = F._CoreHUD
+            local tf = CH.topTargetFrame
+            mock.FireEvent("PLAYER_TARGET_CHANGED")
+            mock.StepTime(0.5, 3)
+            local shownStart = tf:IsShown() == true
+            local calls = { border = 0, tag = 0, plate = 0, tot = 0, name = 0 }
+            local oBorder, oTag, oPlate, oTot = CH.UpdateTargetChassisBorder, CH.GetTargetClassificationTag, CH.SyncTargetPlateVisibility, CH.UpdateTargetOfTarget
+            CH.UpdateTargetChassisBorder = function(...) calls.border = calls.border + 1; return oBorder(...) end
+            CH.GetTargetClassificationTag = function(...) calls.tag = calls.tag + 1; return oTag(...) end
+            CH.SyncTargetPlateVisibility = function(...) calls.plate = calls.plate + 1; return oPlate(...) end
+            local nameFS = tf._nameText
+            local oSetText = nameFS.SetText
+            nameFS.SetText = function(self, ...) calls.name = calls.name + 1; return oSetText(self, ...) end
+
+            local hpBar, ppBar = tf._hpBar._bar, tf._ppBar._bar
+            local totBar = tf._totBar and tf._totBar._bar
+            local totSets = 0
+            if totBar then
+                local oTotSet = totBar.SetValue
+                totBar.SetValue = function(self, ...) totSets = totSets + 1; return oTotSet(self, ...) end
+            end
+            for i = 1, 20 do
+                mock.SetUnit("target", { exists = true, name = "迪菲亚巫师", guid = "Creature-0-1-1-1-450-1",
+                    hp = 1200 - i * 30, hpMax = 1200, power = 800 - i * 10, powerMax = 1000, canAttack = true, isFriend = false })
+                mock.FireEvent("UNIT_HEALTH", "target")
+                mock.FireEvent("UNIT_POWER_FREQUENT", "target", "MANA")
+                mock.AdvanceTime(0.02)
+            end
+            local hpVal = hpBar:GetValue()
+            local ppVal = ppBar:GetValue()
+            local hpText = tf._hpPctText and tf._hpPctText:GetText()
+
+            CH.UpdateTargetChassisBorder, CH.GetTargetClassificationTag, CH.SyncTargetPlateVisibility = oBorder, oTag, oPlate
+            nameFS.SetText = oSetText
+
+            -- 目标消失后的血量事件仍须正确隐藏目标条（回退完整刷新）
+            mock.SetUnit("target", nil)
+            mock.FireEvent("UNIT_HEALTH", "target")
+            local hiddenAfterLoss = tf:IsShown() ~= true
+            return { shownStart = shownStart, border = calls.border, tag = calls.tag, plate = calls.plate,
+                     name = calls.name, hpVal = hpVal, ppVal = ppVal, hpText = hpText,
+                     totSets = totSets, hiddenAfterLoss = hiddenAfterLoss }
+        end''')(mock)
+        mock.SetUnit('target', None)
+        mock.SetUnit('targettarget', None)
+        assert res.shownStart, f'测试前目标条未显示: {dict(res)}'
+        assert res.border == 0 and res.tag == 0 and res.plate == 0 and res.name == 0, \
+            f'高频血/蓝事件仍在重建身份层（边框/分类/姓名板/名字）: {dict(res)}'
+        assert res.hpVal is not None and res.ppVal is not None, f'血/蓝条未随高频事件更新: {dict(res)}'
+        assert 0 < res.totSets <= 3, f'ToT 血量未做 0.25s 节流轻量刷新（应 1~3 次/0.4s）: {dict(res)}'
+        assert res.hiddenAfterLoss, f'失去目标后的血量事件未隐藏目标条: {dict(res)}'
+        return f"20 次血+20 次蓝事件：身份层 0 调用 + 血蓝条照常更新 + ToT 节流 {res.totSets} 次 + 失去目标正确隐藏"
+
+    check('审计回归-67：目标条高频事件拆分刷新（P1-3 性能）', test_67_top_target_split_refresh)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

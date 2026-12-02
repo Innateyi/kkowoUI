@@ -732,6 +732,123 @@ local function SyncTargetChassisHeight(f, showPP)
     end
 end
 
+-- 目标条拆成三条刷新路径：
+--   · 身份（名字/分类/边框/渐变/目标的目标/光环/姓名板）只在换目标、最大值变化、阵营变化等低频事件刷新；
+--   · 血量路径只动血条/残影/火花/治疗预估/数值文字；
+--   · 资源路径只动资源条与底盘高度。
+-- 高频 UNIT_HEALTH / UNIT_POWER_FREQUENT 只走后两者，不再每跳重拼名字、重算 ToT 与姓名板。
+local function IsTopTargetLive()
+    local f = CH.topTargetFrame
+    if not (f and mod._active and f:IsShown()) then return false end
+    return UnitExistsSafe("target")
+end
+
+local function RefreshTopTargetHealth(instant, isTargetSwitch)
+    local f = CH.topTargetFrame
+    local db = mod:GetDB()
+    local hp = _G.UnitHealth and _G.UnitHealth("target")
+    if type(hp) == "nil" then hp = 0 end
+    local mx = _G.UnitHealthMax and _G.UnitHealthMax("target")
+    if type(mx) == "nil" then mx = 1 end
+    local hpBar = f._hpBar._bar
+    local trail = f._hpBar._trail
+    if trail and isTargetSwitch ~= nil then
+        trail:SetEnabled(db.showTrail ~= false)
+    end
+    local didArrive = isTargetSwitch == true
+        and M.PlayBarArriveGlide(hpBar, hp, mx, trail, { unit = "target" })
+    if not didArrive then
+        SetHUDMainBar(hpBar, hp, mx, "target", instant)
+        if trail then
+            trail:SetValue(hp, mx, instant)
+        end
+    end
+    UpdateBarSparkVis(f._hpBar, hp, mx, not instant)
+    if f._hpBar._healPred then
+        f._hpBar._healPred:QueueUpdate("target", instant)
+    end
+    -- 全内嵌单块排布：右独立血量数值 + 百分比（12.1 机密值安全）
+    SetHealthText(f._hpText, "target", "num")
+    if f._hpPctText then
+        SetHealthText(f._hpPctText, "target", "pct")
+    end
+end
+
+local function RefreshTopTargetPower(instant)
+    local f = CH.topTargetFrame
+    local pType = _G.UnitPowerType and F.PlainNumber(_G.UnitPowerType("target"), 0) or 0
+    local pCur = _G.UnitPower and _G.UnitPower("target", pType)
+    if type(pCur) == "nil" then pCur = 0 end
+    local pMx = _G.UnitPowerMax and _G.UnitPowerMax("target", pType)
+    if type(pMx) == "nil" then pMx = 1 end
+    local plainPMx = F.PlainNumber(pMx, nil)
+    local ppHolder = f._ppBar
+    local showPP = (plainPMx == nil) or (plainPMx > 0)
+    if ppHolder:IsShown() ~= showPP then
+        ppHolder:SetShown(showPP)
+    end
+    SyncTargetChassisHeight(f, showPP)
+    if showPP then
+        local ppBar = ppHolder._bar
+        local ptChanged = (ppBar._kkLastPowerType ~= nil and ppBar._kkLastPowerType ~= pType)
+        ppBar._kkLastPowerType = pType
+        SetHUDMainBar(ppBar, pCur, pMx, "target", instant, ptChanged)
+        if ppBar._kkGradPType ~= pType then
+            ppBar._kkGradPType = pType
+            local pr1, pg1, pb1, pr2, pg2, pb2 = ST.GetPowerGradient(pType)
+            ApplyCachedBarGradient(ppBar, pr1, pg1, pb1, pr2, pg2, pb2, 0.98, false)
+        end
+    end
+end
+
+local function RefreshTopTargetIdentity()
+    local f = CH.topTargetFrame
+    if CH.UpdateTargetChassisBorder then
+        CH.UpdateTargetChassisBorder("target")
+    end
+    local r1, g1, b1, r2, g2, b2 = ST.GetUnitGradient("target")
+    ApplyCachedBarGradient(f._hpBar._bar, r1, g1, b1, r2, g2, b2, 0.98, false)
+    if f._ppBar and f._ppBar._bar then
+        -- 换目标后资源渐变强制重算一次（下一次资源路径会重新着色）
+        f._ppBar._bar._kkGradPType = nil
+    end
+
+    -- 左名 + 等级/精英标
+    local rawName = _G.UnitName and _G.UnitName("target")
+    local tName = F.PlainString(rawName, nil)
+    local kind, tagStr = "normal", ""
+    if CH.GetTargetClassificationTag then
+        kind, tagStr = CH.GetTargetClassificationTag("target")
+    end
+    if tName then
+        local prefix = (kind == "rare") and "[稀有] " or ""
+        if tagStr and tagStr ~= "" then
+            f._nameText:SetText(prefix .. tName .. " · " .. tagStr)
+        else
+            f._nameText:SetText(prefix .. tName)
+        end
+    elseif type(rawName) ~= "nil" then
+        pcall(f._nameText.SetText, f._nameText, rawName)
+    end
+    f._nameText:SetTextColor(CH.UnitNameColor("target", 0.98, 0.99, 1.00))
+end
+
+-- 目标的目标没有自己的单位事件：血量随目标高频事件做 0.25s 节流的轻量刷新（只动血条）
+local totHealthNextAt = 0
+local function RefreshTargetOfTargetHealthThrottled()
+    local tot = CH.topTargetFrame and CH.topTargetFrame._totBar
+    if not (tot and tot:IsShown()) then return end
+    local now = GetTime()
+    if now < totHealthNextAt then return end
+    totHealthNextAt = now + 0.25
+    if not UnitExistsSafe("targettarget") then return end
+    local hp = _G.UnitHealth and _G.UnitHealth("targettarget")
+    if type(hp) == "nil" then hp = 0 end
+    local mx = _G.UnitHealthMax and _G.UnitHealthMax("targettarget")
+    if type(mx) == "nil" then mx = 1 end
+    SetHUDMainBar(tot._bar, hp, mx, "targettarget", false)
+end
+
 local function UpdateTopTargetHUD(instant, isTargetSwitch)
     if CH.topTargetFrame then
         local db = mod:GetDB()
@@ -764,77 +881,9 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
             else
                 CH.topTargetFrame:Show()
             end
-            if CH.UpdateTargetChassisBorder then
-                CH.UpdateTargetChassisBorder("target")
-            end
-            local hp = _G.UnitHealth and _G.UnitHealth("target")
-            if type(hp) == "nil" then hp = 0 end
-            local mx = _G.UnitHealthMax and _G.UnitHealthMax("target")
-            if type(mx) == "nil" then mx = 1 end
-            local hpBar = CH.topTargetFrame._hpBar._bar
-            local trail = CH.topTargetFrame._hpBar._trail
-            if trail then
-                trail:SetEnabled(db.showTrail ~= false)
-            end
-            local didArrive = isTargetSwitch == true
-                and M.PlayBarArriveGlide(hpBar, hp, mx, trail, { unit = "target" })
-            if not didArrive then
-                SetHUDMainBar(hpBar, hp, mx, "target", instant)
-                if trail then
-                    trail:SetValue(hp, mx, instant)
-                end
-            end
-            UpdateBarSparkVis(CH.topTargetFrame._hpBar, hp, mx, not instant)
-            if CH.topTargetFrame._hpBar._healPred then
-                CH.topTargetFrame._hpBar._healPred:QueueUpdate("target", instant)
-            end
-            local r1, g1, b1, r2, g2, b2 = ST.GetUnitGradient("target")
-            ApplyCachedBarGradient(hpBar, r1, g1, b1, r2, g2, b2, 0.98, false)
-
-            local pType = _G.UnitPowerType and F.PlainNumber(_G.UnitPowerType("target"), 0) or 0
-            local pCur = _G.UnitPower and _G.UnitPower("target", pType)
-            if type(pCur) == "nil" then pCur = 0 end
-            local pMx = _G.UnitPowerMax and _G.UnitPowerMax("target", pType)
-            if type(pMx) == "nil" then pMx = 1 end
-            local plainPMx = F.PlainNumber(pMx, nil)
-            local ppHolder = CH.topTargetFrame._ppBar
-            local showPP = (plainPMx == nil) or (plainPMx > 0)
-            if ppHolder:IsShown() ~= showPP then
-                ppHolder:SetShown(showPP)
-            end
-            SyncTargetChassisHeight(CH.topTargetFrame, showPP)
-            if showPP then
-                local ppBar = ppHolder._bar
-                local ptChanged = (ppBar._kkLastPowerType ~= nil and ppBar._kkLastPowerType ~= pType)
-                ppBar._kkLastPowerType = pType
-                SetHUDMainBar(ppBar, pCur, pMx, "target", instant, ptChanged)
-                local pr1, pg1, pb1, pr2, pg2, pb2 = ST.GetPowerGradient(pType)
-                ApplyCachedBarGradient(ppBar, pr1, pg1, pb1, pr2, pg2, pb2, 0.98, false)
-            end
-
-            -- 全内嵌单块排布：左名+等级/精英标，右独立血量数值 + 百分比（12.1 机密值安全）
-            SetHealthText(CH.topTargetFrame._hpText, "target", "num")
-            if CH.topTargetFrame._hpPctText then
-                SetHealthText(CH.topTargetFrame._hpPctText, "target", "pct")
-            end
-            local rawName = _G.UnitName and _G.UnitName("target")
-            local tName = F.PlainString(rawName, nil)
-            local kind, tagStr = "normal", ""
-            if CH.GetTargetClassificationTag then
-                kind, tagStr = CH.GetTargetClassificationTag("target")
-            end
-            if tName then
-                local prefix = (kind == "rare") and "[稀有] " or ""
-                if tagStr and tagStr ~= "" then
-                    CH.topTargetFrame._nameText:SetText(prefix .. tName .. " · " .. tagStr)
-                else
-                    CH.topTargetFrame._nameText:SetText(prefix .. tName)
-                end
-            elseif type(rawName) ~= "nil" then
-                pcall(CH.topTargetFrame._nameText.SetText, CH.topTargetFrame._nameText, rawName)
-            end
-            CH.topTargetFrame._nameText:SetTextColor(CH.UnitNameColor("target", 0.98, 0.99, 1.00))
-
+            RefreshTopTargetIdentity()
+            RefreshTopTargetHealth(instant, isTargetSwitch == true)
+            RefreshTopTargetPower(instant)
             UpdateTargetOfTarget(instant)
         end
         if instant and CH.SyncTargetAuras then
@@ -862,6 +911,28 @@ local function UpdateTopTargetHUD(instant, isTargetSwitch)
         end
     end
 end
+
+-- 高频血量事件：目标条可见时只走血量路径；不可见/刚失去目标时回退完整刷新处理显隐
+local function UpdateTopTargetHealthTick()
+    if not IsTopTargetLive() then
+        UpdateTopTargetHUD(false)
+        return
+    end
+    RefreshTopTargetHealth(false, nil)
+    RefreshTargetOfTargetHealthThrottled()
+    if CH.euiTrailTarget then
+        CH.euiTrailTarget:UpdateFromUnit("target", false)
+    end
+end
+
+-- 高频资源事件：只动资源条；目标条不可见时无事可做（显隐由血量/换目标路径负责）
+local function UpdateTopTargetPowerTick()
+    if not IsTopTargetLive() then return end
+    RefreshTopTargetPower(false)
+    RefreshTargetOfTargetHealthThrottled()
+end
+CH.UpdateTopTargetHealthTick = UpdateTopTargetHealthTick
+CH.UpdateTopTargetPowerTick = UpdateTopTargetPowerTick
 CH.UpdateTopTargetHUD = UpdateTopTargetHUD
 
 ----------------------------------------------------------------------
@@ -1883,7 +1954,7 @@ function mod:OnEnable()
             UpdatePlayerHealth(false)
             UpdateIdleFade(false)
         elseif unit == "target" then
-            UpdateTopTargetHUD(false)
+            UpdateTopTargetHealthTick()
         end
     end)
     self:RegisterUnitEvent("UNIT_MAXHEALTH", "player", "target", function(_, _, unit)
@@ -1917,7 +1988,7 @@ function mod:OnEnable()
             elseif ev == "UNIT_POWER_UPDATE" and now == lastFreqPowerAtTarget then
                 return
             end
-            UpdateTopTargetHUD(false)
+            UpdateTopTargetPowerTick()
         end
     end
     self:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player", "target", OnPowerEvent)
@@ -2030,6 +2101,16 @@ function mod:OnEnable()
 
     self:RegisterUnitEvent("UNIT_TARGET", "target", function()
         UpdateTargetOfTarget(nil)
+    end)
+    -- 敌我关系/名字/分类变化（被控、变阵营、改名）：低频完整刷新身份层
+    self:RegisterUnitEvent("UNIT_FACTION", "target", function()
+        UpdateTopTargetHUD(false)
+    end)
+    self:RegisterUnitEvent("UNIT_NAME_UPDATE", "target", function()
+        UpdateTopTargetHUD(false)
+    end)
+    self:RegisterUnitEvent("UNIT_CLASSIFICATION_CHANGED", "target", function()
+        UpdateTopTargetHUD(false)
     end)
 
     self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
