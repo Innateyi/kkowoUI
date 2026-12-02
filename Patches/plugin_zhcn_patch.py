@@ -1895,12 +1895,12 @@ local SECTIONS = kkIsZh and {
 def wow_running():
     try:
         r = subprocess.run(
-            ['tasklist', '/FI', 'IMAGENAME eq Wow.exe'],
+            ['tasklist', '/FO', 'CSV', '/NH'],
             capture_output=True, text=True, encoding='mbcs', errors='replace', timeout=10,
         )
         if r.returncode != 0:
             return True
-        return 'Wow.exe' in r.stdout
+        return any(line.lower().startswith('"wow') for line in r.stdout.splitlines())
     except Exception:
         return True
 

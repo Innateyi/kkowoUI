@@ -19,4 +19,5 @@ Tools/friend_pack/
 Tools/apply_live_config.py
 Tools/apply_phase2_handoff.py
 Tools/apply_phase3_handoff.py
-Profiles/
+Profiles/*
+!Profiles/third_party.json

@@ -13,6 +13,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATCH_DIR = os.path.join(ROOT, 'Patches')
 PATCH_LIST = [
+    'openmap_restore_name.py',
     'openmap_perf_optimize.py',
     'plugin_zhcn_patch.py',
     'scales_kkowo_rename.py',
@@ -28,11 +29,13 @@ def load_patch(path):
 
 def wow_running():
     try:
-        r = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq Wow.exe'], capture_output=True, text=True,
-                           encoding='mbcs', errors='replace', timeout=10)
+        r = subprocess.run(
+            ['tasklist', '/FO', 'CSV', '/NH'],
+            capture_output=True, text=True, encoding='mbcs', errors='replace', timeout=10,
+        )
         if r.returncode != 0:
             return True
-        return 'Wow.exe' in r.stdout
+        return any(line.lower().startswith('"wow') for line in r.stdout.splitlines())
     except Exception:
         return True
 

@@ -39,12 +39,12 @@ OLD_MARKS = ('[kkowo-openmap-perf v1]',)
 def wow_running():
     try:
         r = subprocess.run(
-            ['tasklist', '/FI', 'IMAGENAME eq Wow.exe'],
+            ['tasklist', '/FO', 'CSV', '/NH'],
             capture_output=True, text=True, encoding='mbcs', errors='replace', timeout=10,
         )
         if r.returncode != 0:
             return True
-        return 'Wow.exe' in r.stdout
+        return any(line.lower().startswith('"wow') for line in r.stdout.splitlines())
     except Exception:
         return True
 
@@ -421,16 +421,17 @@ def write_text(path, text, crlf, has_bom):
     open(path, 'wb').write(data)
 
 
-def run(addon_dir=None, check_only=False):
+def run(addon_dir=None, check_only=False, backup_root=None):
     if addon_dir is None:
         addon_dir = resolve_default_dir()
     if not os.path.isdir(addon_dir):
         return ('SKIPPED', f'未安装 OpenMap / OpenMap-kkowo（跳过）: {addon_dir}')
+    broot = backup_root or BACKUP_ROOT
     ver = get_version(addon_dir)
     safe_ver = re.sub(r'[<>:"/\\|?*]', '_', ver)
-    bdir = os.path.join(BACKUP_ROOT, f'OpenMap_{safe_ver}_原版')
+    bdir = os.path.join(broot, f'OpenMap_{safe_ver}_原版')
     # 兼容：若原版备份按旧版本号 @project-version@ 命名，亦可回溯读取
-    fallback_bdir = os.path.join(BACKUP_ROOT, 'OpenMap_@project-version@_原版')
+    fallback_bdir = os.path.join(broot, 'OpenMap_@project-version@_原版')
     src_repo_fallback = os.path.normpath(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'other-plugins', 'OpenMap', 'OpenMap')
     )
@@ -470,7 +471,7 @@ def run(addon_dir=None, check_only=False):
         return ('READY', f'可安全应用 {MARK} ({len(pending_writes)}/{len(FILE_PATCHES)} 个文件待打, v{ver})')
 
     stamp = time.strftime('%Y%m%d_%H%M%S')
-    snap_dir = os.path.join(BACKUP_ROOT, f'OpenMap_{safe_ver}_补丁前_{stamp}')
+    snap_dir = os.path.join(broot, f'OpenMap_{safe_ver}_补丁前_{stamp}')
     for rel, path, text, crlf, has_bom in pending_writes:
         dst = os.path.join(bdir, *rel.split('/'))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -488,11 +489,34 @@ def run(addon_dir=None, check_only=False):
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    chk = '--check' in sys.argv
-    args = [a for a in sys.argv[1:] if a not in ('--check', '--apply')]
-    if not chk and wow_running():
+    argv = list(sys.argv[1:])
+    chk = '--check' in argv or '--apply' not in argv
+    addons_dir = None
+    pos_args = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == '--addons-dir' and i + 1 < len(argv):
+            addons_dir = argv[i + 1]
+            i += 2
+        elif argv[i] in ('--check', '--apply'):
+            i += 1
+        else:
+            pos_args.append(argv[i])
+            i += 1
+    target_dir = None
+    if addons_dir is not None:
+        for nm in ('OpenMap', 'OpenMap-kkowo'):
+            cand = os.path.join(addons_dir, nm)
+            if os.path.isdir(cand):
+                target_dir = cand
+                break
+        if target_dir is None:
+            target_dir = os.path.join(addons_dir, 'OpenMap')
+    elif pos_args:
+        target_dir = pos_args[0]
+    if not chk and target_dir is None and wow_running():
         print('[openmap_perf_optimize] GAME_RUNNING: 魔兽世界正在运行，请完全退出游戏后再打补丁。')
         sys.exit(2)
-    status, msg = run(args[0] if args else None, check_only=chk)
+    status, msg = run(target_dir, check_only=chk)
     print(f'[openmap_perf_optimize] {status}: {msg}')
     sys.exit(0 if status in ('APPLIED', 'READY', 'PATCHED', 'SKIPPED') else 1)

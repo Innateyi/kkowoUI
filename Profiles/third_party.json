@@ -1,0 +1,773 @@
+{
+  "$schema": "./third_party.schema.note",
+  "schemaVersion": 1,
+  "description": "DaylightUI 第三方插件池 × kkowoUI × 现役生态单一数据源（v7 Stage 3，驱动 deploy.ps1 与 make_friend_pack.py）",
+  "sourceRoot": {
+    "pluginsPool": "..\\DaylightUI-Plugins",
+    "upstreamDownloads": "Upstream\\downloads",
+    "scalesLocal": "..\\Scales-kkowo",
+    "daylightLocal": "..\\DaylightUI-PR"
+  },
+  "addons": [
+    {
+      "id": "DaylightAddonSkins",
+      "category": "new_third_party",
+      "version": "1.22.0",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "unwrap",
+      "source": "DaylightAddonSkins-v1.22.0-forever",
+      "targets": [
+        "DaylightAddonSkins"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [
+        "DaylightAddonSkins.lua"
+      ],
+      "notes": "统一皮肤引擎（覆盖 RXP 停靠、OpenMap 1,345L 全皮肤、BugSack、Questie 等）"
+    },
+    {
+      "id": "DaylightEssentials",
+      "category": "new_third_party",
+      "version": "1.17.0",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "unwrap",
+      "source": "DaylightEssentials-v1.17.0-forever",
+      "targets": [
+        "DaylightEssentials"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [
+        "DaylightEssentials.lua"
+      ],
+      "notes": "拾取闪光、回 Buff、治疗蓝量、战斗计时、环形盘（必关 QuickLoot）"
+    },
+    {
+      "id": "DaylightFishing",
+      "category": "new_third_party",
+      "version": "1.12.0",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "unwrap",
+      "source": "DaylightFishing-v1.12.0-forever",
+      "targets": [
+        "DaylightFishing"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [
+        "DaylightFishing.lua"
+      ],
+      "notes": "一键钓鱼模式（替代 ForeverFishing-kkowo）"
+    },
+    {
+      "id": "DaylightRecipes",
+      "category": "new_third_party",
+      "version": "5.0.0",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "expand",
+      "source": "DaylightRecipes-v5.0.0-forever",
+      "targets": [
+        "DaylightRecipes",
+        "DaylightRecipes_Data",
+        "DaylightRecipes_GatherData"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [
+        "DaylightRecipes.lua"
+      ],
+      "notes": "专业窗口、最低成本冲级、缺失配方来源、采集路线（展开 3 目录）"
+    },
+    {
+      "id": "LFGFilters_DUI",
+      "category": "new_third_party",
+      "version": "1.3.0",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "unwrap",
+      "source": "LFGFilters_DUI-v1.3.0-forever",
+      "targets": [
+        "LFGFilters_DUI"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [],
+      "notes": "组队查找器高级筛选、紧凑私聊"
+    },
+    {
+      "id": "DaylightJunkDrop",
+      "category": "new_third_party",
+      "version": "1.3.0",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "unwrap",
+      "source": "DaylightJunkDrop-v1.3.0-forever",
+      "targets": [
+        "DaylightJunkDrop"
+      ],
+      "preserveFiles": [],
+      "postPatch": [
+        "plugin_zhcn_patch"
+      ],
+      "savedVariables": [
+        "DaylightJunkDrop.lua"
+      ],
+      "notes": "快捷键一键丢弃背包最便宜垃圾（需 plugin_zhcn_patch）"
+    },
+    {
+      "id": "RXPGuides",
+      "category": "new_third_party",
+      "version": "4.11.40-zhCN-v1.8",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "flat",
+      "source": "RXPGuides",
+      "targets": [
+        "RXPGuides"
+      ],
+      "preserveFiles": [
+        "dd_author.toc"
+      ],
+      "postPatch": [],
+      "savedVariables": [
+        "RXPGuides.lua"
+      ],
+      "notes": "无限服升级向导中文整合版（必须保留 dd_author.toc；替代 Polestar）"
+    },
+    {
+      "id": "DaylightUI_HALO",
+      "category": "new_third_party",
+      "version": "1.0.2",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "unwrap",
+      "source": "HALO-1.0.2",
+      "targets": [
+        "DaylightUI_HALO"
+      ],
+      "preserveFiles": [],
+      "postPatch": [
+        "plugin_zhcn_patch"
+      ],
+      "savedVariables": [
+        "DaylightUI_HALO.lua"
+      ],
+      "notes": "团队 Buff、目标/仇恨列表、CDM 扩展、跨角色库存、分组 Roll、治疗预测（需 plugin_zhcn_patch）"
+    },
+    {
+      "id": "DaylightFieldKit",
+      "category": "new_third_party",
+      "version": "0.5.124",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "pluginsPool",
+      "layout": "unwrap",
+      "source": "DaylightFieldKit-0.5.124",
+      "targets": [
+        "DaylightFieldKit"
+      ],
+      "preserveFiles": [],
+      "postPatch": [
+        "plugin_zhcn_patch"
+      ],
+      "savedVariables": [],
+      "notes": "猎人宠物喂食条、术士工具条、目标距离、应急治疗（设置存 DaylightUIDB；需 plugin_zhcn_patch）"
+    },
+    {
+      "id": "BigWigs_Classic",
+      "category": "upstream_cache",
+      "version": "12.1.3",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "upstreamDownloads",
+      "layout": "zip",
+      "source": "BigWigs_Classic-v12.1.3.zip",
+      "targets": [
+        "BigWigs_Classic"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [],
+      "notes": "经典/无限服团本模块缓存升级至 v12.1.3"
+    },
+    {
+      "id": "LittleWigs",
+      "category": "upstream_cache",
+      "version": "12.1.25",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "upstreamDownloads",
+      "layout": "zip",
+      "source": "LittleWigs-v12.1.25.zip",
+      "targets": [
+        "LittleWigs",
+        "LittleWigs_Forever"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [],
+      "notes": "5 人地下城首领警报缓存补装 v12.1.25（仅提取 Forever 兼容的 LittleWigs + LittleWigs_Forever）"
+    },
+    {
+      "id": "GTFO",
+      "category": "upstream_cache",
+      "version": "6.12.4",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "upstreamDownloads",
+      "layout": "unwrap",
+      "source": "GTFO-6.12.4",
+      "targets": [
+        "GTFO"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [
+        "GTFO.lua"
+      ],
+      "notes": "站位伤害警报音效缓存升级至 6.12.4"
+    },
+    {
+      "id": "OpenMap",
+      "category": "retained_ecosystem",
+      "version": "0.8.15",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "gameAddOns",
+      "layout": "retained",
+      "source": "OpenMap",
+      "fallbackGameDir": "OpenMap-kkowo",
+      "targets": [
+        "OpenMap"
+      ],
+      "preserveFiles": [],
+      "excludeFiles": [
+        "OpenMap_Mainline.toc"
+      ],
+      "excludeRelDirs": [
+        "Data/Retail",
+        "Media/Textures/Retail",
+        "Media/Textures/Forever/MapZones/deDE",
+        "Media/Textures/Forever/MapZones/ptBR",
+        "Media/Textures/Forever/MapZones/ruRU"
+      ],
+      "postPatch": [
+        "openmap_perf_optimize"
+      ],
+      "savedVariables": [
+        "OpenMap.lua"
+      ],
+      "notes": "现役 OpenMap-kkowo 还原为标准名 OpenMap，保留 224MB 精简与 openmap_perf_optimize 补丁"
+    },
+    {
+      "id": "Scales-kkowo",
+      "category": "retained_ecosystem",
+      "version": "0.1.4",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "scalesLocal",
+      "layout": "flat",
+      "source": ".",
+      "targets": [
+        "Scales-kkowo"
+      ],
+      "preserveFiles": [],
+      "excludeRelDirs": [
+        ".git",
+        ".github"
+      ],
+      "postPatch": [],
+      "savedVariables": [
+        "Scales-kkowo.lua"
+      ],
+      "notes": "装备评分与背包升级箭头（由 kkowoUI/ScalesBridge 增强）"
+    },
+    {
+      "id": "Questie",
+      "category": "retained_ecosystem",
+      "version": "12.16.0",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "gameAddOns",
+      "layout": "retained",
+      "source": "Questie",
+      "targets": [
+        "Questie",
+        "QuestieDB"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [
+        "Questie.lua"
+      ],
+      "notes": "任务地图标点与资料库（保持 trackerEnabled = false）"
+    },
+    {
+      "id": "DungeonsForever",
+      "category": "retained_ecosystem",
+      "version": "2.2.8",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "gameAddOns",
+      "layout": "retained",
+      "source": "DungeonsForever",
+      "targets": [
+        "DungeonsForever",
+        "DungeonsForeverClass",
+        "DungeonsForeverExplore",
+        "DungeonsForeverFaction",
+        "DungeonsForeverGear",
+        "DungeonsForeverPvP",
+        "DungeonsForeverSpell"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [
+        "DungeonsForever.lua",
+        "DungeonsForeverClass.lua",
+        "DungeonsForeverExplore.lua",
+        "DungeonsForeverFaction.lua",
+        "DungeonsForeverGear.lua",
+        "DungeonsForeverSpell.lua"
+      ],
+      "notes": "保留本体 + 6 个 LoD 子包（退役 DungeonsForeverProf 与 DungeonsForeverQuest）"
+    },
+    {
+      "id": "BigWigs",
+      "category": "retained_ecosystem",
+      "version": "429.1",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "gameAddOns",
+      "layout": "retained",
+      "source": "BigWigs",
+      "targets": [
+        "BigWigs",
+        "BigWigs_Core",
+        "BigWigs_Options",
+        "BigWigs_Plugins"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [
+        "BigWigs.lua"
+      ],
+      "notes": "团队本首领警报核心 4 目录"
+    },
+    {
+      "id": "BugTools",
+      "category": "self_only",
+      "version": "retained",
+      "enabled": true,
+      "includeInFriendPack": false,
+      "sourceRoot": "gameAddOns",
+      "layout": "retained",
+      "source": "BugSack",
+      "targets": [
+        "!BugGrabber",
+        "BugSack"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [],
+      "notes": "仅自用错误捕获与验收门禁，绝不打入朋友包"
+    }
+  ],
+  "deprecatedPool": [
+    {
+      "id": "DaylightMapPinHelper",
+      "disposition": "C",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "DaylightMapPinHelper",
+      "targets": [
+        "DaylightMapPinHelper"
+      ],
+      "reason": "已吸收进 kkowoUI/QoL/WaypointBridge.lua"
+    },
+    {
+      "id": "DaylightUI_Blasta",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "DaylightUI_Blasta-2.5.1",
+      "targets": [
+        "DaylightUI_Blasta"
+      ],
+      "reason": "高侵入覆盖，破坏 DUI 2.5.6 反向血条；缺口已由 PR-6 + kkowoUI 净室吸收"
+    },
+    {
+      "id": "ProfessionallyLost",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "ProfessionallyLost-v1.10.0",
+      "targets": [
+        "ProfessionallyLost"
+      ],
+      "reason": "与 DaylightRecipes v5.0.0 原生整合功能彻底重叠"
+    },
+    {
+      "id": "BossLedger",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "BossLedger",
+      "targets": [
+        "BossLedger"
+      ],
+      "reason": "已被 DungeonsForever + kkowoUI/InstanceTracker 覆盖"
+    },
+    {
+      "id": "EZ-CDM",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "EZ-CDM-v2.0.3",
+      "targets": [
+        "EZ-CDM"
+      ],
+      "reason": "已有 HALO CDM 扩展 + kkowoUI PR-3 预设"
+    },
+    {
+      "id": "CursorCooldowns",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "CursorCooldowns-v1.0.0",
+      "targets": [
+        "CursorCooldowns"
+      ],
+      "reason": "包装 DUI 内部函数，无刚需"
+    },
+    {
+      "id": "DaylightUI_LittleTweaks",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "DaylightUI_LittleTweaks_v1.1.15",
+      "targets": [
+        "DaylightUI_LittleTweaks"
+      ],
+      "reason": "与 DUI/HALO/kkowoUI 高度重复"
+    },
+    {
+      "id": "Palettes",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "Palettes-v1.1.0",
+      "targets": [
+        "Palettes"
+      ],
+      "reason": "直接修改 DUI 内部颜色表，维护风险高"
+    },
+    {
+      "id": "DaylightMogul",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "DaylightMogul-v0.2.0-forever",
+      "targets": [
+        "DaylightMogul"
+      ],
+      "reason": "早期版本且覆盖 DaylightUI.AuctionPrices"
+    },
+    {
+      "id": "DaylightAutoloot",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "DaylightAutoloot-v1.4.4-forever",
+      "targets": [
+        "DaylightAutoloot"
+      ],
+      "reason": "默认自动确认拾取绑定风险高"
+    },
+    {
+      "id": "DaylightUI_Forage",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "DaylightUI_Forage-v1.1.1-forever",
+      "targets": [
+        "DaylightUI_Forage"
+      ],
+      "reason": "20Hz 常驻轮询，已被 DaylightRecipes 替代"
+    },
+    {
+      "id": "AuroraGuide",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "AuroraGuide-1.17.4",
+      "targets": [
+        "AuroraGuide"
+      ],
+      "reason": "已选定 RXPGuides 中文整合版"
+    },
+    {
+      "id": "AuroraGuide_DaylightUI",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "AuroraGuide_DaylightUI-1.0.5",
+      "targets": [
+        "AuroraGuide_DaylightUI"
+      ],
+      "reason": "已选定 RXPGuides 中文整合版"
+    },
+    {
+      "id": "Chronicle",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "Chronicle",
+      "targets": [
+        "Chronicle"
+      ],
+      "reason": "未发布早期版（0.1.20），读任务模块内部"
+    },
+    {
+      "id": "DaylightUI_ShortestPathForever",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "DaylightUI_ShortestPathForever-v1.0.4-forever",
+      "targets": [
+        "DaylightUI_ShortestPathForever"
+      ],
+      "reason": "依赖未装且大量内部钩子"
+    },
+    {
+      "id": "JiberishIcons",
+      "disposition": "D",
+      "enabled": false,
+      "includeInFriendPack": false,
+      "source": "JiberishIcons-1.7.0",
+      "targets": [
+        "JiberishIcons"
+      ],
+      "reason": "不支持 DaylightUI"
+    }
+  ],
+  "retire": {
+    "addonDirs": [
+      "Polestar",
+      "Polestar_Codex",
+      "Polestar_FreeMode",
+      "Polestar_Guides",
+      "Polestar_Guides_Alliance",
+      "Polestar_Guides_Horde",
+      "Polestar_ItemDB",
+      "Polestar_Nav",
+      "Polestar_Nav_EK",
+      "Polestar_Nav_Kalimdor",
+      "Polestar_Options",
+      "Polestar_QuestDB",
+      "Polestar_Skins",
+      "Polestar_zhCN",
+      "Polestar_Extras-kkowo",
+      "ForeverFishing-kkowo",
+      "163UI_Info",
+      "DungeonsForeverProf",
+      "DungeonsForeverQuest"
+    ],
+    "legacyAddonDirs": [
+      "EllesmereUI",
+      "EllesmereUIActionBars",
+      "EllesmereUIBags",
+      "EllesmereUIBlizzardSkin",
+      "EllesmereUIChat",
+      "EllesmereUICooldownManager",
+      "EllesmereUIDamageMeters",
+      "EllesmereUIForeverEssentials",
+      "EllesmereUILocales",
+      "EllesmereUIMinimap",
+      "EllesmereUINameplates",
+      "EllesmereUIOptions",
+      "EllesmereUIQoL",
+      "EllesmereUIQuestTracker",
+      "EllesmereUIRaidFrames",
+      "EllesmereUIResourceBars",
+      "EllesmereUIUnitFrames",
+      "kkowoUI_CoreHUD",
+      "kkowoUI_Options",
+      "kkowoUI_QoL",
+      "kkowoUI_Tooltip",
+      "KkowoUI",
+      "ForeverUI",
+      "SpellActivationOverlay",
+      "Auctionator",
+      "Polestar_Extras_Mei",
+      "ForeverFishing"
+    ],
+    "savedVariablePatterns": [
+      "^Polestar.*\\.lua(\\.bak)?$",
+      "^ForeverFishing\\.lua(\\.bak)?$",
+      "^ForeverFishing-kkowo\\.lua(\\.bak)?$",
+      "^DungeonsForeverProf\\.lua(\\.bak)?$",
+      "^DungeonsForeverQuest\\.lua(\\.bak)?$",
+      "^163UI_Info\\.lua(\\.bak)?$",
+      "^Scales\\.lua(\\.bak)?$",
+      "^Scales_kkowo\\.lua(\\.bak)?$",
+      "^(EllesmereUI.*|kkowoUI_Tooltip|PrettyTooltip|SpellActivationOverlay|Auctionator|EUI_Haalandtool|GlowingBars|QuestieTrace|VamoosesSlipstream.*|WaypointUI)\\.lua(\\.bak)?$"
+    ],
+    "addonsTxtZombies": [
+      "!ImprovedErrorFrame",
+      "!Swatter",
+      "163UI_Info",
+      "ArcAuras",
+      "ArcAuras_Finds",
+      "ArcAuras_LFG",
+      "ArcUI",
+      "Auctionator",
+      "BlizzMove",
+      "BlizzMove_Debug",
+      "DF_CNLocale",
+      "DungeonsForeverProf",
+      "DungeonsForeverQuest",
+      "EllesmereUI",
+      "EllesmereUIActionBars",
+      "EllesmereUIAuraBuffReminders",
+      "EllesmereUIBags",
+      "EllesmereUIBlizzardSkin",
+      "EllesmereUIChat",
+      "EllesmereUICooldownManager",
+      "EllesmereUIDamageMeters",
+      "EllesmereUIDataBars",
+      "EllesmereUIForeverEssentials",
+      "EllesmereUILocales",
+      "EllesmereUIMinimap",
+      "EllesmereUINameplates",
+      "EllesmereUIOptions",
+      "EllesmereUIQoL",
+      "EllesmereUIQuestTracker",
+      "EllesmereUIQuickdraw",
+      "EllesmereUIRaidFrames",
+      "EllesmereUIResourceBars",
+      "EllesmereUIUnitFrames",
+      "EUI-RestedXP",
+      "EUI_Haalandtool",
+      "ForeverFishing",
+      "ForeverFishing-kkowo",
+      "ForeverLootSparkles",
+      "ForeverUI",
+      "GlowingBars",
+      "KkowoUI",
+      "kkowoUI_CoreHUD",
+      "kkowoUI_Options",
+      "kkowoUI_QoL",
+      "kkowoUI_Tooltip",
+      "Leatrix_Maps",
+      "MiniMarkers",
+      "OpenMap-kkowo",
+      "Polestar",
+      "Polestar_Arcade",
+      "Polestar_Codex",
+      "Polestar_Extras-kkowo",
+      "Polestar_Extras_Mei",
+      "Polestar_FreeMode",
+      "Polestar_Guides",
+      "Polestar_Guides_Alliance",
+      "Polestar_Guides_Horde",
+      "Polestar_ItemDB",
+      "Polestar_Nav",
+      "Polestar_Nav_EK",
+      "Polestar_Nav_Kalimdor",
+      "Polestar_Options",
+      "Polestar_QuestDB",
+      "Polestar_Skins",
+      "Polestar_zhCN",
+      "PrettyTooltip",
+      "QFXSystemBar",
+      "QFXSystemBar_Config",
+      "QFXSystemBar_InfoBar",
+      "QFXSystemBar_Locale",
+      "QFXSystemBar_MeetingStone",
+      "QuestieTrace",
+      "Scales",
+      "Scales_kkowo",
+      "SpellActivationOverlay",
+      "TalentsForever",
+      "VamoosesSlipstream",
+      "VamoosesSlipstream_kkowo",
+      "WaypointUI",
+      "WhisperDeck",
+      "YaMedia"
+    ],
+    "friendPackExcludeSv": [
+      "!BugGrabber",
+      "BugSack",
+      "Auctionator",
+      "DaylightUI_AuctionHouse",
+      "SpellActivationOverlay",
+      "EllesmereUI.*",
+      "kkowoUI_Tooltip",
+      "PrettyTooltip",
+      "QuestieTrace",
+      "ArcAuras.*",
+      "ArcUI",
+      "Blizzard_.*",
+      "Polestar.*",
+      "DungeonsForeverProf",
+      "DungeonsForeverQuest",
+      "ForeverFishing.*",
+      "163UI_Info",
+      "OpenMap-kkowo",
+      "Scales",
+      "Scales_kkowo"
+    ]
+  },
+  "restoreName": [
+    {
+      "from": "OpenMap-kkowo",
+      "to": "OpenMap",
+      "tocFrom": "OpenMap-kkowo.toc",
+      "tocTo": "OpenMap.toc",
+      "title": "|cffe6b85cOpen|rMap",
+      "titleZhCN": "|cffe6b85c大地图无缝拼接|r",
+      "stripVersionSuffix": "-kkowo",
+      "removeTocHeaders": [
+        "X-KkowoUI-RenamedFrom"
+      ],
+      "keepCurseProjectIdCommented": true,
+      "expectedSavedVariables": [
+        "OpenMapDB"
+      ],
+      "expectedSavedVariablesPerCharacter": [
+        "OpenMapCharDB"
+      ],
+      "pathRewrites": [
+        [
+          "AddOns\\\\OpenMap-kkowo\\\\",
+          "AddOns\\\\OpenMap\\\\"
+        ],
+        [
+          "AddOns\\OpenMap-kkowo\\",
+          "AddOns\\OpenMap\\"
+        ],
+        [
+          "AddOns/OpenMap-kkowo/",
+          "AddOns/OpenMap/"
+        ]
+      ],
+      "preservePerfPatch": "openmap_perf_optimize",
+      "svArchiveOldBeforeMove": true,
+      "notes": "核对原 openmap_kkowo_rename.py 未改 SavedVariables 变量名（仍为 OpenMapDB / OpenMapCharDB）；还原时仍动态校验 TOC 并在检测到改名变量时同步还原 Lua 表名，保留 224MB 精简与性能补丁及 # Upstream-Curse-Project-ID 注释"
+    }
+  ]
+}

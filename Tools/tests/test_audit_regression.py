@@ -71,12 +71,15 @@ def run_all():
             txt = tp.read_text(encoding='utf-8')
             assert '(DaylightUI Plugin)' in txt, f'{tp.name} Title 缺少 (DaylightUI Plugin)'
             assert 'Category: DaylightUI Plugins' in txt, f'{tp.name} 缺少 Category'
-        # Verify deploy.ps1 has full pre-test backup & WoW running guard
+        # Verify deploy.ps1 has full pre-deploy backup, retire archive, DryRun, & WoW running guard
         dep = (REPO / 'Tools' / 'deploy.ps1').read_text(encoding='utf-8')
-        assert '测试前全量_' in dep, 'deploy.ps1 缺少测试前全量备份'
+        assert 'deploy_$stamp' in dep, 'deploy.ps1 缺少 deploy_<时间戳> 全量备份'
+        assert 'retire_$stamp' in dep, 'deploy.ps1 缺少 retire_<时间戳> 退役归档目录'
         assert "Get-Process -Name 'Wow*'" in dep, 'deploy.ps1 缺少游戏运行拦截'
+        assert '[switch]$DryRun' in dep, 'deploy.ps1 缺少 -DryRun 模拟模式'
+        assert 'third_party.json' in dep, 'deploy.ps1 未读取 Profiles/third_party.json'
         assert 'Remove-Item' not in dep, 'deploy.ps1 严禁调用 Remove-Item 删除文件'
-        return '5 包合规、仓库零拷贝隔离、deploy.ps1 全量备份与不删文件铁律全部通过'
+        return '5 包合规、仓库零拷贝隔离、deploy.ps1 全量备份/退役归档/DryRun 与不删文件铁律全部通过'
 
     check('回归-02：DaylightUI 合规边界、5 包结构与部署安全铁律', test_02_compliance_and_isolation)
 
@@ -554,6 +557,516 @@ DaylightUIAuctionDB = { [1] = 2 }
         return ' / '.join(checked) or 'OK'
 
     check('回归-09：分享包 DaylightUIDB/kkowoUIDB 隐私脱敏与 Scales-kkowo 语法核验', test_09_privacy_scrubber_and_scales_api)
+
+    # 10. Stage 3: Single source of truth (Profiles/third_party.json) & friend pack allowlist / exclusion guard
+    def test_10_third_party_manifest_and_pack_allowlist():
+        import importlib.util
+        import json
+
+        cfg_path = REPO / 'Profiles' / 'third_party.json'
+        mfp_path = REPO / 'Tools' / 'make_friend_pack.py'
+        if not cfg_path.is_file() or not mfp_path.is_file():
+            return '公开仓不含本地 Profiles/third_party.json 或 make_friend_pack.py（跳过本机打包清单校验）'
+        manifest = json.loads(cfg_path.read_text(encoding='utf-8'))
+
+        new_tp = [a for a in manifest['addons'] if a.get('category') == 'new_third_party' and a.get('enabled')]
+        cache_tp = [a for a in manifest['addons'] if a.get('category') == 'upstream_cache' and a.get('enabled')]
+        assert len(new_tp) == 9, f'应配置 9 组新第三方启用项，实际 {len(new_tp)}'
+        assert len(cache_tp) == 3, f'应配置 3 项缓存升级/补装项，实际 {len(cache_tp)}'
+
+        recipes = next(a for a in new_tp if a['id'] == 'DaylightRecipes')
+        assert recipes['layout'] == 'expand' and len(recipes['targets']) == 3, 'DaylightRecipes 必须展开 3 目录'
+        rxp = next(a for a in new_tp if a['id'] == 'RXPGuides')
+        assert rxp['layout'] == 'flat' and 'dd_author.toc' in rxp.get('preserveFiles', []), 'RXPGuides 必须为 flat 且保留 dd_author.toc'
+        for zh_id in ('DaylightFieldKit', 'DaylightJunkDrop', 'DaylightUI_HALO'):
+            ent = next(a for a in new_tp if a['id'] == zh_id)
+            assert 'plugin_zhcn_patch' in ent.get('postPatch', []), f'{zh_id} 缺少 plugin_zhcn_patch 标记'
+
+        deprecated_d = [d for d in manifest.get('deprecatedPool', []) if d.get('disposition') == 'D']
+        assert len(deprecated_d) == 15, f'应明确记录 15 项 D 类弃用插件，实际 {len(deprecated_d)}'
+        retire_19 = manifest['retire']['addonDirs']
+        assert len(retire_19) == 19, f'应明确记录 19 个退役目录，实际 {len(retire_19)}'
+
+        spec = importlib.util.spec_from_file_location('mfp_s3', REPO / 'Tools' / 'make_friend_pack.py')
+        mfp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mfp)
+
+        # Historical filter bug fixes
+        assert 'dd_author.toc' not in mfp.SKIP_ADDON_FILES, 'SKIP_ADDON_FILES 不得再过滤 dd_author.toc'
+        assert not mfp.SKIP_ACC_SV.match('RXPGuides.lua'), 'SKIP_ACC_SV 不得再排除 RXPGuides.lua'
+        for must_skip_sv in (
+            'Polestar.lua', 'Polestar_Nav.lua', 'Polestar_Extras-kkowo.lua',
+            'DungeonsForeverProf.lua', 'DungeonsForeverQuest.lua',
+            'ForeverFishing.lua', 'ForeverFishing-kkowo.lua',
+            '163UI_Info.lua', '!BugGrabber.lua', 'BugSack.lua',
+            'OpenMap-kkowo.lua', 'Scales.lua', 'Scales_kkowo.lua',
+        ):
+            assert mfp.SKIP_ACC_SV.match(must_skip_sv), f'SKIP_ACC_SV 漏排除退役/自用存档: {must_skip_sv}'
+
+        plan = mfp.resolve_pack_plan(config_path=str(cfg_path))
+        pack_addons = plan['pack_addons']
+
+        # 15 D-class deprecated + C-class absorbed must NEVER enter friend pack
+        for dep in manifest['deprecatedPool']:
+            for bad in list(dep.get('targets', [])) + [dep.get('source', '')]:
+                assert bad not in pack_addons, f'弃用插件 {bad} 绝不可进入朋友包'
+        # 19 retired dirs must NEVER enter friend pack
+        for rd in retire_19:
+            assert rd not in pack_addons, f'退役目录 {rd} 绝不可进入朋友包'
+        # Self-only debug tools & old OpenMap-kkowo must NEVER enter friend pack
+        for self_only in ('!BugGrabber', 'BugSack', 'OpenMap-kkowo', 'Scales', 'Scales_kkowo'):
+            assert self_only not in pack_addons, f'{self_only} 绝不可进入朋友包'
+        # Required active addons MUST be in friend pack
+        for must_have in (
+            'DaylightUI', 'kkowoUI', 'OpenMap', 'RXPGuides',
+            'DaylightRecipes', 'DaylightRecipes_Data', 'DaylightRecipes_GatherData',
+            'DaylightFieldKit', 'DaylightJunkDrop', 'DaylightUI_HALO',
+            'DaylightAddonSkins', 'DaylightEssentials', 'DaylightFishing', 'LFGFilters_DUI',
+            'BigWigs_Classic', 'LittleWigs', 'LittleWigs_Forever', 'GTFO',
+            'Scales-kkowo', 'Questie', 'QuestieDB', 'DungeonsForever', 'BigWigs',
+        ):
+            assert must_have in pack_addons, f'朋友包缺少必需启用项: {must_have}'
+
+        return f'9 组新第三方 + 3 项缓存升级 + 15 D 类/19 退役/BugTools 全拦截（朋友包共 {len(pack_addons)} 目录）'
+
+    check('回归-10：单一数据源 Profiles/third_party.json 与朋友包白名单/黑名单防线', test_10_third_party_manifest_and_pack_allowlist)
+
+    # 11. Stage 3: Staged patch verification (RXPGuides/dd_author.toc, OpenMap restore + perf + SV table rename, zhCN patches) & zero upstream mutation
+    def test_11_staged_patches_and_openmap_restore():
+        import importlib.util
+        import tempfile
+
+        mfp_path = REPO / 'Tools' / 'make_friend_pack.py'
+        cfg_path = REPO / 'Profiles' / 'third_party.json'
+        checked = []
+        if mfp_path.is_file() and cfg_path.is_file():
+            spec = importlib.util.spec_from_file_location('mfp_s3_stage', mfp_path)
+            mfp = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mfp)
+
+            plan = mfp.resolve_pack_plan()
+            with tempfile.TemporaryDirectory(prefix='kk_s3_stage_') as tmp:
+                overlays = mfp.stage_patched_overlays(plan, tmp)
+
+                # 1) RXPGuides/dd_author.toc preserved
+                rxp_src = pathlib.Path(plan['third_party_specs']['RXPGuides']['src'])
+                assert (rxp_src / 'dd_author.toc').is_file(), 'RXPGuides/dd_author.toc 缺失'
+
+                # 2) OpenMap restored (non -kkowo) + perf patch verified
+                om_dir = pathlib.Path(overlays['OpenMap']['dir'])
+                assert (om_dir / 'OpenMap.toc').is_file(), '暂存副本缺少 OpenMap.toc'
+                assert not (om_dir / 'OpenMap-kkowo.toc').exists(), '暂存副本残留 OpenMap-kkowo.toc'
+                om_toc = (om_dir / 'OpenMap.toc').read_text(encoding='utf-8')
+                assert 'X-KkowoUI-RenamedFrom' not in om_toc, 'OpenMap.toc 未移除 X-KkowoUI-RenamedFrom'
+                assert '# Upstream-Curse-Project-ID:' in om_toc, 'OpenMap.toc 未保留 X-Curse-Project-ID 注释'
+                assert 'OpenMap-kkowo' not in om_toc, 'OpenMap.toc 仍含 OpenMap-kkowo 路径'
+                assert 'SavedVariables: OpenMapDB' in om_toc, 'OpenMap.toc SavedVariables 异常'
+                stitch_lua = (om_dir / 'Map' / 'Stitch.lua').read_text(encoding='utf-8')
+                assert '[kkowo-openmap-perf v2]' in stitch_lua, 'OpenMap 暂存副本未应用性能补丁'
+
+                # 3) FieldKit / JunkDrop / HALO zhCN patch markers verified on staged copies
+                fk_loc = (pathlib.Path(overlays['DaylightFieldKit']['dir']) / 'Locale.lua').read_text(encoding='utf-8')
+                jd_lua = (pathlib.Path(overlays['DaylightJunkDrop']['dir']) / 'JunkDrop.lua').read_text(encoding='utf-8')
+                halo_lua = (pathlib.Path(overlays['DaylightUI_HALO']['dir']) / 'Core.lua').read_text(encoding='utf-8')
+                for lbl, body in (('FieldKit', fk_loc), ('JunkDrop', jd_lua), ('HALO', halo_lua)):
+                    assert '[kkowo-plugin-zhcn v1]' in body, f'{lbl} 暂存副本缺少中文补丁标记'
+
+                # 4) Source DaylightUI-Plugins MUST remain 100% untouched (no patch markers in pool)
+                pool_root = pathlib.Path(plan['sources']['pluginsPool'])
+                orig_fk = (pool_root / 'DaylightFieldKit-0.5.124' / 'DaylightFieldKit' / 'Locale.lua').read_text(encoding='utf-8')
+                orig_jd = (pool_root / 'DaylightJunkDrop-v1.3.0-forever' / 'DaylightJunkDrop' / 'JunkDrop.lua').read_text(encoding='utf-8')
+                assert '[kkowo-plugin-zhcn v1]' not in orig_fk, '严禁修改 DaylightUI-Plugins 中的 FieldKit 源码'
+                assert '[kkowo-plugin-zhcn v1]' not in orig_jd, '严禁修改 DaylightUI-Plugins 中的 JunkDrop 源码'
+                checked.append('RXPGuides/dd_author.toc + FieldKit/JunkDrop/HALO 中文补丁 + 上游零改动')
+
+        # 5) Sandbox test of Patches/openmap_restore_name.py including SV table rename restoration + old OpenMap.lua archiving
+        om_spec = importlib.util.spec_from_file_location('om_restore_test', REPO / 'Patches' / 'openmap_restore_name.py')
+        om_mod = importlib.util.module_from_spec(om_spec)
+        om_spec.loader.exec_module(om_mod)
+
+        with tempfile.TemporaryDirectory(prefix='kk_om_restore_') as sb:
+            sb_root = pathlib.Path(sb) / 'wow'
+            sb_bk = pathlib.Path(sb) / 'bk'
+            om_kk = sb_root / 'Interface' / 'AddOns' / 'OpenMap-kkowo'
+            om_kk.mkdir(parents=True)
+            (om_kk / 'OpenMap-kkowo.toc').write_text(
+                '## Interface: 16001\n'
+                '## Title: |cffe6b85cOpen|rMap by kkowo\n'
+                '## Title-zhCN: |cffe6b85c大地图无缝拼接|r（kkowoUI 版）\n'
+                '## Version: 0.8.15-kkowo\n'
+                '## X-KkowoUI-RenamedFrom: OpenMap\n'
+                '# Upstream-Curse-Project-ID: 1735937\n'
+                '## IconTexture: Interface\\AddOns\\OpenMap-kkowo\\Media\\Textures\\OpenMapIcon\n'
+                '## SavedVariables: OpenMap_kkowoDB\n'
+                '## SavedVariablesPerCharacter: OpenMap_kkowoCharDB\n'
+                'Core.lua\n',
+                encoding='utf-8',
+            )
+            (om_kk / 'Core.lua').write_text(
+                'local tex = "Interface\\\\AddOns\\\\OpenMap-kkowo\\\\Media\\\\Tex"\n'
+                'OpenMap_kkowoDB = OpenMap_kkowoDB or {}\n',
+                encoding='utf-8',
+            )
+            acc_sv = sb_root / 'WTF' / 'Account' / '12345#1' / 'SavedVariables'
+            acc_sv.mkdir(parents=True)
+            (acc_sv / 'OpenMap.lua').write_text('\nOpenMapDB = { ["old"] = true }\n', encoding='utf-8')
+            (acc_sv / 'OpenMap-kkowo.lua').write_text('\nOpenMap_kkowoDB = { ["windowScale"] = 1.15 }\n', encoding='utf-8')
+            ch_dir = sb_root / 'WTF' / 'Account' / '12345#1' / '95' / 'Tester'
+            ch_dir.mkdir(parents=True)
+            (ch_dir / 'AddOns.txt').write_text('OpenMap: disabled\r\nOpenMap-kkowo: enabled\r\n', encoding='utf-8')
+
+            st, msg = om_mod.run(check_only=False, wow_root=str(sb_root), backup_dir=str(sb_bk), skip_wow_check=True)
+            assert st == 'PATCHED', f'OpenMap 还原状态异常: {st}: {msg}'
+            om_new = sb_root / 'Interface' / 'AddOns' / 'OpenMap'
+            assert om_new.is_dir() and not om_kk.exists(), 'OpenMap-kkowo 目录未还原为 OpenMap'
+            new_toc = (om_new / 'OpenMap.toc').read_text(encoding='utf-8')
+            assert 'X-KkowoUI-RenamedFrom' not in new_toc and '# Upstream-Curse-Project-ID: 1735937' in new_toc
+            assert '## Version: 0.8.15\n' in new_toc and '## SavedVariables: OpenMapDB' in new_toc
+            assert 'OpenMap-kkowo' not in new_toc
+            new_core = (om_new / 'Core.lua').read_text(encoding='utf-8')
+            assert 'OpenMap-kkowo' not in new_core and 'OpenMapDB' in new_core and 'OpenMap_kkowoDB' not in new_core
+            # Old OpenMap.lua archived, migrated SV has restored table name OpenMapDB with windowScale=1.15
+            assert (sb_bk / 'WTF_old_OpenMap' / '12345#1' / 'SavedVariables' / 'OpenMap.lua').is_file(), '旧 OpenMap.lua 未先归档'
+            migrated_sv = (acc_sv / 'OpenMap.lua').read_text(encoding='utf-8')
+            assert 'OpenMapDB =' in migrated_sv and '1.15' in migrated_sv and 'OpenMap_kkowoDB' not in migrated_sv
+            assert not (acc_sv / 'OpenMap-kkowo.lua').exists()
+            at = (ch_dir / 'AddOns.txt').read_text(encoding='utf-8')
+            assert 'OpenMap: enabled' in at and 'OpenMap-kkowo' not in at
+
+        return 'RXPGuides/dd_author.toc 保留 / OpenMap 还原+表名回写+性能补丁 / FieldKit+JunkDrop+HALO 中文补丁 / 上游源码零改动全通过'
+
+    check('回归-11：暂存补丁校验、OpenMap 还原（含 SV 表名回写）与上游源码零改动', test_11_staged_patches_and_openmap_restore)
+
+    # 12. Stage 3: AceDB profile baseline sync + conflict popup flag preservation + 7 third-party SV privacy zero-residual scan
+    def test_12_acedb_sync_conflict_flags_and_7_sv_privacy():
+        import importlib.util
+        import tempfile
+
+        psw_path = REPO / 'Tools' / 'prepare_share_wtf.py'
+        if not psw_path.is_file():
+            return '公开仓不含本地 prepare_share_wtf.py（跳过本机脱敏校验）'
+        spec = importlib.util.spec_from_file_location('psw_s3', psw_path)
+        psw = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(psw)
+
+        personal_names = {'AuthorMain', 'AltTwo', 'CN5 Realm 1 PvP', 'EnemyRogue', 'BuddyTeammate'}
+        pref_chars = ['AuthorMain']
+
+        sv_samples = {
+            'RXPGuides.lua': '''
+RXPData = {
+    ["gameVersion"] = 16001,
+    ["defaultProfile"] = false,
+    ["realmData"] = {
+        ["CN5 Realm 1 PvP"] = { ["bank"] = 12345 },
+    },
+    ["levelingTracker"] = {
+        ["AuthorMain"] = { ["level"] = 58, ["time"] = 99999 },
+    },
+    ["teammates"] = { "BuddyTeammate" },
+    ["itemUpgradeAHReplicateAt"] = 1796000000,
+}
+RXPDB = {
+    ["profileKeys"] = {
+        ["AuthorMain - CN5 Realm 1 PvP"] = "global",
+        ["AltTwo - CN5 Realm 1 PvP"] = "global",
+    },
+    ["profiles"] = {
+        ["global"] = {
+            ["guides"] = { ["guide1"] = "kept" },
+            ["reports"] = {
+                ["splits"] = {
+                    ["AuthorMain-60"] = { ["title"] = "AuthorMain run" },
+                },
+            },
+        },
+    },
+}
+RXPSettings = {
+    ["profileKeys"] = {
+        ["AuthorMain - CN5 Realm 1 PvP"] = "AuthorMain",
+        ["AltTwo - CN5 Realm 1 PvP"] = "AltTwo",
+    },
+    ["profiles"] = {
+        ["AuthorMain"] = {
+            ["showFlightTimers"] = false,
+            ["enableFlyStepAnnouncements"] = false,
+            ["alwaysSendBranded"] = false,
+            ["ignoreQuestieConflicts"] = true,
+            ["numMapPins"] = 3,
+            ["maxSoulShards"] = 24,
+            ["enableNonLeadMarking"] = false,
+            ["teammates"] = { "BuddyTeammate" },
+            ["guideProgress"] = { ["step"] = 18 },
+        },
+        ["AltTwo"] = {
+            ["showFlightTimers"] = true,
+        },
+        ["Default"] = {
+            ["showFlightTimers"] = true,
+            ["ignoreQuestieConflicts"] = false,
+        },
+    },
+}
+''',
+            'DaylightEssentials.lua': '''
+DaylightEssentialsDB = {
+    ["kos"] = {
+        ["enemyrogue"] = { ["name"] = "EnemyRogue", ["note"] = "ganked in STV" },
+    },
+    ["halo"] = {
+        ["AuthorMain-CN5 Realm 1 PvP"] = { ["seen"] = 12 },
+    },
+    ["haloOwners"] = {
+        ["Player-7125-1DBAC3F1"] = "AuthorMain-CN5 Realm 1 PvP",
+    },
+    ["xpBar"] = {
+        ["Player-7125-1DBAC3F1"] = { ["gains"] = { 500, 600 } },
+    },
+    ["clash"] = {
+        ["seen"] = { ["quickLoot"] = true },
+        ["picks"] = { ["quickLoot"] = "theirs" },
+    },
+    ["handover"] = {
+        ["asked"] = { ["selfBy"] = true },
+    },
+    ["guide"] = {
+        ["welcomed"] = true,
+    },
+    ["profileKeys"] = {
+        ["AuthorMain - CN5 Realm 1 PvP"] = "AuthorMain",
+    },
+    ["profiles"] = {
+        ["AuthorMain"] = { ["quickLoot"] = false, ["lootSparkles"] = true },
+        ["Default"] = { ["quickLoot"] = true },
+    },
+}
+''',
+            'DaylightUI_HALO.lua': '''
+HALODB = {
+    ["dataTooltipCatalog"] = {
+        ["chars"] = {
+            ["AuthorMain-CN5 Realm 1 PvP"] = { ["money"] = 999999, ["bags"] = { [6948] = 1 } },
+            ["AltTwo-CN5 Realm 1 PvP"] = { ["money"] = 888888, ["bank"] = { [2589] = 40 } },
+        },
+    },
+    ["gold"] = { ["AuthorMain"] = 999999 },
+    ["inventory"] = { ["AltTwo"] = { [1234] = 5 } },
+    ["cooldownPicker"] = { ["x"] = 10, ["y"] = 20 },
+    ["profileKeys"] = {
+        ["AuthorMain - CN5 Realm 1 PvP"] = "AuthorMain",
+    },
+    ["profiles"] = {
+        ["AuthorMain"] = { ["damageFontStartup"] = false, ["buffReturn"] = false, ["campAnnouncement"] = false },
+        ["Default"] = { ["damageFontStartup"] = true },
+    },
+}
+''',
+            'DaylightRecipes.lua': '''
+DaylightRecipesDB = {
+    ["chars"] = {
+        ["Player-7125-1DBAC3F1"] = { ["name"] = "AuthorMain", ["profs"] = { "Alchemy" } },
+    },
+    ["charOwners"] = {
+        ["Player-7125-1DBAC3F1"] = "AuthorMain-CN5 Realm 1 PvP",
+    },
+    ["shop"] = {
+        ["tag"] = "alchemy",
+        ["byChar"] = { ["AuthorMain"] = { [3371] = 20 } },
+        ["pick"] = { ["owner"] = "AuthorMain" },
+    },
+    ["duiProfitAsked"] = true,
+    ["priceAsk"] = { ["DaylightUI"] = true },
+    ["proflost"] = { ["asked"] = true },
+    ["autoReplace"] = true,
+}
+''',
+            'DaylightFishing.lua': '''
+DaylightFishingDB = {
+    ["chars"] = {
+        ["AuthorMain-CN5 Realm 1 PvP"] = {
+            ["session"] = { ["caught"] = 88, ["items"] = { [6303] = 40 } },
+        },
+    },
+    ["charOwners"] = {
+        ["Player-7125-1DBAC3F1"] = "AuthorMain-CN5 Realm 1 PvP",
+    },
+    ["catches"] = { ["total"] = 500 },
+    ["sessionHistory"] = { { ["fish"] = "Oily Blackmouth", ["char"] = "AuthorMain" } },
+    ["clash"] = { ["seen"] = { ["fishing"] = true } },
+    ["guide"] = { ["welcomed"] = true },
+}
+''',
+            'DaylightJunkDrop.lua': '''
+DaylightJunkDropDB = {
+    ["items"] = { [1111] = true },
+    ["ignored"] = { [6948] = true },
+    ["chars"] = { ["AuthorMain"] = { ["deleted"] = 12 } },
+    ["history"] = { { ["char"] = "AuthorMain", ["item"] = 1111 } },
+}
+''',
+            'DungeonsForever.lua': '''
+DungeonsForeverDB = {
+    ["dungeon"] = {
+        ["charQuestDone"] = { ["AuthorMain"] = { [1234] = true } },
+        ["bossKill"] = { ["Ragnaros"] = 5 },
+        ["instanceTrack"] = { ["log"] = { { ["char"] = "AuthorMain" } } },
+        ["dungeonView"] = "list",
+    },
+    ["real"] = {
+        ["Player-7125-1DBAC3F1"] = { ["zone"] = "MC" },
+    },
+    ["ui"] = {
+        ["zoneHint"] = { ["on"] = false },
+        ["bagCleanup"] = { ["on"] = false },
+        ["lootFilter"] = {
+            ["ver"] = 3,
+            ["CN5 Realm 1 PvP"] = { ["AuthorMain"] = { ["on"] = false } },
+        },
+    },
+}
+''',
+            'DungeonsForeverExplore.lua': '''
+DungeonsForeverExploreDB = {
+    ["explore"] = {
+        ["charFound"] = { ["AuthorMain"] = { [10] = true } },
+        ["subPage"] = "routes",
+    },
+}
+''',
+            'DaylightUI.lua': '''
+DaylightUIDB = {
+    ["welcome"] = 5,
+    ["questieAsked"] = true,
+    ["cdmGuideSeen"] = true,
+    ["characters"] = {
+        ["AuthorMain-CN5 Realm 1 PvP"] = { ["profile"] = "AuthorMain", ["guid"] = "Player-7125-1DBAC3F1" },
+    },
+    ["profileData"] = {
+        ["AuthorMain"] = {
+            ["modules"] = {
+                ["Quests"] = { ["questAccept"] = false },
+                ["DaylightFieldKitPetFood"] = { ["enabled"] = true },
+            },
+        },
+        ["DPS/Tank"] = {
+            ["modules"] = {
+                ["Quests"] = { ["questAccept"] = true },
+            },
+        },
+    },
+}
+DaylightUIAuctionDB = { ["prices"] = { [6303] = 2500 } }
+''',
+            'DaylightAddonSkins.lua': '''
+DaylightAddonSkinsDB = {
+    ["asked"] = { ["RXPGuides"] = true },
+    ["handed"] = { ["RXPGuides/dock"] = true },
+    ["profTrace"] = { "trace line" },
+    ["details"] = {
+        ["profiles"] = { ["AuthorMain"] = { ["bar"] = 1 } },
+    },
+}
+''',
+        }
+
+        with tempfile.TemporaryDirectory(prefix='kk_s3_priv_') as tmp:
+            sv_dir = pathlib.Path(tmp) / 'SavedVariables'
+            sv_dir.mkdir(parents=True)
+            for fn, content in sv_samples.items():
+                (sv_dir / fn).write_text(content, encoding='utf-8')
+
+            allowed = {fn[:-4] for fn in sv_samples}
+            drop, keep, failed, _ = psw.plan_account(
+                tmp, personal_names, True, allowed_addons=allowed,
+                trash_root=str(pathlib.Path(tmp) / '_trash'), preferred_chars=pref_chars
+            )
+            assert not drop and not failed, f'有效 SV 被异常丢弃或解析失败: drop={drop}, failed={failed}'
+            assert len(keep) == len(sv_samples)
+
+            # 1) Zero-residual scan across ALL 10 scrubbed SVs
+            hits = psw.residual_scan(tmp, personal_names, include_dir_name=False)
+            assert not hits, f'第三方 SV 脱敏后仍有隐私残留: {hits}'
+
+            # 2) Verify AceDB baseline sync on RXPGuides, DaylightEssentials, HALO
+            rxp_tops = dict(psw.parse_sv((sv_dir / 'RXPGuides.lua').read_text(encoding='utf-8')))
+            rxp_s = rxp_tops['RXPSettings']
+            assert len(psw.table_get(rxp_s, 'profileKeys').entries) == 0, 'RXPSettings.profileKeys 未清空'
+            rxp_profs = psw.table_get(rxp_s, 'profiles')
+            assert [k[1] for k, _ in rxp_profs.entries] == ['Default'], 'RXPSettings.profiles 残留个人 Profile'
+            rxp_def = psw.table_get(rxp_profs, 'Default')
+            assert psw.table_get(rxp_def, 'showFlightTimers').raw == 'false', 'RXP Default 未同步作者活跃开关 showFlightTimers=false'
+            assert psw.table_get(rxp_def, 'ignoreQuestieConflicts').raw == 'true', 'RXP ignoreQuestieConflicts 冲突标记丢失'
+            assert psw.table_get(rxp_def, 'numMapPins').raw == '3', 'RXP numMapPins 基线丢失'
+            assert len(psw.table_get(rxp_def, 'teammates').entries) == 0, 'RXP teammates 未清空'
+            assert len(psw.table_get(rxp_def, 'guideProgress').entries) == 0, 'RXP guideProgress 未清空'
+            # RXPData.defaultProfile.profile mirror
+            rxp_d = rxp_tops['RXPData']
+            dp_prof = psw.table_get(psw.table_get(rxp_d, 'defaultProfile'), 'profile')
+            assert psw.table_get(dp_prof, 'showFlightTimers').raw == 'false', 'RXPData.defaultProfile 未镜像活跃开关'
+            assert psw.table_get(dp_prof, 'ignoreQuestieConflicts').raw == 'true', 'RXPData.defaultProfile 未镜像冲突标记'
+            assert len(psw.table_get(rxp_d, 'realmData').entries) == 0, 'RXPData.realmData 未清空'
+            assert len(psw.table_get(rxp_d, 'levelingTracker').entries) == 0, 'RXPData.levelingTracker 未清空'
+            # RXPDB reports/splits cleared while guides preserved
+            rxp_db_g = psw.table_get(psw.table_get(rxp_tops['RXPDB'], 'profiles'), 'global')
+            assert len(psw.table_get(rxp_db_g, 'reports').entries) == 0, 'RXPDB.profiles.global.reports 未清空'
+            assert len(psw.table_get(rxp_db_g, 'guides').entries) == 1, 'RXPDB.profiles.global.guides 被误删'
+
+            # 3) DaylightEssentials: KOS/halo/xpBar cleared, AceDB synced, clash/handover/guide preserved
+            ess_db = dict(psw.parse_sv((sv_dir / 'DaylightEssentials.lua').read_text(encoding='utf-8')))['DaylightEssentialsDB']
+            assert len(psw.table_get(ess_db, 'kos').entries) == 0, 'DaylightEssentialsDB.kos 仇杀名单未清空'
+            assert len(psw.table_get(ess_db, 'halo').entries) == 0 and len(psw.table_get(ess_db, 'xpBar').entries) == 0
+            assert psw.table_get(psw.table_get(ess_db, 'clash'), 'seen') is not None, 'DaylightEssentialsDB.clash 冲突弹窗标记丢失'
+            assert psw.table_get(psw.table_get(ess_db, 'handover'), 'asked') is not None, 'DaylightEssentialsDB.handover 冲突标记丢失'
+            assert psw.table_get(psw.table_get(ess_db, 'guide'), 'welcomed').raw == 'true', 'DaylightEssentialsDB.guide.welcomed 丢失'
+            assert len(psw.table_get(ess_db, 'profileKeys').entries) == 0
+            ess_def = psw.table_get(psw.table_get(ess_db, 'profiles'), 'Default')
+            assert psw.table_get(ess_def, 'quickLoot').raw == 'false', 'Essentials Default 未同步 quickLoot=false'
+
+            # 4) HALO: cross-char inventory & gold cleared, AceDB Default synced
+            halo_db = dict(psw.parse_sv((sv_dir / 'DaylightUI_HALO.lua').read_text(encoding='utf-8')))['HALODB']
+            assert len(psw.table_get(psw.table_get(halo_db, 'dataTooltipCatalog'), 'chars').entries) == 0, 'HALO 跨角色库存未清空'
+            assert len(psw.table_get(halo_db, 'gold').entries) == 0 and len(psw.table_get(halo_db, 'inventory').entries) == 0
+            halo_def = psw.table_get(psw.table_get(halo_db, 'profiles'), 'Default')
+            assert psw.table_get(halo_def, 'damageFontStartup').raw == 'false', 'HALO Default 未同步 damageFontStartup=false'
+
+            # 5) Recipes / Fishing / JunkDrop / DungeonsForever / DaylightUI / AddonSkins checks
+            rec_db = dict(psw.parse_sv((sv_dir / 'DaylightRecipes.lua').read_text(encoding='utf-8')))['DaylightRecipesDB']
+            assert len(psw.table_get(rec_db, 'chars').entries) == 0 and len(psw.table_get(psw.table_get(rec_db, 'shop'), 'byChar').entries) == 0
+            assert psw.table_get(rec_db, 'duiProfitAsked').raw == 'true' and psw.table_get(rec_db, 'autoReplace').raw == 'true'
+
+            fish_db = dict(psw.parse_sv((sv_dir / 'DaylightFishing.lua').read_text(encoding='utf-8')))['DaylightFishingDB']
+            assert len(psw.table_get(fish_db, 'chars').entries) == 0 and len(psw.table_get(fish_db, 'catches').entries) == 0
+            assert len(psw.table_get(fish_db, 'sessionHistory').entries) == 0
+            assert psw.table_get(psw.table_get(fish_db, 'guide'), 'welcomed').raw == 'true'
+
+            jd_db = dict(psw.parse_sv((sv_dir / 'DaylightJunkDrop.lua').read_text(encoding='utf-8')))['DaylightJunkDropDB']
+            assert len(psw.table_get(jd_db, 'chars').entries) == 0 and len(psw.table_get(jd_db, 'history').entries) == 0
+            assert len(psw.table_get(jd_db, 'ignored').entries) == 1, 'JunkDrop 白名单被误清空'
+
+            df_db = dict(psw.parse_sv((sv_dir / 'DungeonsForever.lua').read_text(encoding='utf-8')))['DungeonsForeverDB']
+            df_dng = psw.table_get(df_db, 'dungeon')
+            assert len(psw.table_get(df_dng, 'charQuestDone').entries) == 0
+            assert len(psw.table_get(df_dng, 'bossKill').entries) == 0
+            assert len(psw.table_get(df_dng, 'instanceTrack').entries) == 0
+            assert len(psw.table_get(df_db, 'real').entries) == 0
+            df_lf = psw.table_get(psw.table_get(df_db, 'ui'), 'lootFilter')
+            assert [k[1] for k, _ in df_lf.entries] == ['ver'], 'DungeonsForever lootFilter 服务器子表未剥离'
+            assert psw.table_get(psw.table_get(psw.table_get(df_db, 'ui'), 'zoneHint'), 'on').raw == 'false'
+
+            dui_db = dict(psw.parse_sv((sv_dir / 'DaylightUI.lua').read_text(encoding='utf-8')))['DaylightUIDB']
+            assert len(psw.table_get(dui_db, 'characters').entries) == 0
+            dps_mods = psw.table_get(psw.table_get(psw.table_get(dui_db, 'profileData'), 'DPS/Tank'), 'modules')
+            assert psw.table_get(psw.table_get(dps_mods, 'Quests'), 'questAccept').raw == 'false', 'DaylightUIDB DPS/Tank 未同步作者活跃配置'
+            assert psw.table_get(psw.table_get(dps_mods, 'DaylightFieldKitPetFood'), 'enabled').raw == 'true', 'DaylightFieldKit 基线设置丢失'
+
+            skins_db = dict(psw.parse_sv((sv_dir / 'DaylightAddonSkins.lua').read_text(encoding='utf-8')))['DaylightAddonSkinsDB']
+            assert psw.table_get(skins_db, 'asked') is not None and psw.table_get(skins_db, 'profTrace') is None
+            assert len(psw.table_get(psw.table_get(skins_db, 'details'), 'profiles').entries) == 0
+
+        return 'AceDB 活跃->Default 同步 / RXP defaultProfile 镜像 / 账号级冲突标记保留 / 7 类第三方 SV 隐私 0 残留全通过'
+
+    check('回归-12：AceDB 基线同步、账号级冲突弹窗标记保留与 7 类第三方 SV 零泄露脱敏', test_12_acedb_sync_conflict_flags_and_7_sv_privacy)
 
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
