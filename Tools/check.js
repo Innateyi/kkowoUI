@@ -1,14 +1,20 @@
-// kkowoUI 严格静态检查器（基于 luaparse）
-// 检查：1) 语法正确性 2) 零未声明全局写入 3) 零先用后声明 local
-//       4) 禁止向暴雪核心全局框体表写字段 5) 顶层 local 数量上限
-//       6) 禁止读取未声明的 math_*/string_*/table_*/bit_* 本地别名
-//       7) 禁止 x and not F.IsSecret(x) 倒置机密值判断顺序
-//       8) 禁止 local x = obj:GetRegions()/GetChildren() 裸接多返回值（应包成 { obj:GetRegions() }）
-//       9) 禁止 DualRow 缺少第 4 参（应显式传 rightCfg 或 blank）
-//      10) 禁止裸调用未声明全局函数（拦截如 GetPrettyRadius() 拼写错函数名）
-//      11) 防污染：禁止 _G.X = ...（本插件命名空间/斜杠命令/约定变量除外），禁止替换外来对象
-//          （_G/暴雪框体/他插件/来源不明的参数）的大写方法 obj.Method = fn；确需如此须加注释
-//          -- kk-allow-override: 原因
+// kkowoUI 严格静态检查器（基于 luaparse）— DaylightUI Plugin 合规版
+// 检查：
+//   1) Lua 5.1 语法正确性（禁 bit32 / table.pack / table.unpack）
+//   2) 零未声明全局写入
+//   3) 零先用后声明 local
+//   4) 禁止向暴雪核心全局框体表写字段
+//   5) 顶层 local 数量上限（警告 > 150）
+//   6) 禁止读取未声明的 math_*/string_*/table_*/bit_* 本地别名
+//   7) 禁止 x and not F.IsSecret(x) 倒置机密值判断顺序
+//   8) 禁止 local x = obj:GetRegions()/GetChildren() 裸接多返回值
+//   9) 禁止 CreateTexture/CreateFontString/SetDrawLayer sublevel 越界 (-8..7)
+//  10) 禁止裸调用未声明全局函数
+//  11) 防污染：禁止未授权 _G.X = ... 及替换外来对象大写方法 obj.Method = fn
+//  12) 禁止依赖 DaylightUI 内部字段（Style.ClipLike、f.cost / *.cost、GetModule("UnitFrames").ns 及任意 GetModule(...).ns）
+//  13) 禁止残留 EllesmereUI / EUI / ElvUI 引用（Lua 源码与 .toc）
+//  14) .toc 规范检查：Title 必须以 (DaylightUI Plugin) 结尾、含 Category/Group、引用文件存在、kkowoUI.toc 首位加载 LocaleFix.lua
+//  15) 仓库隔离检查：Addon/ 下禁止混入 DaylightUI 目录或复制 stub.lua
 'use strict';
 
 const fs = require('fs');
@@ -18,7 +24,6 @@ let luaparse;
 const candidates = [
   path.join(__dirname, 'node_modules', 'luaparse'),
   process.env.LUAPARSE_PATH || '',
-  // 兄弟仓库里已安装的 luaparse（相对仓库上级目录，不写死盘符）
   path.join(__dirname, '..', '..', 'haaland', 'tools', 'node_modules', 'luaparse'),
   path.join(__dirname, '..', '..', 'kkowo', 'tools', 'node_modules', 'luaparse'),
   'luaparse',
@@ -40,7 +45,7 @@ const ALLOWED_GLOBALS = new Set([
   'kkowoUIDB',
   'kkowoUICharDB',
   'kkowoUIRecordDB',
-  // 改名前的旧存档变量（DB.Init 里搬到新名字后清空）
+  // 改名前的旧存档变量（DB.Init 里迁移后清空）
   'KkowoUIDB',
   'KkowoUICharDB',
   'SlashCmdList',
@@ -63,6 +68,11 @@ const ALLOWED_GLOBAL_CALLS = new Set([
   'CreateFrame',
 ]);
 const LOCAL_STDLIB_ALIAS_RE = /^(?:math|string|table|bit)_[A-Za-z0-9_]+$/;
+
+// 规则 13：残留 EUI / ElvUI 引用检测
+const LEGACY_UI_IDENT_RE = /^(?:EllesmereUI|EllesmereUIDB|EllesmereUI_|EUI|EUI_|ElvUI|ElvDB)/;
+const LEGACY_UI_STRING_RE = /\b(?:EllesmereUI\w*|EllesmereUIDB|ElvUI\w*|ElvDB|EUI_[A-Za-z0-9_]+)\b/;
+
 function isAllowedGlobal(name) {
   if (ALLOWED_GLOBALS.has(name)) return true;
   for (const p of ALLOWED_GLOBAL_PREFIXES) {
@@ -70,6 +80,7 @@ function isAllowedGlobal(name) {
   }
   return false;
 }
+
 function exprKey(node) {
   if (!node) return null;
   if (node.type === 'Identifier') return node.name;
@@ -79,8 +90,8 @@ function exprKey(node) {
   }
   return null;
 }
+
 function getIsSecretArg(node) {
-  // 匹配 not F.IsSecret(x) / not issecretvalue(x) / not IsSecret(x)
   if (!node || node.type !== 'UnaryExpression' || node.operator !== 'not') return null;
   const call = node.argument;
   if (!call || call.type !== 'CallExpression' || !call.arguments || call.arguments.length !== 1) return null;
@@ -96,6 +107,7 @@ function getIsSecretArg(node) {
   if (!isSecretCall) return null;
   return exprKey(call.arguments[0]);
 }
+
 function testsTargetBeforeSecret(node, targetKey) {
   if (!node || !targetKey) return false;
   if (exprKey(node) === targetKey) return true;
@@ -107,6 +119,7 @@ function testsTargetBeforeSecret(node, targetKey) {
   }
   return false;
 }
+
 function flattenAndChain(node, out = []) {
   if (node && node.type === 'LogicalExpression' && node.operator === 'and') {
     flattenAndChain(node.left, out);
@@ -116,6 +129,25 @@ function flattenAndChain(node, out = []) {
   }
   return out;
 }
+
+function isGetModuleCall(node) {
+  if (!node || node.type !== 'CallExpression' || !node.base) return false;
+  const b = node.base;
+  if (b.type === 'MemberExpression' && b.identifier && b.identifier.type === 'Identifier' && b.identifier.name === 'GetModule') {
+    return true;
+  }
+  return false;
+}
+
+function getStringLiteralValue(node) {
+  if (!node || node.type !== 'StringLiteral') return null;
+  if (typeof node.value === 'string') return node.value;
+  if (typeof node.raw === 'string') {
+    return node.raw.replace(/^(['"])(.*)\1$/s, '$2');
+  }
+  return null;
+}
+
 const FORBIDDEN_BLIZZ_WRITES = new Set([
   'WorldMapFrame',
   'SuperTrackedFrame',
@@ -131,7 +163,6 @@ function walkLua(dir, out = []) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
-      // 跳过 MIT 原样内嵌的第三方上游源码目录（如 kkowoUI_Tooltip/Vendor）
       if (ent.name === 'Vendor') continue;
       walkLua(full, out);
     } else if (ent.name.endsWith('.lua')) {
@@ -141,19 +172,111 @@ function walkLua(dir, out = []) {
   return out;
 }
 
-function collectAddonFiles() {
+function collectAddonFiles(baseDir = ADDON_BASE) {
   const out = [];
-  for (const ent of fs.readdirSync(ADDON_BASE, { withFileTypes: true })) {
+  if (!fs.existsSync(baseDir)) return out;
+  for (const ent of fs.readdirSync(baseDir, { withFileTypes: true })) {
     if (ent.isDirectory() && ent.name.startsWith('kkowoUI')) {
-      walkLua(path.join(ADDON_BASE, ent.name), out);
+      walkLua(path.join(baseDir, ent.name), out);
     }
   }
   return out.sort();
 }
 
-function checkFile(filePath) {
-  const rel = path.relative(ADDON_BASE, filePath);
-  const src = fs.readFileSync(filePath, 'utf8');
+function collectTocFiles(baseDir = ADDON_BASE) {
+  const out = [];
+  if (!fs.existsSync(baseDir)) return out;
+  for (const ent of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    if (ent.isDirectory() && ent.name.startsWith('kkowoUI')) {
+      const dir = path.join(baseDir, ent.name);
+      for (const f of fs.readdirSync(dir)) {
+        if (f.endsWith('.toc')) out.push(path.join(dir, f));
+      }
+    }
+  }
+  return out.sort();
+}
+
+function checkRepoIsolation(baseDir = ADDON_BASE) {
+  const errors = [];
+  const warnings = [];
+  if (!fs.existsSync(baseDir)) return { errors, warnings };
+  for (const ent of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    if (ent.isDirectory() && /^DaylightUI/i.test(ent.name)) {
+      errors.push(`Addon/${ent.name}: 严禁将 DaylightUI 目录复制进 kkowoUI Git 仓库（违反 LICENSE 合规边界）`);
+    }
+  }
+  // 检查整个仓库中是否误复制了 DaylightUI 的 tests/stub.lua
+  const repoRoot = path.dirname(baseDir);
+  const suspectStub = path.join(repoRoot, 'Tools', 'tests', 'stub.lua');
+  if (fs.existsSync(suspectStub)) {
+    errors.push('Tools/tests/stub.lua: 严禁将 DaylightUI 的 tests/stub.lua 复制进 kkowoUI 仓库，请按路径引用本地 D:\\code\\wow\\DaylightUI');
+  }
+  return { errors, warnings };
+}
+
+function checkTocSource(tocPath, src, baseDir = ADDON_BASE) {
+  const rel = path.relative(baseDir, tocPath);
+  const pkgName = path.basename(path.dirname(tocPath));
+  const errors = [];
+  const warnings = [];
+  const lines = src.split(/\r?\n/);
+  let title = null;
+  let category = null;
+  let group = null;
+  const listedLua = [];
+
+  lines.forEach((raw, idx) => {
+    const ln = raw.trim();
+    const lineNo = idx + 1;
+    if (!ln) return;
+    if (ln.startsWith('##')) {
+      const mTitle = ln.match(/^##\s*Title:\s*(.+)$/);
+      if (mTitle) title = mTitle[1].trim();
+      const mCat = ln.match(/^##\s*Category:\s*(.+)$/);
+      if (mCat) category = mCat[1].trim();
+      const mGrp = ln.match(/^##\s*Group:\s*(.+)$/);
+      if (mGrp) group = mGrp[1].trim();
+      if (/\b(?:EllesmereUI\w*|ElvUI\w*)\b/i.test(ln)) {
+        errors.push(`${rel}:${lineNo}: .toc 元数据残留禁止的 EUI/ElvUI 依赖或说明`);
+      }
+      return;
+    }
+    if (ln.startsWith('#')) return;
+    const cleanRel = ln.replace(/\s*\[.*\]\s*$/, '').trim();
+    if (!cleanRel) return;
+    const targetFile = path.join(path.dirname(tocPath), cleanRel.replace(/\\/g, path.sep));
+    if (!fs.existsSync(targetFile)) {
+      errors.push(`${rel}:${lineNo}: .toc 引用了不存在的文件 ${cleanRel}`);
+    }
+    if (cleanRel.toLowerCase().endsWith('.lua')) {
+      listedLua.push(cleanRel.replace(/\\/g, '/'));
+    }
+  });
+
+  if (!title) {
+    errors.push(`${rel}: 缺少 ## Title 字段`);
+  } else if (!/\(DaylightUI Plugin\)$/.test(title)) {
+    errors.push(`${rel}: ## Title 必须以 "(DaylightUI Plugin)" 结尾，当前为: ${title}`);
+  }
+  if (category !== 'DaylightUI Plugins') {
+    errors.push(`${rel}: 必须声明 ## Category: DaylightUI Plugins`);
+  }
+  if (group !== pkgName) {
+    errors.push(`${rel}: 必须声明 ## Group: ${pkgName}`);
+  }
+  if (pkgName === 'kkowoUI' && listedLua.length > 0 && listedLua[0] !== 'Core/LocaleFix.lua') {
+    errors.push(`${rel}: Core/LocaleFix.lua 必须列在 kkowoUI.toc 首个 Lua 加载位（当前首位为 ${listedLua[0]}）`);
+  }
+  return { errors, warnings };
+}
+
+function checkTocFile(tocPath, baseDir = ADDON_BASE) {
+  const src = fs.readFileSync(tocPath, 'utf8');
+  return checkTocSource(tocPath, src, baseDir);
+}
+
+function checkSource(src, rel) {
   const errors = [];
   const warnings = [];
   let ast;
@@ -164,7 +287,6 @@ function checkFile(filePath) {
     return { errors, warnings };
   }
 
-  // 收集文件顶层 local 声明及其首次出现行号
   const topLocals = new Map();
   let topLocalCount = 0;
 
@@ -190,8 +312,6 @@ function checkFile(filePath) {
     }
     return false;
   };
-  // 每个 local 的来源：own（本插件自建：表构造/vararg/CreateFrame/函数）、foreign（_G 或其他插件/暴雪对象）、
-  // param（函数参数，来源不明）、unknown。规则 11 据此判断是否在替换别人对象的方法。
   const originMaps = new WeakMap();
   const declareLocal = (name, origin) => {
     const top = scopes[scopes.length - 1];
@@ -207,7 +327,7 @@ function checkFile(filePath) {
         return (m && m.get(name)) || 'unknown';
       }
     }
-    return null; // 不是 local：全局
+    return null;
   };
   const OWN_CALLS = new Set(['setmetatable', 'CreateFrame']);
   function originOf(expr) {
@@ -225,15 +345,13 @@ function checkFile(filePath) {
       case 'MemberExpression':
       case 'IndexExpression': {
         let base = expr;
-        let first = null; // 紧贴根部的那一级字段名
+        let first = null;
         while (base && (base.type === 'MemberExpression' || base.type === 'IndexExpression')) {
           if (base.type === 'MemberExpression' && base.identifier) first = base.identifier.name;
           base = base.base;
         }
-        // 本插件自己的全局命名空间（_G.kkowoUI / _G.kkowoUI_*）视为自建
         if (base && base.type === 'Identifier' && (base.name === '_G' || originOfLocal(base.name) === null)
           && first && /^kkowoUI/.test(first) && base.name === '_G') return 'own';
-        // 斜杠命令注册是暴雪约定的插件写入口
         if (base && base.type === 'Identifier' && base.name === 'SlashCmdList' && originOfLocal('SlashCmdList') === null) return 'own';
         return originOf(base);
       }
@@ -261,7 +379,6 @@ function checkFile(filePath) {
     const prev = srcLines[line - 2] || '';
     return /kk-allow-override:/.test(cur) || /kk-allow-override:/.test(prev);
   };
-  // 允许写入的 _G 字段：本插件自己的全局命名空间 + 暴雪约定由插件设置的少数可调变量
   const ALLOWED_G_FIELDS = new Set(['DAMAGE_TEXT_FONT', 'ClickCastFrames']);
   const isAllowedGField = (n) => isAllowedGlobal(n) || ALLOWED_G_FIELDS.has(n) || /^kkowoUI/.test(n);
 
@@ -274,7 +391,6 @@ function checkFile(filePath) {
 
     switch (node.type) {
       case 'LocalStatement':
-        // 检查多返回值被单变量静默截断：local x = f:GetRegions() / f:GetChildren()
         if (node.variables && node.variables.length === 1 && node.init && node.init.length === 1) {
           const rhs = node.init[0];
           if (rhs && rhs.type === 'CallExpression' && rhs.base && rhs.base.type === 'MemberExpression'
@@ -283,7 +399,6 @@ function checkFile(filePath) {
             errors.push(`${rel}:${rhs.loc.start.line}: ${rhs.base.identifier.name}() 返回多值，禁止裸赋给单个 local（应写成 { ...:${rhs.base.identifier.name}() }）`);
           }
         }
-        // 先检查 init，再声明 variables
         visit(node.init);
         node.variables.forEach((v, i) => {
           const init = node.init ? node.init[i] : null;
@@ -292,21 +407,13 @@ function checkFile(filePath) {
         return;
 
       case 'CallExpression': {
-        // 检查裸调用未声明全局函数（本项目所有 WoW API 均走 _G.xxx 或文件顶层 local 缓存）
         if (node.base && node.base.type === 'Identifier') {
           const fnName = node.base.name;
           if (!hasLocal(fnName) && !ALLOWED_GLOBAL_CALLS.has(fnName)) {
             errors.push(`${rel}:${node.loc.start.line}: 调用了未声明的全局函数 ${fnName}()（疑似拼写错误或漏声明 local）`);
           }
         }
-        // 检查 DualRow 缺少第 4 个槽位参数（易导致半行右侧异常）
-        if (node.base && node.base.type === 'MemberExpression' && node.base.indexer === ':'
-          && node.base.identifier && node.base.identifier.type === 'Identifier'
-          && node.base.identifier.name === 'DualRow'
-          && node.arguments && node.arguments.length < 4) {
-          warnings.push(`${rel}:${node.loc.start.line}: DualRow 仅传了 ${node.arguments.length} 个参数，建议显式补全第 4 参 blank`);
-        }
-        // 检查 CreateTexture / CreateFontString / SetDrawLayer 的 sublevel 严格在 [-8, 7] 内
+        // 规则 9：CreateTexture / CreateFontString / SetDrawLayer sublevel [-8, 7]
         if (node.base && node.base.type === 'MemberExpression' && node.base.indexer === ':'
           && node.base.identifier && node.base.identifier.type === 'Identifier') {
           const mName = node.base.identifier.name;
@@ -372,12 +479,10 @@ function checkFile(filePath) {
             const line = v.loc.start.line;
             const key = (v.type === 'MemberExpression' && v.identifier && v.identifier.type === 'Identifier')
               ? v.identifier.name : null;
-            // 规则 11a：_G.X = ... 只允许本插件命名空间与少数约定变量（替换暴雪全局函数会污染其所有调用方）
             if (key && v.base && v.base.type === 'Identifier' && v.base.name === '_G'
               && !isAllowedGField(key) && !hasAllowOverride(line)) {
               errors.push(`${rel}:${line}: 禁止改写全局 _G.${key}（替换暴雪/他人全局会污染调用链；确需如此请加注释 -- kk-allow-override: 原因）`);
             }
-            // 规则 11b：替换外来对象（_G/他插件/暴雪框体/来源不明的参数）的大写方法：obj.Method = fn
             const idx = node.variables.indexOf(v);
             const rhs = node.init ? node.init[idx] : null;
             const rhsIsFn = rhs && (rhs.type === 'FunctionDeclaration' || rhs.type === 'Identifier' || rhs.type === 'MemberExpression');
@@ -388,7 +493,7 @@ function checkFile(filePath) {
             if (key && /^[A-Z]/.test(key) && rhsIsFn && v.base && !baseIsG && !baseIsSlash) {
               const o = originOf(v.base);
               if ((o === 'foreign' || o === 'param') && !hasAllowOverride(line)) {
-                errors.push(`${rel}:${line}: 疑似替换外来对象的方法 .${key}（会污染暴雪/他人调用链，应改用 hooksecurefunc；确需如此请加注释 -- kk-allow-override: 原因）`);
+                errors.push(`${rel}:${line}: 疑似替换外来对象的方法 .${key}（会污染暴雪/他人调用链；确需如此请加注释 -- kk-allow-override: 原因）`);
               }
             }
             visit(v);
@@ -444,7 +549,6 @@ function checkFile(filePath) {
               }
             }
           }
-          // 遍历叶子节点，避免同一条 and 链在子节点上重复报错
           for (const item of chain) visit(item);
           return;
         }
@@ -454,20 +558,45 @@ function checkFile(filePath) {
       }
 
       case 'MemberExpression': {
-        if (node.base && node.base.type === 'Identifier' && !hasLocal(node.base.name)
-          && node.identifier && node.identifier.type === 'Identifier') {
-          if (node.base.name === 'table' && (node.identifier.name === 'unpack' || node.identifier.name === 'pack')) {
-            errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2+ 的 table.${node.identifier.name}（WoW 5.1 请改用 unpack）`);
+        const prop = node.identifier && node.identifier.type === 'Identifier' ? node.identifier.name : null;
+        if (node.base && node.base.type === 'Identifier' && !hasLocal(node.base.name) && prop) {
+          if (node.base.name === 'table' && (prop === 'unpack' || prop === 'pack')) {
+            errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2+ 的 table.${prop}（WoW 5.1 请改用 unpack）`);
           } else if (node.base.name === 'bit32') {
-            errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2 的 bit32.${node.identifier.name}（WoW 5.1 请改用 bit 库）`);
+            errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2 的 bit32.${prop}（WoW 5.1 请改用 bit 库）`);
           }
+        }
+        // 规则 12：禁止使用 DaylightUI 内部字段
+        if (prop === 'ClipLike') {
+          errors.push(`${rel}:${node.loc.start.line}: 禁止使用 DaylightUI 内部字段 Style.ClipLike（只允许使用 API.md 公开接口）`);
+        }
+        if (prop === 'cost') {
+          errors.push(`${rel}:${node.loc.start.line}: 禁止访问内部字段 .cost（疑似依赖 DaylightUI f.cost；若为业务字段请改用 manaCost / sellPrice 等明确命名）`);
+        }
+        if (prop === 'ns' && isGetModuleCall(node.base)) {
+          const modArg = node.base.arguments && node.base.arguments[0] ? getStringLiteralValue(node.base.arguments[0]) : '';
+          errors.push(`${rel}:${node.loc.start.line}: 禁止访问 DaylightUI 内部模块表 GetModule("${modArg}").ns（只允许使用 API.md 公开接口）`);
+        }
+        if (prop && LEGACY_UI_IDENT_RE.test(prop)) {
+          errors.push(`${rel}:${node.loc.start.line}: 禁止残留旧框架引用 .${prop}（EllesmereUI/EUI/ElvUI 已退役）`);
         }
         visit(node.base);
         return;
       }
 
+      case 'StringLiteral': {
+        const val = getStringLiteralValue(node);
+        if (val && LEGACY_UI_STRING_RE.test(val)) {
+          errors.push(`${rel}:${node.loc.start.line}: 字符串中残留禁止的旧框架引用 "${val}"（EllesmereUI/EUI/ElvUI）`);
+        }
+        return;
+      }
+
       case 'Identifier': {
         const name = node.name;
+        if (LEGACY_UI_IDENT_RE.test(name)) {
+          errors.push(`${rel}:${node.loc.start.line}: 禁止残留旧框架标识符 ${name}（EllesmereUI/EUI/ElvUI 已退役）`);
+        }
         if (!hasLocal(name) && name === 'bit32') {
           errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2 的 bit32（WoW 5.1 请改用 bit 库）`);
         } else if (!hasLocal(name) && topLocals.has(name) && node.loc.start.line < topLocals.get(name)) {
@@ -492,17 +621,95 @@ function checkFile(filePath) {
   return { errors, warnings };
 }
 
+function checkFile(filePath, baseDir = ADDON_BASE) {
+  const rel = path.relative(baseDir, filePath);
+  const src = fs.readFileSync(filePath, 'utf8');
+  return checkSource(src, rel);
+}
+
+function runSelfTest() {
+  const cases = [
+    {
+      name: '拦截 Style.ClipLike',
+      src: 'local Style = {}\nStyle.ClipLike(a, b)\n',
+      expectErr: /ClipLike/,
+    },
+    {
+      name: '拦截 f.cost',
+      src: 'local function x(f) return f.cost end\n',
+      expectErr: /\.cost/,
+    },
+    {
+      name: '拦截 GetModule("UnitFrames").ns',
+      src: 'local u = _G.DaylightUI:GetModule("UnitFrames").ns.CastBar\n',
+      expectErr: /GetModule\("UnitFrames"\)\.ns/,
+    },
+    {
+      name: '拦截残留 EllesmereUI / EUI / ElvUI',
+      src: 'local a = _G.EllesmereUI\nlocal b = _G.ElvUI\nlocal c = _G.EUI_Foo\n',
+      expectErr: /旧框架/,
+    },
+    {
+      name: '合法 DaylightUI.API 代码通过',
+      src: 'local DUI = _G.DaylightUI\nlocal API = DUI and DUI.API\nlocal me = API and API.For("kkowoUI")\nlocal function ok(f) return f and f.manaCost end\n',
+      expectErr: null,
+    },
+  ];
+  let failed = 0;
+  for (const tc of cases) {
+    const { errors } = checkSource(tc.src, 'selftest.lua');
+    if (tc.expectErr) {
+      if (!errors.some((e) => tc.expectErr.test(e))) {
+        console.error('SELFTEST FAIL:', tc.name, '未命中预期报错，实际:', errors);
+        failed++;
+      } else {
+        console.log('SELFTEST PASS:', tc.name);
+      }
+    } else if (errors.length > 0) {
+      console.error('SELFTEST FAIL:', tc.name, '误报:', errors);
+      failed++;
+    } else {
+      console.log('SELFTEST PASS:', tc.name);
+    }
+  }
+  const badToc = checkTocSource(
+    path.join(ADDON_BASE, 'kkowoUI', 'kkowoUI.toc'),
+    '## Interface: 16001\n## Title: kkowoUI\n## Dependencies: EllesmereUI\n'
+  );
+  if (!badToc.errors.some((e) => e.includes('(DaylightUI Plugin)')) || !badToc.errors.some((e) => e.includes('EUI/ElvUI'))) {
+    console.error('SELFTEST FAIL: .toc 规则未命中:', badToc.errors);
+    failed++;
+  } else {
+    console.log('SELFTEST PASS: .toc Title 后缀与 EUI 依赖拦截');
+  }
+  process.exit(failed > 0 ? 1 : 0);
+}
+
 if (require.main === module) {
+  if (process.argv.includes('--selftest')) {
+    runSelfTest();
+  }
   const files = collectAddonFiles();
+  const tocs = collectTocFiles();
   let totalErrors = 0;
   let totalWarnings = 0;
+
+  const iso = checkRepoIsolation();
+  for (const e of iso.errors) { console.error('ERROR', e); totalErrors++; }
+  for (const w of iso.warnings) { console.warn('WARN ', w); totalWarnings++; }
+
+  for (const t of tocs) {
+    const { errors, warnings } = checkTocFile(t);
+    for (const e of errors) { console.error('ERROR', e); totalErrors++; }
+    for (const w of warnings) { console.warn('WARN ', w); totalWarnings++; }
+  }
   for (const f of files) {
     const { errors, warnings } = checkFile(f);
     for (const e of errors) { console.error('ERROR', e); totalErrors++; }
     for (const w of warnings) { console.warn('WARN ', w); totalWarnings++; }
   }
-  console.log(`\n检查完成：${files.length} 个 Lua 文件，${totalErrors} 个错误，${totalWarnings} 个警告`);
+  console.log(`\n检查完成：${tocs.length} 个 .toc + ${files.length} 个 Lua 文件，${totalErrors} 个错误，${totalWarnings} 个警告`);
   process.exit(totalErrors > 0 ? 1 : 0);
 }
 
-module.exports = { checkFile, collectAddonFiles };
+module.exports = { checkFile, checkSource, checkTocFile, checkTocSource, checkRepoIsolation, collectAddonFiles, collectTocFiles };
