@@ -989,12 +989,12 @@ local function ApplyVisuals()
     if db.showBackdrop then
         F.Theme.StyleLuminousCard(barFrame, {
             palette = "class",
-            radius = 7,
-            bgAlpha = 0.74,
+            radius = F.StyleTokens.GetRadius(F.StyleTokens.SURFACE.cardBar.radius),
+            bgAlpha = F.StyleTokens.SURFACE.cardBar.alpha,
             tintMix = 0.14,
             glowAlpha = 0.18,
             glowWidth = 140,
-            borderAlpha = 0.72,
+            borderAlpha = F.StyleTokens.SURFACE.cardBar.borderAlpha,
             leftBar = false,
         })
         if barFrame._fuiBg then barFrame._fuiBg:Hide() end

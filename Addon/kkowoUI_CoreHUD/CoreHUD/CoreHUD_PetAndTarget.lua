@@ -828,6 +828,137 @@ local function GetTargetClassificationTag(unit)
 end
 CH.GetTargetClassificationTag = GetTargetClassificationTag
 
+-- 分类徽章：独立于名字，名字过长时只截名字；颜色与长舱边框色阶同源
+local TARGET_BADGES = {
+    boss      = { text = "首领",     r = 0.94, g = 0.76, b = 0.36 },
+    rareelite = { text = "稀有精英", r = 0.74, g = 0.82, b = 0.94 },
+    rare      = { text = "稀有",     r = 0.74, g = 0.82, b = 0.94 },
+    elite     = { text = "精英",     r = 0.86, g = 0.72, b = 0.42 },
+}
+CH.TARGET_BADGES = TARGET_BADGES
+
+-- 返回 徽章键（或 nil）、等级文字、等级颜色 r,g,b；全部机密值安全（读不到就不显示）
+function CH.GetTargetIdentity(unit)
+    local cls = nil
+    if _G.UnitClassification then
+        local ok, v = pcall(_G.UnitClassification, unit)
+        if ok then cls = F.PlainString(v, nil) end
+    end
+    local lvl = nil
+    if _G.UnitLevel then
+        local ok, v = pcall(_G.UnitLevel, unit)
+        if ok then lvl = F.PlainNumber(v, nil) end
+    end
+    local badgeKey = nil
+    if cls == "worldboss" or lvl == -1 then
+        badgeKey = "boss"
+    elseif cls == "rareelite" or cls == "rare" or cls == "elite" then
+        badgeKey = cls
+    end
+    if lvl == -1 or (badgeKey == "boss" and not (lvl and lvl > 0)) then
+        return badgeKey, "??", 1.00, 0.36, 0.34
+    end
+    if not (lvl and lvl > 0) then
+        return badgeKey, "", 0.98, 0.99, 1.00
+    end
+    local r, g, b = 0.98, 0.99, 1.00
+    local fn = _G.GetCreatureDifficultyColor or _G.GetQuestDifficultyColor
+    if fn then
+        local ok, c = pcall(fn, lvl)
+        if ok and type(c) == "table" then
+            local cr, cg, cb = F.PlainNumber(c.r, nil), F.PlainNumber(c.g, nil), F.PlainNumber(c.b, nil)
+            if cr and cg and cb then
+                -- 难度色整体提亮一档，压在深色长舱上仍清晰
+                r, g, b = math_min(1, cr * 0.85 + 0.15), math_min(1, cg * 0.85 + 0.15), math_min(1, cb * 0.85 + 0.15)
+            end
+        end
+    end
+    return badgeKey, tostring(lvl), r, g, b
+end
+
+-- 等级 / 徽章 / 名字三段锚点：等级为空、徽章隐藏时名字自动前移，右端始终贴住血量数值
+function CH.LayoutTargetIdentityRow(f)
+    if not (f and f._nameText and f._levelText and f._badge and f._hpBar) then return end
+    local ts = F.PlainNumber(f._kkTargetScale, 1) or 1
+    local function px(base, minV)
+        local v = math_floor(base * ts + 0.5)
+        if minV and v < minV then v = minV end
+        return v
+    end
+    local edge, gap = px(8, 5), px(4, 3)
+    local hasLevel = (f._levelText:GetText() or "") ~= ""
+    local badge = f._badge
+    local badgeShown = badge:IsShown() == true
+
+    f._levelText:ClearAllPoints()
+    f._levelText:SetPoint("LEFT", f._hpBar, "LEFT", edge, 0)
+
+    if badgeShown then
+        local bh = px(14, 12)
+        local tw = F.PlainNumber(badge._text:GetStringWidth(), 0) or 0
+        badge:SetSize(math_max(bh, math_floor(tw + 0.5) + px(8, 6)), bh)
+        badge:ClearAllPoints()
+        if hasLevel then
+            badge:SetPoint("LEFT", f._levelText, "RIGHT", gap, 0)
+        else
+            badge:SetPoint("LEFT", f._hpBar, "LEFT", edge, 0)
+        end
+        local rad = math_min(ST.GetRadius("sm"), math_floor(bh / 2))
+        ST.ClearRoundedMask(badge)
+        if rad > 0 then ST.MaskTexture(badge, badge._bg, rad) end
+    end
+
+    f._nameText:ClearAllPoints()
+    if badgeShown then
+        f._nameText:SetPoint("LEFT", badge, "RIGHT", gap, 0)
+    elseif hasLevel then
+        f._nameText:SetPoint("LEFT", f._levelText, "RIGHT", gap, 0)
+    else
+        f._nameText:SetPoint("LEFT", f._hpBar, "LEFT", edge, 0)
+    end
+    if f._hpText then
+        f._nameText:SetPoint("RIGHT", f._hpText, "LEFT", -px(6, 4), 0)
+    end
+end
+
+-- 填充等级 / 徽章 / 名字（换目标、阵营/名字/分类变化时调用；不在高频血蓝事件里跑）
+function CH.ApplyTargetIdentity(f, unit)
+    if not (f and f._nameText) then return end
+    unit = unit or "target"
+    local badgeKey, lvlStr, lr, lg, lb = CH.GetTargetIdentity(unit)
+    if f._levelText then
+        f._levelText:SetText(lvlStr or "")
+        f._levelText:SetTextColor(lr or 1, lg or 1, lb or 1, 1)
+    end
+    local badge = f._badge
+    if badge then
+        local spec = badgeKey and TARGET_BADGES[badgeKey]
+        if spec then
+            badge._text:SetText(spec.text)
+            badge._bg:SetVertexColor(spec.r, spec.g, spec.b, 0.94)
+            badge._kkKey = badgeKey
+            badge:Show()
+        else
+            badge._kkKey = nil
+            badge:Hide()
+        end
+    end
+
+    local rawName = _G.UnitName and _G.UnitName(unit)
+    local tName = F.PlainString(rawName, nil)
+    if tName then
+        f._nameText:SetText(tName)
+    elseif type(rawName) ~= "nil" then
+        pcall(f._nameText.SetText, f._nameText, rawName)
+    else
+        f._nameText:SetText("")
+    end
+    if CH.UnitNameColor then
+        f._nameText:SetTextColor(CH.UnitNameColor(unit, 0.98, 0.99, 1.00))
+    end
+    CH.LayoutTargetIdentityRow(f)
+end
+
 local function UpdateTargetChassisBorder(unit)
     local f = CH.topTargetFrame
     if not (f and f._chassis) then return end
@@ -932,7 +1063,8 @@ local function BuildTopTargetHUD()
     })
     f._ppBar = ppBar
 
-    -- 全内嵌单块排布：左端目标名+等级，右端独立血量数值 + 百分比（12.1 机密值双通道安全）
+    -- 全内嵌单块排布（信息层级）：左「等级(难度色) · 分类徽章 · 名字」，右「血量数值(小/暗) + 百分比(大/亮)」
+    -- 名字只截断自己，徽章与等级永远完整可见；血量数值自适应宽度，长数字不再被截成「…」
     local targetTextLayer = CreateFrame("Frame", nil, chassis)
     targetTextLayer:SetAllPoints(chassis)
     targetTextLayer:SetFrameLevel(hpBar:GetFrameLevel() + 7)
@@ -940,31 +1072,55 @@ local function BuildTopTargetHUD()
     f._textLayer = targetTextLayer
 
     local hpPctText = targetTextLayer:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(hpPctText, 11, 0.96, 0.98, 1.00, 0.98)
+    ST.ApplyText(hpPctText, 13, 0.98, 0.99, 1.00, 1)
     hpPctText:SetShadowOffset(1, -1)
     hpPctText:SetPoint("RIGHT", hpBar, "RIGHT", -8, 0)
-    hpPctText:SetWidth(42)
+    -- 百分比保留「100%」宽度，避免 2/3 位数切换时左侧数值左右抖动
+    hpPctText:SetWidth(40)
     hpPctText:SetJustifyH("RIGHT")
     hpPctText:SetWordWrap(false)
     f._hpPctText = hpPctText
 
     local hpText = targetTextLayer:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(hpText, 11, 0.90, 0.93, 0.98, 0.94)
+    ST.ApplyText(hpText, 10, 0.86, 0.90, 0.96, 0.78)
     hpText:SetShadowOffset(1, -1)
     hpText:SetPoint("RIGHT", hpPctText, "LEFT", -6, 0)
-    hpText:SetWidth(68)
     hpText:SetJustifyH("RIGHT")
     hpText:SetWordWrap(false)
     f._hpText = hpText
 
+    local levelText = targetTextLayer:CreateFontString(nil, "OVERLAY")
+    ST.ApplyText(levelText, 11, 0.98, 0.99, 1.00, 1)
+    levelText:SetShadowOffset(1, -1)
+    levelText:SetPoint("LEFT", hpBar, "LEFT", 8, 0)
+    levelText:SetJustifyH("LEFT")
+    levelText:SetWordWrap(false)
+    f._levelText = levelText
+
+    local badge = CreateFrame("Frame", nil, targetTextLayer)
+    badge:SetSize(28, 14)
+    badge:SetFrameLevel(targetTextLayer:GetFrameLevel() + 1)
+    badge:EnableMouse(false)
+    local badgeBg = badge:CreateTexture(nil, "BACKGROUND")
+    badgeBg:SetAllPoints()
+    badgeBg:SetTexture(ST.TEX.FLAT)
+    badge._bg = badgeBg
+    local badgeText = badge:CreateFontString(nil, "OVERLAY")
+    ST.ApplyText(badgeText, 10, 0.08, 0.06, 0.04, 1)
+    badgeText:SetShadowColor(0, 0, 0, 0)
+    badgeText:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    badgeText:SetWordWrap(false)
+    badge._text = badgeText
+    badge:Hide()
+    f._badge = badge
+
     local nameText = targetTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(nameText, 12, 0.98, 0.99, 1.00, 1)
     nameText:SetShadowOffset(1, -1)
-    nameText:SetPoint("LEFT", hpBar, "LEFT", 8, 0)
-    nameText:SetPoint("RIGHT", hpText, "LEFT", -6, 0)
     nameText:SetJustifyH("LEFT")
     nameText:SetWordWrap(false)
     f._nameText = nameText
+    CH.LayoutTargetIdentityRow(f)
 
     -- 目标的目标（右上顶沿紧贴同源迷你胶囊：完全不挤占下方目标光环，OT 锁我亮红边）
     local totBar = CreateWingBar(f, 108, 16, false)

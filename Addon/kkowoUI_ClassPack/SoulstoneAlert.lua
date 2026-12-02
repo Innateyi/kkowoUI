@@ -1378,12 +1378,12 @@ local function CreateCard()
     card._clicksOn = false
     F.Theme.StyleLuminousCard(card, {
         r = COLOR_WARLOCK[1], g = COLOR_WARLOCK[2], b = COLOR_WARLOCK[3],
-        radius = 7,
-        bgAlpha = 0.82,
+        radius = F.StyleTokens.GetRadius(F.StyleTokens.SURFACE.card.radius),
+        bgAlpha = F.StyleTokens.SURFACE.card.alpha,
         tintMix = 0.18,
         glowAlpha = 0.26,
         glowWidth = 104,
-        borderAlpha = 0.80,
+        borderAlpha = F.StyleTokens.SURFACE.card.borderAlpha,
         leftBar = true,
     })
 
@@ -1587,12 +1587,12 @@ local function PaintCardTone(card, tone, r, g, b, pulsing)
     card._lastTone = tone
     F.Theme.PaintLuminousCard(card, {
         r = r, g = g, b = b,
-        radius = 7,
-        bgAlpha = 0.82,
+        radius = F.StyleTokens.GetRadius(F.StyleTokens.SURFACE.card.radius),
+        bgAlpha = F.StyleTokens.SURFACE.card.alpha,
         tintMix = pulsing and 0.24 or 0.18,
         glowAlpha = pulsing and 0.34 or 0.24,
         glowWidth = 104,
-        borderAlpha = pulsing and 0.90 or 0.78,
+        borderAlpha = pulsing and 0.90 or F.StyleTokens.SURFACE.card.borderAlpha,
         leftBar = true,
     })
     if F.StyleTokens and F.StyleTokens.ApplyBarGradient then

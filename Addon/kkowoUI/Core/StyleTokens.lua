@@ -128,14 +128,51 @@ ST.COLORS = {
     glass       = { 0.040, 0.046, 0.062, 0.24 },
 }
 
--- 字号三档：说明 / 正文 / 标题（数值大字另用 value）
-ST.FONT = { caption = 10, body = 12, title = 14, value = 16 }
+-- 字号三档：说明 / 正文 / 标题（数值大字另用 value）；min = 自有文字的最小字号（2K 下 9px 中文发糊难读）
+ST.FONT = { caption = 10, body = 12, title = 14, value = 16, min = 10 }
+
+-- 圆角三档（默认圆角设置下的像素值；玩家在「圆角与动效」里改全局圆角时按比例缩放，设为 0 即全部直角）
+ST.RADIUS = { sm = 4, md = 6, lg = 8 }
+
+-- 暗玻璃表面三档：全套件面板只从这里取底板透明度 / 描边透明度 / 圆角，不再各写各的数字
+--   window：独立窗口与弹出面板（副本追踪、复制框、诊断、扩展插件窗口……）
+--   bar   ：工具条、抽屉、贴边小条（收件条、邮件抽屉、宏助手条……）
+--   input ：内嵌输入框与内容框
+ST.SURFACE = {
+    window = { alpha = 0.93, borderAlpha = 0.88, radius = "lg" },
+    bar    = { alpha = 0.92, borderAlpha = 0.86, radius = "md" },
+    input  = { alpha = 0.96, borderAlpha = 0.70, radius = "sm" },
+    -- 职业渐变流光卡（StyleLuminousCard / PaintLuminousCard）：card = 信息卡片，cardBar = 贴边工具条
+    card    = { alpha = 0.82, borderAlpha = 0.72, radius = "lg" },
+    cardBar = { alpha = 0.76, borderAlpha = 0.74, radius = "md" },
+}
+
+-- 圆角档位 -> 实际像素：未自定义全局圆角时直接用档位值；自定义后按「自定义值 / 默认 7」等比缩放
+function ST.GetRadius(key)
+    local base = ST.RADIUS[key] or ST.RADIUS.md
+    local r = ST.GetCornerRadius(nil)
+    if r == nil then return base end
+    if r <= 0 then return 0 end
+    return math_max(2, math_floor(base * r / 7 + 0.5))
+end
+
+-- 生成 Theme.StyleRoundedPanel 的选项：kind 取 ST.SURFACE 档位，extra 只放非视觉参数（accentBorder / fade 等）
+function ST.SurfaceOpts(kind, extra)
+    local s = ST.SURFACE[kind] or ST.SURFACE.window
+    local o = { alpha = s.alpha, borderAlpha = s.borderAlpha, radius = ST.GetRadius(s.radius), surface = kind }
+    if extra then
+        for k, v in pairs(extra) do o[k] = v end
+    end
+    return o
+end
 
 -- 条内 / 卡片文字统一排版：无硬描边 + 1px 柔和投影（叠在亮色渐变条上依旧锐利，
 -- OUTLINE + 投影两层叠加会把中文字形糊成一团）
 function ST.ApplyText(fs, size, r, g, b, a)
     if not fs then return end
-    F.Theme.ApplyFont(fs, size or ST.FONT.body, "", r or 0.96, g or 0.97, b or 0.99, a or 1)
+    local sz = size or ST.FONT.body
+    if sz < ST.FONT.min then sz = ST.FONT.min end
+    F.Theme.ApplyFont(fs, sz, "", r or 0.96, g or 0.97, b or 0.99, a or 1)
     if fs.SetShadowColor then
         fs:SetShadowColor(0, 0, 0, 0.78)
         fs:SetShadowOffset(1, -1)

@@ -5768,6 +5768,113 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-69：脱战有序队列与双按钮回调', test_69_ordered_ooc_queue_and_dual_button)
 
+    # 70. 目标条信息层级：等级(难度色) · 分类徽章 · 名字 三段独立；百分比 > 名字 > 数值；数值自适应宽度；机密值安全
+    def test_70_target_identity_row():
+        lua, mock, _ = boot_full()
+
+        def set_target(**kw):
+            spec = {'exists': True, 'name': '迪菲亚巫师', 'guid': 'Creature-0-1-1-1-450-1', 'hp': 1500000, 'hpMax': 1500000,
+                    'canAttack': True, 'isFriend': False}
+            spec.update(kw)
+            mock.SetUnit('target', lua.table_from(spec))
+            mock.FireEvent('PLAYER_TARGET_CHANGED')
+
+        read = lua.eval(r'''function()
+            local f = kkowoUI._CoreHUD.topTargetFrame
+            local function anchorOf(fs)
+                local _, rel = fs:GetPoint(1)
+                if rel == f._levelText then return "level" end
+                if rel == f._badge then return "badge" end
+                if rel == f._hpBar then return "bar" end
+                return tostring(rel)
+            end
+            local lr, lg, lb = f._levelText:GetTextColor()
+            local _, nameSz = f._nameText:GetFont()
+            local _, pctSz = f._hpPctText:GetFont()
+            local _, hpSz = f._hpText:GetFont()
+            return {
+                level = f._levelText:GetText() or "",
+                levelR = lr, levelG = lg,
+                badgeShown = f._badge:IsShown() == true,
+                badgeText = f._badge._text:GetText() or "",
+                name = f._nameText:GetText() or "",
+                nameAnchor = anchorOf(f._nameText),
+                nameSz = nameSz, pctSz = pctSz, hpSz = hpSz,
+                hpW = f._hpText:GetWidth(),
+            }
+        end''')
+
+        set_target(level=60, classification='normal')
+        normal = read()
+        set_target(level=62, classification='elite', name='黑石深渊的超长名字精英守卫队长')
+        elite = read()
+        set_target(level=-1, classification='worldboss', name='拉格纳罗斯')
+        boss = read()
+        mock.SetSecretAPIs(lua.table_from({'UnitLevel': True, 'UnitClassification': True}))
+        set_target(name='机密目标')
+        secret = read()
+        mock.SetSecretAPIs(None)
+        mock.SetUnit('target', None)
+
+        assert normal.level == '60' and not normal.badgeShown and normal.name == '迪菲亚巫师' and normal.nameAnchor == 'level', \
+            f'普通目标：等级/名字分段或名字锚点异常（名字不应再拼「 · 等级」）: {dict(normal)}'
+        assert elite.badgeShown and elite.badgeText == '精英' and elite.nameAnchor == 'badge' and ' · ' not in elite.name, \
+            f'精英目标：徽章未独立显示/名字未接在徽章后: {dict(elite)}'
+        assert boss.level == '??' and boss.badgeText == '首领' and float(boss.levelR) > 0.9 and float(boss.levelG) < 0.5, \
+            f'首领目标：等级应为红色 ??、徽章「首领」: {dict(boss)}'
+        assert secret.level == '' and not secret.badgeShown and secret.nameAnchor == 'bar' and secret.name == '机密目标', \
+            f'机密等级/分类时应隐藏等级与徽章、名字前移: {dict(secret)}'
+        assert float(normal.pctSz) > float(normal.nameSz) > float(normal.hpSz) >= 10, \
+            f'信息层级字号应为 百分比 > 名字 > 数值 >= 10: {dict(normal)}'
+        assert float(normal.hpW) == 0, f'血量数值仍被固定宽度截断（应自适应）: {dict(normal)}'
+        return f"普通/精英/首领/机密四类分段正确 + 字号层级 {normal.pctSz}>{normal.nameSz}>{normal.hpSz} + 数值自适应宽度"
+
+    check('审计回归-70：目标条等级/徽章/名字分段与数值层级', test_70_target_identity_row)
+
+    # 71. 设计变量：表面三档 + 卡片两档 + 圆角随全局圆角缩放（0 = 直角）+ 自有文字 10px 下限 + 面板调用点不再手写数值
+    def test_71_style_tokens_surfaces():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function()
+            local F = kkowoUI
+            local ST = F.StyleTokens
+            local mdb = ST.GetMotionDB()
+            local out = {}
+            local saved = mdb.cornerRadius
+            mdb.cornerRadius = nil
+            out.defLg, out.defMd, out.defSm = ST.GetRadius("lg"), ST.GetRadius("md"), ST.GetRadius("sm")
+            local w = ST.SurfaceOpts("window", { accentBorder = true })
+            out.winAlpha, out.winRad, out.winAccent = w.alpha, w.radius, w.accentBorder == true
+            mdb.cornerRadius = 0
+            out.squareLg = ST.GetRadius("lg")
+            mdb.cornerRadius = 10
+            out.bigLg = ST.GetRadius("lg")
+            mdb.cornerRadius = saved
+            local fs = UIParent:CreateFontString(nil, "OVERLAY")
+            ST.ApplyText(fs, 9)
+            local _, sz = fs:GetFont()
+            out.floored = sz
+            return out
+        end''')()
+        assert (res.defLg, res.defMd, res.defSm) == (8, 6, 4), f'默认圆角三档应为 8/6/4: {dict(res)}'
+        assert abs(float(res.winAlpha) - 0.93) < 1e-6 and res.winRad == 8 and res.winAccent, f'SurfaceOpts 窗口档异常: {dict(res)}'
+        assert res.squareLg == 0 and res.bigLg == 11, f'圆角未随全局圆角缩放（0 应直角，10 应放大到 11）: {dict(res)}'
+        assert res.floored == 10, f'ST.ApplyText 未执行 10px 下限: {dict(res)}'
+
+        import re as _re
+        offenders = []
+        for p in ADDON_BASE.rglob('*.lua'):
+            if 'Vendor' in p.parts or p.name == 'Theme.lua':
+                continue
+            txt = p.read_text(encoding='utf-8')
+            for m in _re.finditer(r'StyleRoundedPanel\([^,]+,\s*\{[^}]*\balpha\s*=\s*0\.\d+', txt):
+                offenders.append(f'{p.name}:{txt[:m.start()].count(chr(10)) + 1}')
+            for m in _re.finditer(r'(?:StyleLuminousCard|PaintLuminousCard)\([^)]*?radius\s*=\s*\d', txt, _re.S):
+                offenders.append(f'{p.name}:{txt[:m.start()].count(chr(10)) + 1}')
+        assert not offenders, f'仍有面板/流光卡手写透明度或圆角数值（应改用 ST.SurfaceOpts / ST.SURFACE）: {offenders}'
+        return '圆角 8/6/4 + 随全局圆角缩放(0→直角, 10→11) + SurfaceOpts 窗口档 + 10px 下限 + 面板/流光卡 0 处手写数值'
+
+    check('审计回归-71：设计变量（表面/圆角/最小字号）收口', test_71_style_tokens_surfaces)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

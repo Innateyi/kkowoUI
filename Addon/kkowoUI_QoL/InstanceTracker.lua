@@ -607,7 +607,7 @@ local function EnsurePanel()
         end
     end)
     f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-    F.Theme.StyleRoundedPanel(f, { alpha = 0.94, borderAlpha = 0.88, radius = 8, accentBorder = false })
+    F.Theme.StyleRoundedPanel(f, F.StyleTokens.SurfaceOpts("window", { accentBorder = false }))
     local function ClosePanel()
         if F.Theme and F.Theme.StopFade then F.Theme.StopFade(f, 1) end
         f:Hide()

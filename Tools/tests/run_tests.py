@@ -5803,7 +5803,9 @@ def run_all():
         src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
         assert 'GetAdaptiveScale' in src and 'GetHUDScale' in src, '目标/宠物框缺少等比缩放上限逻辑'
         assert 'UpdateTargetChassisBorder' in src, '目标条缺少首领/精英/稀有边框色阶逻辑'
-        assert 'nameText:SetPoint("LEFT", hpBar, "LEFT", 8, 0)' in src and \
+        # B 批：左端改为「等级 · 徽章 · 名字」三段，名字在等级/徽章之后内嵌左对齐
+        assert 'levelText:SetPoint("LEFT", hpBar, "LEFT", 8, 0)' in src and \
+               'f._nameText:SetPoint("LEFT", f._hpBar, "LEFT", edge, 0)' in src and \
                'nameText:SetJustifyH("LEFT")' in src, '目标名字未内嵌左对齐'
         assert 'hpPctText:SetPoint("RIGHT", hpBar, "RIGHT", -8, 0)' in src and \
                'hpText:SetPoint("RIGHT", hpPctText, "LEFT", -6, 0)' in src, '目标血量与百分比未右端独立内嵌'

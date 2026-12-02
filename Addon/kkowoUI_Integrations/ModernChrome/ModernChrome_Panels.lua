@@ -2304,7 +2304,7 @@ do
 
             F.Theme.PaintPrettyCardOverlay(card, 0.44, 0.90, 0.92, 22, {
                 rounded = true,
-                radius = 6,
+                radius = F.StyleTokens.GetRadius("md"),
                 alpha = 0.78,
                 haloAlpha = 0.14,
                 haloSpread = 10,

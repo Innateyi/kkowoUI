@@ -813,24 +813,8 @@ local function RefreshTopTargetIdentity()
         f._ppBar._bar._kkGradPType = nil
     end
 
-    -- 左名 + 等级/精英标
-    local rawName = _G.UnitName and _G.UnitName("target")
-    local tName = F.PlainString(rawName, nil)
-    local kind, tagStr = "normal", ""
-    if CH.GetTargetClassificationTag then
-        kind, tagStr = CH.GetTargetClassificationTag("target")
-    end
-    if tName then
-        local prefix = (kind == "rare") and "[稀有] " or ""
-        if tagStr and tagStr ~= "" then
-            f._nameText:SetText(prefix .. tName .. " · " .. tagStr)
-        else
-            f._nameText:SetText(prefix .. tName)
-        end
-    elseif type(rawName) ~= "nil" then
-        pcall(f._nameText.SetText, f._nameText, rawName)
-    end
-    f._nameText:SetTextColor(CH.UnitNameColor("target", 0.98, 0.99, 1.00))
+    -- 左「等级(难度色) · 分类徽章 · 名字」
+    CH.ApplyTargetIdentity(f, "target")
 end
 
 -- 目标的目标没有自己的单位事件：血量随目标高频事件做 0.25s 节流的轻量刷新（只动血条）
@@ -1436,10 +1420,13 @@ local function ApplyTargetGeometry(forceStyle)
     local totalW = barW + pad * 2
     local fullH = tHpH + tGap + tPpH + pad * 2
     local noPpH = tHpH + pad * 2
-    local tNameFont = math_max(9, math_min(20, ScalePx(12, ts, 9)))
-    local tHpFont = math_max(9, math_min(18, ScalePx(11, ts, 9)))
-    local tPctFont = math_max(9, math_min(18, ScalePx(11, ts, 9)))
-    local tTotFont = math_max(8, math_min(16, ScalePx(10, ts, 8)))
+    -- 信息层级：百分比最大最亮（一眼读血），名字次之，等级与血量数值更小更暗；最小 10px（ST.FONT.min）
+    local tNameFont = math_max(10, math_min(20, ScalePx(12, ts, 10)))
+    local tLevelFont = math_max(10, math_min(18, ScalePx(11, ts, 10)))
+    local tHpFont = math_max(10, math_min(16, ScalePx(10, ts, 10)))
+    local tPctFont = math_max(10, math_min(20, ScalePx(13, ts, 10)))
+    local tBadgeFont = math_max(10, math_min(14, ScalePx(10, ts, 10)))
+    local tTotFont = math_max(10, math_min(16, ScalePx(10, ts, 10)))
     local tTotW = ScalePx(108, ts, 72)
     local tTotH = ScalePx(16, ts, 12)
 
@@ -1470,23 +1457,32 @@ local function ApplyTargetGeometry(forceStyle)
     f._ppBar:SetPoint("TOPLEFT", f._hpBar, "BOTTOMLEFT", 0, -tGap)
 
     local edgePad = ScalePx(8, ts, 5)
-    local pctW = ScalePx(42, ts, 30)
-    local hpW = ScalePx(68, ts, 46)
-    ST.ApplyText(f._hpPctText, tPctFont, 0.96, 0.98, 1.00, 0.98)
-    ST.ApplyText(f._hpText, tHpFont, 0.90, 0.93, 0.98, 0.94)
+    -- 百分比固定为「100%」宽度防抖；血量数值不再限宽（SetWidth(0) = 按文字自适应），长数字不再被截成「…」
+    local pctW = ScalePx(40, ts, 30)
+    ST.ApplyText(f._hpPctText, tPctFont, 0.98, 0.99, 1.00, 1)
+    ST.ApplyText(f._hpText, tHpFont, 0.86, 0.90, 0.96, 0.78)
     ST.ApplyText(f._nameText, tNameFont, 0.98, 0.99, 1.00, 1)
+    if f._levelText then ST.ApplyText(f._levelText, tLevelFont, 0.98, 0.99, 1.00, 1) end
+    if f._badge and f._badge._text then
+        ST.ApplyText(f._badge._text, tBadgeFont, 0.08, 0.06, 0.04, 1)
+        f._badge._text:SetShadowColor(0, 0, 0, 0)
+    end
     f._hpPctText:ClearAllPoints()
     f._hpPctText:SetPoint("RIGHT", f._hpBar, "RIGHT", -edgePad, 0)
     f._hpPctText:SetWidth(pctW)
     f._hpPctText:SetJustifyH("RIGHT")
     f._hpText:ClearAllPoints()
     f._hpText:SetPoint("RIGHT", f._hpPctText, "LEFT", -ScalePx(6, ts, 4), 0)
-    f._hpText:SetWidth(hpW)
+    f._hpText:SetWidth(0)
     f._hpText:SetJustifyH("RIGHT")
-    f._nameText:ClearAllPoints()
-    f._nameText:SetPoint("LEFT", f._hpBar, "LEFT", edgePad, 0)
-    f._nameText:SetPoint("RIGHT", f._hpText, "LEFT", -ScalePx(6, ts, 4), 0)
     f._nameText:SetJustifyH("LEFT")
+    if CH.LayoutTargetIdentityRow then
+        CH.LayoutTargetIdentityRow(f)
+    end
+    -- 等级文字颜色在 ApplyText 里被重置为白色：重新按难度着色
+    if CH.ApplyTargetIdentity and f:IsShown() then
+        CH.ApplyTargetIdentity(f, "target")
+    end
 
     if f._totBar then
         f._totBar:SetSize(tTotW, tTotH)

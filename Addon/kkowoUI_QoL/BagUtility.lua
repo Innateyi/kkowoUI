@@ -565,7 +565,7 @@ local function EnsureMacroHelperBar()
         macroHelperBar = CreateFrame("Frame", "kkowoUI_MacroHelperBar", mf)
         macroHelperBar:SetSize(480, 56)
         macroHelperBar:SetPoint("TOPLEFT", mf, "BOTTOMLEFT", 0, -4)
-        F.Theme.StyleRoundedPanel(macroHelperBar, { alpha = 0.92, borderAlpha = 0.86, radius = 7 })
+        F.Theme.StyleRoundedPanel(macroHelperBar, F.StyleTokens.SurfaceOpts("bar"))
 
         local function makeBtn(text, w, x, y, tip, onClick)
             local b = CreateFrame("Button", nil, macroHelperBar)

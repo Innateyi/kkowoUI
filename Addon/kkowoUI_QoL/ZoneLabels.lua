@@ -180,7 +180,7 @@ local lastRedrawSig = nil
 local zoneLevelCache = {}
 
 local BOTTOM_BAR_OPTS = {
-    radius = 6,
+    radius = F.StyleTokens.RADIUS.md,
     alpha = 0.86,
     haloAlpha = 0.12,
     haloSpread = 8,
@@ -188,7 +188,7 @@ local BOTTOM_BAR_OPTS = {
     headerBottomAlpha = 0.00,
 }
 local ROUTE_PIN_OPTS = {
-    radius = 6,
+    radius = F.StyleTokens.RADIUS.md,
     alpha = 0.88,
     haloAlpha = 0.14,
     haloSpread = 8,
@@ -203,7 +203,7 @@ local PLATFORM_BANNER_OPTS = {
     headerBottomAlpha = 0.00,
 }
 local NP_BADGE_OPTS = {
-    radius = 6,
+    radius = F.StyleTokens.RADIUS.md,
     alpha = 0.86,
     haloAlpha = 0.15,
     haloSpread = 10,

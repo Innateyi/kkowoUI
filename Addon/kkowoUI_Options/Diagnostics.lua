@@ -79,7 +79,7 @@ local function EnsureHarvestUI()
     f:SetFrameLevel(120)
     f:EnableMouse(false)
     if F.Theme and F.Theme.StyleRoundedPanel then
-        F.Theme.StyleRoundedPanel(f, { alpha = 0.92, borderAlpha = 0.86, radius = 7 })
+        F.Theme.StyleRoundedPanel(f, F.StyleTokens.SurfaceOpts("window"))
     elseif F.Theme and F.Theme.StylePanel then
         F.Theme.StylePanel(f, 0.90, 0.85)
     end

@@ -361,12 +361,12 @@ local function BuildPanel()
     p:SetHeight(HEADER_H + ROW_H * 19 + GROUP_GAP * 2 + 8)
     F.Theme.StyleLuminousCard(p, {
         palette = "class",
-        radius = 8,
-        bgAlpha = 0.82,
+        radius = F.StyleTokens.GetRadius(F.StyleTokens.SURFACE.card.radius),
+        bgAlpha = F.StyleTokens.SURFACE.card.alpha,
         tintMix = 0.14,
         glowAlpha = 0.18,
         glowWidth = 124,
-        borderAlpha = 0.72,
+        borderAlpha = F.StyleTokens.SURFACE.card.borderAlpha,
         leftBar = false,
     })
     p:Hide()
@@ -514,12 +514,12 @@ RefreshNow = function()
     -- 每次刷新按当前尺寸重画职业渐变流光卡片（高度随衬衣/战袍开关动态变化）
     F.Theme.PaintLuminousCard(panel, {
         palette = "class",
-        radius = 8,
-        bgAlpha = 0.82,
+        radius = F.StyleTokens.GetRadius(F.StyleTokens.SURFACE.card.radius),
+        bgAlpha = F.StyleTokens.SURFACE.card.alpha,
         tintMix = 0.14,
         glowAlpha = 0.18,
         glowWidth = 124,
-        borderAlpha = 0.72,
+        borderAlpha = F.StyleTokens.SURFACE.card.borderAlpha,
         leftBar = false,
     })
     if panel._headLine and ST.GetClassGradient and ST.ApplyGradient then

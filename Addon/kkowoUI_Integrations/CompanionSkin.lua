@@ -278,13 +278,7 @@ ApplyFrameSkin = function(frame, enable, mode)
             local lvl = F.PlainNumber(frame.GetFrameLevel and frame:GetFrameLevel(), 10) or 10
             ov:SetFrameLevel(lvl > 0 and (lvl - 1) or 0)
             if F.Theme and F.Theme.StyleRoundedPanel then
-                F.Theme.StyleRoundedPanel(ov, {
-                    radius = 8,
-                    alpha = 0.93,
-                    borderAlpha = 0.88,
-                    borderLevel = 5,
-                    fade = false,
-                })
+                F.Theme.StyleRoundedPanel(ov, F.StyleTokens.SurfaceOpts("window", { borderLevel = 5, fade = false }))
             end
             ov:Show()
         end

@@ -545,12 +545,12 @@ local function LayoutAndStyle()
     if showBg then
         F.Theme.StyleLuminousCard(barFrame, {
             palette = "class",
-            radius = 7,
-            bgAlpha = 0.76,
+            radius = F.StyleTokens.GetRadius(F.StyleTokens.SURFACE.cardBar.radius),
+            bgAlpha = F.StyleTokens.SURFACE.cardBar.alpha,
             tintMix = 0.16,
             glowAlpha = 0.22,
             glowWidth = 136,
-            borderAlpha = 0.76,
+            borderAlpha = F.StyleTokens.SURFACE.cardBar.borderAlpha,
             leftBar = false,
         })
         if barFrame._fuiBg then barFrame._fuiBg:Hide() end
