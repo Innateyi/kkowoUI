@@ -4,7 +4,6 @@
 --    • GTFO（补齐 zhCN.lua 缺失的 40 条 12.x / 经典服选项与提示）
 --    • BigWigs_Classic（补齐 3 条非触发器文案；2 条首领喊话触发器按审批不机翻）
 --    • BugSack（核验 54/54 全汉化，纳入 /kk selftest 抽查）
---    • 注：Auctionator 已按重构决策停用，其 5 条译文仅保留于数据表不主动注入，日后装回时可复用
 ----------------------------------------------------------------------
 local _G = _G
 local F = _G.kkowoUI
@@ -61,16 +60,6 @@ local GTFO_ZH = {
     Help_EncounterRegistrationBlocked = { "Encounter alerts may not work this pull due to combat lockdown.", "因战斗锁定，本次首领战警报可能无法生效。" },
     Help_SettingsDuringRestrictions = { "Cannot change GTFO enabled state while addon restrictions are active.", "插件限制生效期间无法切换 GTFO 启用状态。" },
 }
-
--- 备用词条（Auctionator 默认停用，此处不主动加载；仅保留供将来装回时参考）
-local AUCTIONATOR_ZH_STANDBY = {
-    PAST_AUTHOR_HEADER = { "Past Author", "历任作者" },
-    SUPPORT_HEADER = { "Get support", "获取支持" },
-    DISCORD = { "Discord", "社区频道" },
-    AUCTIONATOR = { "Auctionator", "拍卖助手" },
-    CONFIG_SELLING_IGNORE_ITEM_LEVEL = { "Ignore item level when searching for matching auctions", "搜索同类拍卖时忽略物品等级" },
-}
-F.Integrations.AuctionatorStandbyZh = AUCTIONATOR_ZH_STANDBY
 
 local function ApplyGTFO()
     local tbl = _G.GTFOLocal

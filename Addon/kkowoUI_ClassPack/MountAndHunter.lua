@@ -712,7 +712,11 @@ local function BuildPetHappinessTooltipLines()
         lines[#lines + 1] = string_format("宠物造成 %d%% 伤害", dmgPct)
     end
     local loyaltyFn = (_G.C_PetInfo and _G.C_PetInfo.GetPetLoyalty) or _G.GetPetLoyalty
-    local loyalty = loyaltyFn and F.PlainString(loyaltyFn(), nil) or nil
+    local loyalty = nil
+    if type(loyaltyFn) == "function" then
+        local okL, rawL = pcall(loyaltyFn)
+        if okL then loyalty = F.PlainString(rawL, nil) end
+    end
     if loyalty and loyalty ~= "" then
         lines[#lines + 1] = loyalty
     end
@@ -926,10 +930,6 @@ end
 
 local function TogglePetFeedMenu(anchor)
     if not (feedMod._active and IsHunterPlayer() and UnitExistsSafe("pet")) then return false end
-    if petFeedMenu and petFeedMenu:IsShown() then
-        HidePetFeedMenu()
-        return true
-    end
     if InCombatLockdown and InCombatLockdown() then
         if _G.UIErrorsFrame and _G.UIErrorsFrame.AddMessage then
             pcall(_G.UIErrorsFrame.AddMessage, _G.UIErrorsFrame, "战斗中无法打开喂食菜单。", 1, 0.30, 0.34)
@@ -937,6 +937,10 @@ local function TogglePetFeedMenu(anchor)
             F.Print("战斗中无法打开喂食菜单，请脱战后重试。")
         end
         return false
+    end
+    if petFeedMenu and petFeedMenu:IsShown() then
+        HidePetFeedMenu()
+        return true
     end
 
     if _G.GameTooltip then _G.GameTooltip:Hide() end
@@ -1169,7 +1173,11 @@ function feedMod:OnEnable()
             end)
             petStyleHandle = F.me.On("StyleChanged", function()
                 if petFeedBtn then F.SkinFrame(petFeedBtn, { bgAlpha = 0.88 }) end
-                if petFeedMenu then F.SkinFrame(petFeedMenu, { window = true }) end
+                if petFeedMenu then
+                    F.RunOutOfCombat("kkowoUI_PetFeedStyle", function()
+                        if petFeedMenu then F.SkinFrame(petFeedMenu, { window = true }) end
+                    end)
+                end
             end)
         end
     end

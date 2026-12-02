@@ -716,36 +716,34 @@ local function RegisterDataTextsOnce()
     pcall(me.AddDataText, "instances", {
         label = "爆本计数",
         events = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "UPDATE_INSTANCE_INFO" },
-        interval = 10,
+        poll = true,
         text = function()
-            if not mod._active then return "" end
+            if not mod._active then return nil end
             local st = ComputeWindowStats()
             local c = F.GetColors()
             local col = st.locked and c.BAD or (st.inHour >= st.hourCap - 1 and c.WARN or c.GOOD)
-            local hex = F.RGBToHex(col[1], col[2], col[3])
-            return string_format("爆本 |cff%s%d/%d|r", hex, st.inHour, st.hourCap)
+            return "爆本", string_format("%d/%d", st.inHour, st.hourCap), col[1], col[2], col[3]
         end,
-        tip = function(t)
-            if not (t and t.AddDoubleLine) then return end
+        tooltip = function(tip)
+            if not (tip and tip.Line) then return end
             local st = ComputeWindowStats()
-            t:AddLine("爆本计时与副本进度", 1, 1, 1)
-            t:AddDoubleLine("1 小时进本", string_format("%d / %d", st.inHour, st.hourCap), 0.78, 0.80, 0.86, 1, 1, 1)
+            tip.Line("1 小时进本", string_format("%d / %d", st.inHour, st.hourCap))
             if st.inHour > 0 then
-                t:AddDoubleLine(st.locked and "解锁倒计时" or "最早过期", FormatDuration(st.nextFreeSec), 0.78, 0.80, 0.86, 1, 0.85, 0.42)
+                tip.Line(st.locked and "解锁倒计时" or "最早过期", FormatDuration(st.nextFreeSec))
             end
             if st.dayCap > 0 then
-                t:AddDoubleLine("24 小时进本", string_format("%d / %d", st.inDay, st.dayCap), 0.78, 0.80, 0.86, 0.86, 0.88, 0.94)
+                tip.Line("24 小时进本", string_format("%d / %d", st.inDay, st.dayCap))
             end
             local locks = CollectActiveLockouts()
             if #locks > 0 then
-                t:AddLine(" ")
-                t:AddLine("全账号副本 CD", 0.94, 0.82, 0.48)
+                if tip.Text then tip.Text(" ") end
+                if tip.Title then tip.Title("全账号副本 CD") end
                 for i = 1, math_min(#locks, 6) do
                     local lk = locks[i]
-                    t:AddDoubleLine(string_format("%s · %s (%d/%d)", lk.char, lk.name, lk.done, lk.total), FormatDuration(lk.rem), 0.86, 0.88, 0.92, 0.68, 0.74, 0.82)
+                    tip.Line(string_format("%s · %s (%d/%d)", lk.char, lk.name, lk.done, lk.total), FormatDuration(lk.rem))
                 end
             end
-            t:AddLine("左键：打开爆本明细面板 · 右键：重置所有副本", 0.37, 0.83, 0.65)
+            if tip.Hint then tip.Hint("左键：打开爆本明细面板 · 右键：重置所有副本") end
         end,
         click = function(btn)
             if btn == "RightButton" then
@@ -759,38 +757,37 @@ local function RegisterDataTextsOnce()
     pcall(me.AddDataText, "xprate", {
         label = "经验速率",
         events = { "PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "QUEST_LOG_UPDATE" },
-        interval = 15,
+        poll = true,
         text = function()
-            if not mod._active then return "" end
+            if not mod._active then return nil end
             local maxLvl = (_G.GetMaxPlayerLevel and F.PlainNumber(_G.GetMaxPlayerLevel(), 60)) or 60
             local xp = UpdateXPSession()
             if xp.level >= maxLvl then
-                return "满级"
+                return "经验", "满级"
             end
             if xp.perHour > 0 then
-                return string_format("经验 %s/时", F.FormatShortNumber(xp.perHour))
+                return "经验", string_format("%s/时", F.FormatShortNumber(xp.perHour))
             end
             local pct = (xp.max > 0) and (xp.cur / xp.max * 100) or 0
-            return string_format("经验 %.1f%%", pct)
+            return "经验", string_format("%.1f%%", pct)
         end,
-        tip = function(t)
-            if not (t and t.AddDoubleLine) then return end
+        tooltip = function(tip)
+            if not (tip and tip.Line) then return end
             local xp = UpdateXPSession()
             local questXP = GetCompletedQuestXP(false)
             local rem = math_max(0, xp.max - xp.cur)
-            t:AddLine("升级速率统计", 1, 1, 1)
-            t:AddDoubleLine("当前等级", string_format("%d 级", xp.level), 0.78, 0.80, 0.86, 1, 1, 1)
-            t:AddDoubleLine("当前 / 上限", string_format("%s / %s (%.1f%%)", F.FormatShortNumber(xp.cur), F.FormatShortNumber(xp.max), xp.cur / math_max(1, xp.max) * 100), 0.78, 0.80, 0.86, 1, 1, 1)
-            t:AddDoubleLine("升级还需", F.FormatShortNumber(rem), 0.78, 0.80, 0.86, 1, 0.85, 0.42)
+            tip.Line("当前等级", string_format("%d 级", xp.level))
+            tip.Line("当前 / 上限", string_format("%s / %s (%.1f%%)", F.FormatShortNumber(xp.cur), F.FormatShortNumber(xp.max), xp.cur / math_max(1, xp.max) * 100))
+            tip.Line("升级还需", F.FormatShortNumber(rem))
             if questXP > 0 then
-                t:AddDoubleLine("可交任务经验", "+" .. F.FormatShortNumber(questXP), 0.95, 0.62, 0.26, 1.00, 0.76, 0.36)
+                tip.Line("可交任务经验", "+" .. F.FormatShortNumber(questXP))
             end
-            t:AddDoubleLine("本次获得 / 速率", string_format("%s (%s/时)", F.FormatShortNumber(xp.gained), F.FormatShortNumber(xp.perHour)), 0.78, 0.80, 0.86, 0.37, 0.88, 0.68)
-            t:AddDoubleLine("本级耗时 / 在线", string_format("%s / %s", FormatDuration(xp.levelSec), FormatDuration(xp.sessionSec)), 0.78, 0.80, 0.86, 0.86, 0.88, 0.94)
+            tip.Line("本次获得 / 速率", string_format("%s (%s/时)", F.FormatShortNumber(xp.gained), F.FormatShortNumber(xp.perHour)))
+            tip.Line("本级耗时 / 在线", string_format("%s / %s", FormatDuration(xp.levelSec), FormatDuration(xp.sessionSec)))
             if xp.perHour > 0 and rem > 0 then
-                t:AddDoubleLine("预计升级耗时", FormatDuration(rem / xp.perHour * 3600), 0.78, 0.80, 0.86, 0.45, 0.86, 1.00)
+                tip.Line("预计升级耗时", FormatDuration(rem / xp.perHour * 3600))
             end
-            t:AddLine("右键：重置本次经验速率统计", 0.37, 0.83, 0.65)
+            if tip.Hint then tip.Hint("右键：重置本次经验速率统计") end
         end,
         click = function(btn)
             if btn == "RightButton" then

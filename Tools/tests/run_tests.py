@@ -225,6 +225,8 @@ def run_all():
         assert db.modules.markBar.iconSize == 26, '有效模块设置丢失'
         assert db.modules.channelBar.worldChannelName == '自定义世界', 'chatBar 偏好未迁至 channelBar'
         assert db.modules.macroAndSocial.autoPickBestReward is True, 'questAuto.pickBestReward 未迁移'
+        # 校验 DB.lua 受损表恢复与移除旧 whisperSound 迁移
+        assert db.modules.channelBar.whisperSound is None, '废弃 whisperSound 不应再从旧 chatBar 迁移'
         return 'v2 存档无缝升至 Schema v3：废弃键已清洗，有效偏好已继承'
 
     check('Schema v3 存档迁移与废弃键清理', t_db_v3_migration)
@@ -271,8 +273,32 @@ def run_all():
         F = lua.globals().kkowoUI
         assert F.db.selftest is not None and F.db.selftest.failed == 0, f'selftest 失败: {F.db.selftest}'
         assert F.Modules.IsEventAllowed('COMBAT_LOG_EVENT_UNFILTERED') is False, 'CLEU 未拦截'
-        assert F.TestHarness.GetLastReport() is not None
-        return f'/kk 与 /dui 路由全通过，selftest {F.db.selftest.passed} 项全绿'
+        rep = F.TestHarness.GetLastReport()
+        assert rep is not None and rep.mode == 'edge' and rep.fail == 0, f'/kk test edge 存在失败项: {rep and rep.fail}'
+        # 校验 /dui 设置页采用 get/set/default 直连 kkowoUIDB（单一数据源，无双存储漂移）
+        ok_opts = lua.eval(r'''(function()
+            local DUI = _G.DaylightUI
+            local F = _G.kkowoUI
+            local modSpec = DUI._Mock.Modules.kkowoUI
+            local pages = modSpec and modSpec.options and modSpec.options.pages
+            if not pages then return false end
+            local found = 0
+            for _, pg in ipairs(pages) do
+                for _, grp in ipairs(pg.groups or {}) do
+                    for _, item in ipairs(grp.items or {}) do
+                        if item.type == "toggle" then
+                            assert(item.key == nil, "toggle 不应再写入 DaylightUIDB 双存储 key")
+                            assert(type(item.get) == "function" and type(item.set) == "function" and type(item.default) == "function",
+                                "toggle 缺少 get/set/default 回调")
+                            found = found + 1
+                        end
+                    end
+                end
+            end
+            return found >= 25
+        end)()''')
+        assert ok_opts is True, '/dui 插件设置页未采用 get/set/default 单一数据源'
+        return f'/kk 与 /dui 路由全通过，selftest {F.db.selftest.passed} 项全绿，test edge {rep["pass"]}/{rep["pass"]} 通过'
 
     check('/kk 与 /dui 命令分发与自检', t_slash_and_selftest)
 
@@ -302,16 +328,28 @@ def run_all():
         assert cb_mod.SetWorldChannelName(cb_mod, '大脚世界频道') is True
         assert cb_mod.SetWorldChannelName(cb_mod, '12345') is False
 
-        # InstanceTracker: instances & xprate DataTexts registered
-        dts = DUI._Mock.DataTexts
-        inst_dt = dts['kkowoUI:instances']
-        xp_dt = dts['kkowoUI:xprate']
-        assert inst_dt is not None, '未注册 instances DataText'
-        assert xp_dt is not None, '未注册 xprate DataText'
-        inst_txt = inst_dt.text()
-        xp_txt = xp_dt.text()
-        assert '爆本' in str(inst_txt), f'instances DataText 文本异常: {inst_txt}'
-        assert ('经验' in str(xp_txt)) or ('满级' in str(xp_txt)), f'xprate DataText 文本异常: {xp_txt}'
+        # InstanceTracker: instances & xprate DataTexts registered with REAL DaylightUI Broker contract
+        ok_dt = lua.eval(r'''(function()
+            local DUI = _G.DaylightUI
+            local dts = DUI._Mock.DataTexts
+            local inst = dts["kkowoUI:instances"]
+            local xp = dts["kkowoUI:xprate"]
+            assert(inst ~= nil and xp ~= nil, "未注册 instances / xprate DataText")
+            assert(inst.poll == true and xp.poll == true, "DataText 必须使用 poll = true（而非非法 interval）")
+            assert(type(inst.tooltip) == "function" and type(xp.tooltip) == "function", "DataText 必须使用 tooltip 回调（而非非法 tip）")
+            local il, iv = inst.text()
+            assert(il == "爆本" and type(iv) == "string" and iv:find("/", 1, true), "instances text() 应返回 (label, value, r, g, b)")
+            local xl, xv = xp.text()
+            assert(xl == "经验" and type(xv) == "string" and xv ~= "", "xprate text() 应返回 (label, value)")
+            local tip1 = DUI._Mock.MakeBrokerTip()
+            inst.tooltip(tip1)
+            assert(#tip1.lines >= 2, "instances Broker.TIP tooltip 无输出行")
+            local tip2 = DUI._Mock.MakeBrokerTip()
+            xp.tooltip(tip2)
+            assert(#tip2.lines >= 4, "xprate Broker.TIP tooltip 无输出行")
+            return true
+        end)()''')
+        assert ok_dt is True, 'InstanceTracker DataText 未满足 DaylightUI Broker 真实契约'
         mock.RunSlash('/kk', 'inst')
         assert lua.globals().kkowoUI_InstanceTrackerFrame.IsShown(lua.globals().kkowoUI_InstanceTrackerFrame), '/kk inst 未打开面板'
         mock.RunSlash('/kk', 'inst')

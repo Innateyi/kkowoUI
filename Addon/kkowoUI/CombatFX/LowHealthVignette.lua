@@ -96,8 +96,9 @@ end
 
 local function PaintEdges(r, g, b, a)
     if not vignetteFrame then return end
+    if type(a) == "nil" then a = 1 end
     for i = 1, 4 do
-        vignetteFrame._edges[i]:SetVertexColor(r, g, b, a or 1)
+        vignetteFrame._edges[i]:SetVertexColor(r, g, b, a)
     end
 end
 
@@ -105,10 +106,10 @@ local function EnsureSecretCurve(thrFrac)
     if cachedCurve and cachedCurveThr == thrFrac then return cachedCurve end
     if not (F.AnimKit and F.AnimKit.CreateColorCurve) then return nil end
     local curve = F.AnimKit.CreateColorCurve({
-        { 0.0,                        VIGNETTE_RGB[1], VIGNETTE_RGB[2], VIGNETTE_RGB[3], 1 },
-        { thrFrac,                    VIGNETTE_RGB[1], VIGNETTE_RGB[2], VIGNETTE_RGB[3], 1 },
-        { math_min(1.0, thrFrac + 0.0005), 0, 0, 0, 1 },
-        { 1.0,                        0, 0, 0, 1 },
+        { 0.0,                             VIGNETTE_RGB[1], VIGNETTE_RGB[2], VIGNETTE_RGB[3], 1 },
+        { thrFrac,                         VIGNETTE_RGB[1], VIGNETTE_RGB[2], VIGNETTE_RGB[3], 1 },
+        { math_min(1.0, thrFrac + 0.0005), 0, 0, 0, 0 },
+        { 1.0,                             0, 0, 0, 0 },
     })
     if curve then
         cachedCurve = curve
@@ -182,9 +183,9 @@ local function EvaluateHealth()
         if curve and type(_G.UnitHealthPercent) == "function" then
             local ok, col = pcall(_G.UnitHealthPercent, "player", false, curve)
             if ok and col and col.GetRGBA then
-                local okR, r, g, b = pcall(col.GetRGBA, col)
+                local okR, r, g, b, a = pcall(col.GetRGBA, col)
                 if okR then
-                    PaintEdges(r, g, b, 1)
+                    PaintEdges(r, g, b, a)
                     local maxA = math_max(0.20, math_min(1.0, F.PlainNumber(db.maxAlpha, 0.72) or 0.72))
                     vignetteFrame:SetAlpha(maxA * 0.70)
                     vignetteFrame:Show()
@@ -192,17 +193,21 @@ local function EvaluateHealth()
                         F.AnimKit.SetPulsePlaying(pulseAG, true)
                     end
                     inSecretMode = true
+                    return
                 end
             end
         end
+        inSecretMode = false
+        SetActive(false)
         return
     end
 
+    local wasSecret = inSecretMode
     inSecretMode = false
     if type(hp) == "number" and type(mx) == "number" and mx > 0 then
         local pct = (hp / mx) * 100
         local want = hp > 0 and pct <= thr
-        if want ~= isLowNow then
+        if wasSecret or want ~= isLowNow then
             isLowNow = want
             SetActive(want)
             if want and db.playSound == true and _G.PlaySound then
@@ -214,7 +219,12 @@ local function EvaluateHealth()
             end
         elseif want and not vignetteFrame:IsShown() then
             SetActive(true)
+        elseif (not want) and vignetteFrame:IsShown() then
+            SetActive(false)
         end
+    elseif wasSecret or vignetteFrame:IsShown() then
+        isLowNow = false
+        SetActive(false)
     end
 end
 

@@ -467,6 +467,46 @@ local function LearnSpellID(entry, sid)
     end
 end
 
+local legacyFlareInfo = { left = 0, dur = 0, stacks = 1 }
+
+local function ScanUnitAuras(get, unit, filter, now, db, containerActive)
+    for i = 1, 40 do
+        local ok, a = pcall(get, unit, i, filter)
+        if not ok or type(a) == "nil" then break end
+        if type(a) == "table" and not F.IsSecret(a) then
+            local sid = F.PlainNumber(a.spellId, nil)
+            local name = F.PlainString(a.name, nil)
+            local dur = F.PlainNumber(a.duration, nil)
+            local exp = F.PlainNumber(a.expirationTime, nil)
+            local e = (sid and idIndex[sid]) or (name and nameIndex[name]) or nil
+            if e and e.enabled and (e.unit or "player") == unit and not e.instantProc then
+                if sid and not e.ids[sid] then LearnSpellID(e, sid) end
+                if dur and exp and dur > 0 and exp > now then
+                    local snapKey = e.key .. ":" .. tostring(math_floor(exp + 0.5))
+                    scanSeenKeys[snapKey] = true
+                    if not activeAuraSnapshot[snapKey] then
+                        TriggerFloat(e, snapKey)
+                    end
+                    -- 严格互斥：官方 PR-2 通道或兜底原生容器已接管时，绝不手动 ShowProcAlert
+                    local handledByOfficial = officialMode and officialProcs[e.key] ~= nil
+                    local handledByContainer = containerActive and WPC.HasEntry(e.key)
+                    if not handledByOfficial and not handledByContainer and (not containerActive or db.useDaylightFlareOOC == true) then
+                        local pKey = EnsureLegacyProcRegistered(e)
+                        if pKey and F.me and type(F.me.ShowProcAlert) == "function" then
+                            legacyFlareInfo.left = exp - now
+                            legacyFlareInfo.dur = dur
+                            legacyFlareInfo.stacks = F.PlainNumber(a.applications, 1) or 1
+                            pcall(F.me.ShowProcAlert, pKey, legacyFlareInfo)
+                            shownDaylightProcs[pKey] = true
+                            scanSeenFlareKeys[pKey] = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- 脱战/光环可读扫描：
 --   1) 识别新触发并按需弹出 2D 飘字 + 自动学习无限服新法术 ID
 --   2) 仅在非官方通道且兜底容器未接管该条目（且非战斗）时，才走旧版手动 ShowProcAlert，绝不双显！
@@ -490,48 +530,9 @@ local function ScanReadableAuras()
     for k in pairs(seenKeys) do seenKeys[k] = nil end
     for k in pairs(seenFlareKeys) do seenFlareKeys[k] = nil end
 
-    local function scanUnit(unit, filter)
-        for i = 1, 40 do
-            local ok, a = pcall(get, unit, i, filter)
-            if not ok or type(a) == "nil" then break end
-            if type(a) == "table" and not F.IsSecret(a) then
-                local sid = F.PlainNumber(a.spellId, nil)
-                local name = F.PlainString(a.name, nil)
-                local dur = F.PlainNumber(a.duration, nil)
-                local exp = F.PlainNumber(a.expirationTime, nil)
-                local e = (sid and idIndex[sid]) or (name and nameIndex[name]) or nil
-                if e and e.enabled and (e.unit or "player") == unit and not e.instantProc then
-                    if sid and not e.ids[sid] then LearnSpellID(e, sid) end
-                    if dur and exp and dur > 0 and exp > now then
-                        local snapKey = e.key .. ":" .. tostring(math_floor(exp + 0.5))
-                        seenKeys[snapKey] = true
-                        if not activeAuraSnapshot[snapKey] then
-                            TriggerFloat(e, snapKey)
-                        end
-                        -- 严格互斥：官方 PR-2 通道或兜底原生容器已接管时，绝不手动 ShowProcAlert
-                        local handledByOfficial = officialMode and officialProcs[e.key] ~= nil
-                        local handledByContainer = containerActive and WPC.HasEntry(e.key)
-                        if not handledByOfficial and not handledByContainer and (not containerActive or db.useDaylightFlareOOC == true) then
-                            local pKey = EnsureLegacyProcRegistered(e)
-                            if pKey and F.me and type(F.me.ShowProcAlert) == "function" then
-                                pcall(F.me.ShowProcAlert, pKey, {
-                                    left = exp - now,
-                                    dur = dur,
-                                    stacks = F.PlainNumber(a.applications, 1) or 1,
-                                })
-                                shownDaylightProcs[pKey] = true
-                                seenFlareKeys[pKey] = true
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    scanUnit("player", "HELPFUL")
+    ScanUnitAuras(get, "player", "HELPFUL", now, db, containerActive)
     if IsTargetHostileAliveSafe() then
-        scanUnit("target", "HARMFUL")
+        ScanUnitAuras(get, "target", "HARMFUL", now, db, containerActive)
     end
 
     for k in pairs(activeAuraSnapshot) do

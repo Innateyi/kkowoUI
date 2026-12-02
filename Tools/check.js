@@ -240,6 +240,9 @@ function checkTocSource(tocPath, src, baseDir = ADDON_BASE) {
       if (/\b(?:EllesmereUI\w*|ElvUI\w*)\b/i.test(ln)) {
         errors.push(`${rel}:${lineNo}: .toc 元数据残留禁止的 EUI/ElvUI 依赖或说明`);
       }
+      if (/^##\s*(?:RequiredDeps|Dependencies|OptionalDeps|Deps):/i.test(ln) && /\bAuctionator\b/i.test(ln)) {
+        errors.push(`${rel}:${lineNo}: .toc 依赖中禁止残留已停用的 Auctionator`);
+      }
       return;
     }
     if (ln.startsWith('#')) return;

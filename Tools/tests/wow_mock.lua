@@ -439,8 +439,15 @@ end
 function RegionProto:IsMouseClickEnabled() return self._mouseClick == true end
 function RegionProto:IsMouseMotionEnabled() return self._mouseMotion == true end
 function RegionProto:EnableMouseWheel() end
-function RegionProto:EnableKeyboard() end
-function RegionProto:SetPropagateKeyboardInput() end
+function RegionProto:EnableKeyboard(on)
+    if self._protected then recordProtected("EnableKeyboard", self) end
+    self._keyboard = (on == true)
+end
+function RegionProto:SetPropagateKeyboardInput(allow)
+    -- WoW 12.x: SetPropagateKeyboardInput 在战斗锁定期间对任意框体均为受保护调用
+    recordProtected("SetPropagateKeyboardInput", self)
+    self._propagateKeyboard = (allow == true)
+end
 function RegionProto:SetMovable(v) self._movable = (v == true) end
 function RegionProto:IsMovable() return self._movable == true end
 function RegionProto:SetResizable() end
@@ -1447,6 +1454,26 @@ C_CurveUtil = {
         end
         return cv
     end,
+    CreateColorCurve = function()
+        local cv = { _type = 0, _pts = {}, _isColorCurve = true }
+        function cv:SetType(t) self._type = t or 0 end
+        function cv:AddPoint(x, col)
+            self._pts[#self._pts + 1] = { x = x, col = col }
+            table.sort(self._pts, function(a, b) return a.x < b.x end)
+        end
+        function cv:Evaluate(x)
+            if _secretSentinels[x] then return CreateColor(0.86, 0.12, 0.16, 1) end
+            if #self._pts == 0 then return CreateColor(1, 1, 1, 1) end
+            if x <= self._pts[1].x then return self._pts[1].col end
+            if x >= self._pts[#self._pts].x then return self._pts[#self._pts].col end
+            for i = 1, #self._pts - 1 do
+                local a, b = self._pts[i], self._pts[i + 1]
+                if x >= a.x and x <= b.x then return a.col end
+            end
+            return self._pts[#self._pts].col
+        end
+        return cv
+    end,
 }
 
 function UnitHealthPercent(unit, scaleTo100, curve)
@@ -1768,179 +1795,18 @@ function LibStub(name)
     return nil
 end
 
--- Mock EllesmereUI with Widgets recorder
-local _euiWidgetsCalled = {}
-local MockWidgets = {}
-local function widgetStub(kind)
-    return function(self, parent, ...)
-        _euiWidgetsCalled[#_euiWidgetsCalled + 1] = { kind = kind, args = { ... } }
-        return CreateFrame("Frame", nil, parent), 32
-    end
+-- 12.x 安全状态驱动器模拟：挂接 RegisterStateDriver 后该框体在战斗中受保护
+function RegisterStateDriver(frame, state, values)
+    if type(frame) ~= "table" then return end
+    frame._protected = true
+    frame._stateDrivers = frame._stateDrivers or {}
+    frame._stateDrivers[state] = values
 end
-for _, mname in ipairs({ "SectionHeader", "DualRow", "TripleRow", "Row", "SingleRow", "Spacer", "Header", "Description", "Note", "Slider", "Toggle", "Dropdown", "Button", "WideButton", "WideDualButton", "Divider", "SubHeader" }) do
-    MockWidgets[mname] = widgetStub(mname)
+function UnregisterStateDriver(frame, state)
+    if type(frame) ~= "table" or not frame._stateDrivers then return end
+    frame._stateDrivers[state] = nil
 end
 
-EllesmereUIDB = {
-    shifterEnabled = true,
-    shifterNoShift = true,
-    worldMapReveal = { enabled = true },
-    mapTravel = { enabled = true, transports = true, exits = true, flights = true, instances = false },
-    worldMapFade = { dim = true, dimOpacity = 0, dimClickThrough = true },
-    zoneLevels = { enabled = false, fishing = true },
-    inGameNavigation = { enabled = true },
-    merchantBulkBuy = true,
-}
-EllesmereUINameplatesDB = {
-    activeProfile = "Default",
-    profiles = {
-        Default = {
-            raidMarkerSize = 24,
-            raidMarkerCoreSize = 24,
-            nameRaidMarkerSize = 14,
-            nameRaidMarkerEnabled = false,
-            cornerRadius = 0,
-            cornerRadiusAuras = 0,
-        },
-    },
-}
-EllesmereUI = {
-    Widgets = MockWidgets,
-    BlankRowCfg = function() return { type = "blank" } end,
-    RegisterPlugin = function(name, spec) EllesmereUI._plugins[name] = spec end,
-    OpenPlugin = function(name) EllesmereUI._lastOpened = name end,
-    RefreshPage = function() end,
-    RegisterEscapeClose = function() end,
-    SetCVar = function(k, v) _cvars[k] = tostring(v); return true end,
-    GetAccentColor = function() return 0.86, 0.65, 0.50 end,
-    GetPanelColor = function() return 0.06, 0.065, 0.075, 0.86 end,
-    GetFont = function() return "Fonts\\ARKai_T.ttf" end,
-    _plugins = {},
-    _unlockActive = false,
-    _unlockModeActive = false,
-    _unlockRegisteredElements = {},
-    _unlockModeListeners = {},
-    _unlockSnapshots = {},
-    _numberFormatCallbacks = {},
-    _toggleCallsInCombat = 0,
-    RegisterNumberFormatCallback = function(fn)
-        if type(fn) == "function" then
-            EllesmereUI._numberFormatCallbacks[#EllesmereUI._numberFormatCallbacks + 1] = fn
-        end
-    end,
-    MakeUnlockElement = function(spec)
-        if type(spec) ~= "table" then return nil end
-        local el = {}
-        for k, v in pairs(spec) do el[k] = v end
-        el.loadPosition = el.loadPosition or el.loadPos
-        el.savePosition = el.savePosition or el.savePos
-        el.clearPosition = el.clearPosition or el.clearPos
-        el.applyPosition = el.applyPosition or el.applyPos
-        return el
-    end,
-    RegisterUnlockElements = function(self, list, owner)
-        local items = (self == EllesmereUI) and list or self
-        if type(items) ~= "table" then return end
-        for _, el in ipairs(items) do
-            if type(el) == "table" and el.key then
-                el._owner = owner
-                EllesmereUI._unlockRegisteredElements[el.key] = el
-            end
-        end
-    end,
-    RegisterUnlockModeListener = function(self, owner, fn)
-        local key, cb
-        if self == EllesmereUI then key, cb = owner, fn else key, cb = self, owner end
-        if key ~= nil and type(cb) == "function" then
-            EllesmereUI._unlockModeListeners[key] = cb
-        end
-    end,
-    UnregisterUnlockModeListener = function(self, owner)
-        local key = (self == EllesmereUI) and owner or self
-        if key ~= nil then
-            EllesmereUI._unlockModeListeners[key] = nil
-        end
-    end,
-    _NotifyUnlockModeListeners = function(self, active, closeAction)
-        for _, fn in pairs(EllesmereUI._unlockModeListeners) do
-            if type(fn) == "function" then
-                pcall(fn, active == true, closeAction)
-            end
-        end
-    end,
-    EnterUnlockMode = function(self)
-        if InCombatLockdown() then return false, "combat" end
-        if EllesmereUI._unlockActive then return true end
-        EllesmereUI._unlockSnapshots = {}
-        for k, el in pairs(EllesmereUI._unlockRegisteredElements) do
-            if type(el.loadPosition) == "function" then
-                local ok, pos = pcall(el.loadPosition, k)
-                if ok and type(pos) == "table" then
-                    EllesmereUI._unlockSnapshots[k] = {
-                        point = pos.point, relPoint = pos.relPoint, x = pos.x, y = pos.y,
-                    }
-                end
-            end
-        end
-        EllesmereUI._unlockActive = true
-        EllesmereUI._unlockModeActive = true
-        EllesmereUI:_NotifyUnlockModeListeners(true)
-        return true
-    end,
-    DragUnlockElement = function(self, key, point, relPoint, x, y)
-        if InCombatLockdown() or not EllesmereUI._unlockActive then return false end
-        local el = EllesmereUI._unlockRegisteredElements[key]
-        if not el then return false end
-        if type(el.savePosition) == "function" then
-            el.savePosition(key, point, relPoint, x, y)
-        end
-        if type(el.applyPosition) == "function" then
-            el.applyPosition()
-        end
-        return true
-    end,
-    ExitUnlockMode = function(self, closeAction)
-        if not EllesmereUI._unlockActive then return true end
-        local action = closeAction or "save"
-        if action == "cancel" then
-            for k, snap in pairs(EllesmereUI._unlockSnapshots) do
-                local el = EllesmereUI._unlockRegisteredElements[k]
-                if el then
-                    if type(el.savePosition) == "function" then
-                        el.savePosition(k, snap.point, snap.relPoint, snap.x, snap.y)
-                    end
-                    if type(el.applyPosition) == "function" then
-                        el.applyPosition()
-                    end
-                end
-            end
-        end
-        EllesmereUI._unlockActive = false
-        EllesmereUI._unlockModeActive = false
-        EllesmereUI:_NotifyUnlockModeListeners(false, action)
-        return true
-    end,
-    ToggleUnlockMode = function(self)
-        if InCombatLockdown() then
-            EllesmereUI._toggleCallsInCombat = (EllesmereUI._toggleCallsInCombat or 0) + 1
-            return false, "combat"
-        end
-        if EllesmereUI._unlockActive then
-            return EllesmereUI:ExitUnlockMode("save")
-        else
-            return EllesmereUI:EnterUnlockMode()
-        end
-    end,
-    _ModuleNS = {
-        EllesmereUIChat = { _kkowoFastTab = true, _kkowoFastTabVer = 6 },
-        EllesmereUINameplates = {
-            plates = {},
-            friendlyPlates = {},
-            ENP = { db = { profile = EllesmereUINameplatesDB.profiles.Default } },
-        },
-    },
-    _InGameNavigation = { Apply = function() end },
-}
 -- DaylightUI v2.5.6 (API v1.22) 模拟层（供 kkowoUI 离线测试；真实测试同时按路径核验 D:\code\wow\DaylightUI）
 do
     local _duiMotionOn = true
@@ -2039,7 +1905,11 @@ do
         major = 1,
         minor = 22,
         Speed = { FAST = 0.12, NORMAL = 0.2, SLOW = 0.4 },
-        Skin = function(frame, opts) if frame then frame._duiSkinned = opts or true end end,
+        Skin = function(frame, opts)
+            if not frame then return end
+            if frame._protected then recordProtected("API.Skin", frame) end
+            frame._duiSkinned = opts or true
+        end,
         Text = function(parent, size, justify)
             local fs = parent:CreateFontString(nil, "OVERLAY")
             local sz = ({ tiny = 10, small = 12, body = 13, head = 15, title = 18 })[size] or 13
@@ -2216,7 +2086,26 @@ do
                     return h
                 end,
                 AddDataText = function(key, spec)
-                    _duiDataTexts[pfx .. ":" .. key] = spec
+                    -- 严格对齐真实 DaylightUI API.lua:2995 & Broker.lua:158 契约（拒绝/忽略非法字段 tip/interval）
+                    if type(key) ~= "string" or key == "" or type(spec) ~= "table"
+                        or type(spec.label) ~= "string" or type(spec.text) ~= "function" then
+                        return false
+                    end
+                    local full = pfx .. ":" .. key
+                    _duiDataTexts[full] = {
+                        key = full,
+                        owner = pfx,
+                        label = spec.label,
+                        text = spec.text,
+                        events = type(spec.events) == "table" and spec.events or nil,
+                        onEvent = type(spec.onEvent) == "function" and spec.onEvent or nil,
+                        poll = spec.poll == true,
+                        tooltip = type(spec.tooltip) == "function" and spec.tooltip or nil,
+                        click = type(spec.click) == "function" and spec.click or nil,
+                        wheel = type(spec.wheel) == "function" and spec.wheel or nil,
+                        icon = (type(spec.icon) == "string" or type(spec.icon) == "number" or type(spec.icon) == "function") and spec.icon or nil,
+                        sample = spec.sample,
+                    }
                     return true
                 end,
                 UpdateDataText = function(key) return true end,
@@ -2254,6 +2143,7 @@ do
                         mode = buffIds and "aura" or nil, buffIds = buffIds,
                         unit = unit, filter = filter or (unit == "target" and "HARMFUL" or "HELPFUL"),
                         off = spec.enabled == false,
+                        pluginHidden = spec.enabled == false,
                     }
                     return true
                 end,
@@ -2264,6 +2154,7 @@ do
                     if p.mode == "aura" and p.buffIds and #p.buffIds > 0 then
                         if _duiModuleEnabled.Procs == false then return false end
                         p.off = false
+                        p.pluginHidden = false
                         return true
                     end
                     _duiActiveProcs[full] = info or {}
@@ -2274,8 +2165,9 @@ do
                     local full = pfx .. ":" .. key
                     local p = _duiProcAlerts[full]
                     if p and p.mode == "aura" and p.buffIds and #p.buffIds > 0 then
-                        if p.off then return false end
+                        if p.off and p.pluginHidden then return false end
                         p.off = true
+                        p.pluginHidden = true
                         return true
                     end
                     local had = _duiActiveProcs[full] ~= nil
@@ -2326,11 +2218,39 @@ do
             return true
         end,
         RegisterModule = function(self, name, spec)
+            -- 对齐真实 DaylightUI Options/Registry.lua Validate 规则：校验 toggle 项的 get/set/default 契约
+            if type(spec) == "table" and type(spec.options) == "table" and type(spec.options.pages) == "table" then
+                for _, pg in ipairs(spec.options.pages) do
+                    for _, grp in ipairs(pg.groups or {}) do
+                        for _, item in ipairs(grp.items or {}) do
+                            if item.type == "toggle" and (item.get or item.set) then
+                                assert(type(item.get) == "function" and type(item.set) == "function",
+                                    "Options.Validate: get without set on " .. tostring(item.label))
+                                if item.default ~= nil then
+                                    assert(type(item.default) == "function",
+                                        "Options.Validate: default must be a function on " .. tostring(item.label))
+                                end
+                            end
+                        end
+                    end
+                end
+            end
             _duiModules[name] = spec
             return true
         end,
         TestPartShown = function(key) return _duiTestActive and _duiTestParts[key] ~= nil end,
         _Mock = {
+            MakeBrokerTip = function()
+                local lines = {}
+                local tip = {
+                    lines = lines,
+                    Title = function(t) lines[#lines + 1] = { kind = "title", text = t } end,
+                    Line = function(l, v) lines[#lines + 1] = { kind = "line", label = l, value = v } end,
+                    Text = function(t) lines[#lines + 1] = { kind = "text", text = t } end,
+                    Hint = function(t) lines[#lines + 1] = { kind = "hint", text = t } end,
+                }
+                return tip
+            end,
             Plugins = _duiPlugins,
             Modules = _duiModules,
             Movers = _duiMovers,
@@ -2379,14 +2299,28 @@ do
     end
 end
 
--- PR-5 Scales-kkowo 只读全局接口模拟层
+-- PR-5 Scales-kkowo 只读全局接口模拟层（含 OnRefresh 订阅回调）
 do
     local _scalesVerdicts = {}
     local _scalesRefreshCount = 0
+    local _scalesListeners = {}
+    local function notifyListeners()
+        for _, fn in ipairs(_scalesListeners) do pcall(fn) end
+    end
     _G.ScalesAPI = {
         ArrowFor = function(link) return _scalesVerdicts[link] end,
-        Refresh = function() _scalesRefreshCount = _scalesRefreshCount + 1 end,
+        Refresh = function()
+            _scalesRefreshCount = _scalesRefreshCount + 1
+            notifyListeners()
+        end,
+        OnRefresh = function(fn)
+            if type(fn) ~= "function" then return false end
+            for _, ex in ipairs(_scalesListeners) do if ex == fn then return true end end
+            _scalesListeners[#_scalesListeners + 1] = fn
+            return true
+        end,
         _SetVerdict = function(link, verdict) _scalesVerdicts[link] = verdict end,
+        _NotifyInternalFullRefresh = function() notifyListeners() end,
         _GetRefreshCount = function() return _scalesRefreshCount end,
     }
 end
@@ -2434,11 +2368,6 @@ BugSack = {
         ["Send"] = "发送", ["Small"] = "小", ["Sound"] = "声音", ["Today"] = "今天",
     },
 }
-local _euiLocaleTables = {}
-EllesmereUI.RegisterLocale = function(loc)
-    _euiLocaleTables[loc] = _euiLocaleTables[loc] or {}
-    return _euiLocaleTables[loc]
-end
 
 -- Harness control helpers
 function M.SetLoDLoader(fn) _lodLoader = fn end
@@ -2525,9 +2454,6 @@ function M.ResetScenario()
     _secretAPIs = {}
     _zeroReturnAPIs = {}
     _mockUnits = {}
-    if EllesmereUI and EllesmereUI._unlockActive then
-        EllesmereUI:ExitUnlockMode("cancel")
-    end
     _mouseFoci = {}
     _cursorX, _cursorY = 960, 540
     _mouselooking = false
@@ -2543,7 +2469,6 @@ function M.ResetScenario()
     _mockHealPred = {}
     _protectedViolations = {}
     _combatCVarCalls = {}
-    if EllesmereUI then EllesmereUI._toggleCallsInCombat = 0 end
 end
 function M.GetProtectedViolations() return _protectedViolations end
 function M.ClearProtectedViolations() _protectedViolations = {} end
@@ -2551,8 +2476,6 @@ function M.GetCombatCVarCalls() return _combatCVarCalls end
 function M.ClearCombatCVarCalls() _combatCVarCalls = {} end
 function M.GetPrints() return _prints end
 function M.ClearPrints() _prints = {} end
-function M.GetWidgetsCalled() return _euiWidgetsCalled end
-function M.ClearWidgetsCalled() _euiWidgetsCalled = {} end
 function M.SetMockNameplates(list) _mockNameplates = list end
 function M.CreateForbiddenPlate()
     local f = CreateFrame("Frame", nil, WorldFrame)

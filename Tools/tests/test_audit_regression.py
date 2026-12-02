@@ -27,26 +27,6 @@ def run_all():
             print(f'[FAIL] {name}: {e}')
 
     # 1. Secret value safety & AnimKit zero-idle OnUpdate
-    def test_01_secret_and_animkit():
-        lua, mock, _ = boot_all()
-        res = lua.eval(r'''(function()
-            local F = _G.kkowoUI
-            local s = _G.__MOCK_SECRET
-            if not F.IsSecret(s) then return { ok = false, err = "IsSecret missed" } end
-            if F.PlainNumber(s, -1) ~= -1 then return { ok = false, err = "PlainNumber leaked secret" } end
-            if F.PlainString(s, "fb") ~= "fb" then return { ok = false, err = "PlainString leaked secret" } end
-            -- AnimKit on-demand stepper must clear OnUpdate once done
-            local fr = CreateFrame("Frame", nil, UIParent)
-            local steps = 0
-            F.AnimKit.StartOnDemand(fr, function()
-                steps = steps + 1
-                return steps >= 2
-            end)
-            return { ok = true, fr = fr }
-        end)()''')
-        # Wait: set __MOCK_SECRET first properly
-        return None
-
     def test_01_secret_and_animkit_real():
         lua, mock, _ = boot_all()
         s = mock.NewSecret('unitHealth')
@@ -229,8 +209,11 @@ def run_all():
         mock.ClearProtectedViolations()
         opened_in_combat = lua.eval('kkowoUI.Modules.Get("hunterPetFeed"):ToggleMenu()')
         assert opened_in_combat is False, '战斗中不应打开安全喂食菜单'
-        assert not list(mock.GetProtectedViolations().values()), '猎人喂食菜单战斗守卫触发受保护调用'
+        # 战斗中触发 StyleChanged 绝不可对带 RegisterStateDriver 的 petFeedMenu 直接调用 API.Skin
+        lua.eval('DaylightUI._Mock.Fire("StyleChanged")')
+        assert not list(mock.GetProtectedViolations().values()), f'猎人喂食菜单战斗守卫触发受保护调用: {list(mock.GetProtectedViolations().values())}'
         mock.SetInCombat(False)
+        mock.FireEvent('PLAYER_REGEN_ENABLED')
 
         # 2) WeaponProcs: PR-2 official buffIds mutual exclusion, built-in GEAR yield, combat safety, and legacy fallback stop-loss
         ok2 = lua.eval(r'''(function()
@@ -351,13 +334,14 @@ def run_all():
             _G.ScalesAPI._SetVerdict("item:999", "up")
             local tex = sb:PaintSlot(slot, { link = "item:999" })
             assert(tex ~= nil and tex:IsShown(), "ScalesBridge upgrade arrow not shown via ScalesAPI.ArrowFor")
-            -- Update verdict in ScalesAPI and fire ScalesAPI.Refresh -> hooked repaint must hide arrow
+            -- Update verdict in ScalesAPI and fire ScalesAPI.Refresh -> OnRefresh repaint must hide arrow
             _G.ScalesAPI._SetVerdict("item:999", nil)
             _G.ScalesAPI.Refresh()
             assert(not tex:IsShown(), "ScalesBridge arrow should hide after ScalesAPI.Refresh repaint")
+            -- Simulate Scales-kkowo internal Resim/QueueFullRefresh (bypassing ScalesAPI.Refresh) -> OnRefresh still repaints!
             _G.ScalesAPI._SetVerdict("item:999", "other")
-            _G.ScalesAPI.Refresh()
-            assert(tex:IsShown(), "ScalesBridge arrow should reappear on other-spec verdict")
+            _G.ScalesAPI._NotifyInternalFullRefresh()
+            assert(tex:IsShown(), "ScalesBridge arrow should reappear on internal Scales-kkowo full refresh via OnRefresh")
 
             -- 5) PolestarSkin API v2 registration
             local regScheme, regSkin = nil, nil
@@ -415,22 +399,49 @@ def run_all():
         still_running = lua.eval('kkowoUI.Modules.Get("fxHealthTrail"):GetLayerForUnit("player").ghost:GetScript("OnUpdate") ~= nil')
         assert still_running is False, 'HealthTrail 追平后未撤除 OnUpdate（违反零常驻轮询铁律）'
 
-        # 2) Secret health values -> zero error on HealthTrail, LowHealthVignette, ExecutePulse
+        # 2) Secret health values -> zero error on HealthTrail, LowHealthVignette (incl. post-combat exit cleanup), ExecutePulse (gateHost alpha 0 at full HP!)
         ok_sec = lua.eval(r'''(function()
             local F = _G.kkowoUI
             local DUI = _G.DaylightUI
             _G.UnitHealth = function() return _G.__TEST_S_HP end
             _G.UnitHealthMax = function() return _G.__TEST_S_MX end
             _G.UnitCanAttack = function() return true end
+            -- A) Full-HP target in secret mode (curve returns 0): gateHost alpha MUST stay 0 and pulseAG MUST NOT animate gateHost!
+            _G.UnitHealthPercent = function(_, _, curve)
+                if curve and curve._isColorCurve then return CreateColor(0.86, 0.12, 0.16, 1) end
+                return 0
+            end
+            local lh = F.Modules.Get("fxLowHealthVignette")
+            lh:EvaluateNow()
+            assert(_G.kkowoUI_LowHealthVignette:IsShown() == true, "LowHealthVignette should enter secret mode")
+            local ep = F.Modules.Get("fxExecutePulse")
+            ep:SetEnabled(true)
+            ep:EvaluateNow()
+            local gate, inner, epAG = ep:GetLayers()
+            assert(gate ~= nil and inner ~= nil and gate ~= inner, "ExecutePulse must separate gateHost and pulseHost")
+            assert(gate:GetAlpha() == 0, "Full-HP secret target gateHost alpha must be 0")
+            assert(epAG:GetParent() == inner, "pulseAG must animate inner pulseHost, never outer gateHost")
+            assert(inner:GetEffectiveAlpha() == 0, "Effective alpha at full HP in secret mode must be 0")
+
+            -- B) Below execute threshold in secret mode (curve returns 1): gateHost alpha becomes 1
             _G.UnitHealthPercent = function(_, _, curve)
                 if curve and curve._isColorCurve then return CreateColor(0.86, 0.12, 0.16, 1) end
                 return 1
             end
-            F.Modules.Get("fxLowHealthVignette"):EvaluateNow()
-            local ep = F.Modules.Get("fxExecutePulse")
-            ep:SetEnabled(true)
             ep:EvaluateNow()
-            -- MotionOn(false) -> StyleChanged stops all CombatFX cleanly
+            assert(gate:GetAlpha() == 1 and inner:IsShown() == true, "Execute-range secret target should light up")
+
+            -- C) Exiting secret mode to readable healthy HP (90%) MUST hide LowHealthVignette & stop loop!
+            _G.UnitHealth = function() return 90 end
+            _G.UnitHealthMax = function() return 100 end
+            lh:EvaluateNow()
+            assert(_G.kkowoUI_LowHealthVignette:IsShown() == false, "LowHealthVignette stuck shown after leaving secret mode!")
+
+            -- D) Re-enter secret mode then verify MotionOn(false) silences both
+            _G.UnitHealth = function() return _G.__TEST_S_HP end
+            _G.UnitHealthMax = function() return _G.__TEST_S_MX end
+            lh:EvaluateNow()
+            ep:EvaluateNow()
             DUI._Mock.SetMotionOn(false)
             DUI._Mock.Fire("StyleChanged")
             local lhShown = _G.kkowoUI_LowHealthVignette:IsShown()
@@ -439,7 +450,36 @@ def run_all():
             ep:SetEnabled(false)
             return lhShown == false and epShown == false
         end)()''')
-        assert ok_sec is True, '机密血量通路或 MotionOn(false) 全局静默失败'
+        assert ok_sec is True, '机密血量通路、脱战暗角清理、斩杀父子门控或 MotionOn(false) 全局静默失败'
+
+        # 2.5) GroundPin SetPropagateKeyboardInput combat lockdown regression (0 protected violations)
+        mock.SetInCombat(False)
+        mock.ClearProtectedViolations()
+        ok_gp = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local gp = F.Modules.Get("groundPin")
+            gp:GetDB().mode = "click"
+            _G.C_Map = _G.C_Map or {}
+            _G.C_Map.GetBestMapForUnit = function() return 1411 end
+            _G.C_Map.GetPlayerMapPosition = function() return { x = 0.5, y = 0.5 } end
+            _G.C_Map.CanSetUserWaypointOnMap = function() return true end
+            _G.C_Map.GetMapWorldSize = function() return 1000, 1000 end
+            _G.WorldFrame = _G.WorldFrame or CreateFrame("Frame", "WorldFrame", UIParent)
+            gp:HandleKeyBinding("down")
+            return _G.kkowoUI_GroundPinCatcher ~= nil and _G.kkowoUI_GroundPinCatcher:IsShown()
+        end)()''')
+        assert ok_gp is True, 'GroundPin click 模式未能进入瞄准态'
+        mock.SetInCombat(True)
+        lua.eval('''(function()
+            local catcher = _G.kkowoUI_GroundPinCatcher
+            local fn = catcher and catcher:GetScript("OnKeyDown")
+            if fn then fn(catcher, "ESCAPE") end
+            if fn then fn(catcher, "W") end
+        end)()''')
+        gp_viols = list(mock.GetProtectedViolations().values())
+        assert not gp_viols, f'GroundPin 战斗按键回调触发受保护调用: {gp_viols}'
+        mock.SetInCombat(False)
+        mock.FireEvent('PLAYER_REGEN_ENABLED')
 
         # 3) PR-4 CastManaPredict secret safety & /dui unlock silence for CastManaPredict + CastFinishFX interrupt shake
         s_mp = mock.NewSecret('secretMana')
@@ -483,6 +523,88 @@ def run_all():
         return 'HealthTrail 追平零 OnUpdate / 三模块机密血量 / PR-4 法力预测机密安全+打断抖动+解锁静默全部通过'
 
     check('回归-08：Phase 5 战斗动效机密值安全、零常驻轮询、PR-4 与解锁静默', test_08_phase5_combatfx_regressions)
+
+    # 9. Packaging & privacy sanitizer regression (DaylightUIDB characters/accountBank/whisperNotes + kkowoUIDB _navprobe/lastByChar)
+    def test_09_privacy_scrubber_and_scales_api():
+        import importlib.util
+        checked = []
+        psw_path = REPO / 'Tools' / 'prepare_share_wtf.py'
+        if psw_path.is_file():
+            spec = importlib.util.spec_from_file_location('psw_test', psw_path)
+            psw = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(psw)
+            sample = '''
+DaylightUIDB = {
+    ["characters"] = {
+        ["Mei Secret-Forever"] = { ["money"] = 999999, ["ledger"] = { "Bob" } },
+    },
+    ["accountBank"] = { ["money"] = 500000, ["tabs"] = { [1] = "SecretItem" } },
+    ["whisperNotes"] = { ["FriendOne"] = "my private note" },
+    ["guideDebug"] = { ["step"] = 1 },
+    ["cdmWhy"] = { "debug line" },
+    ["profileData"] = { ["Default"] = { ["general"] = { ["scale"] = 1 } } },
+}
+DaylightUIAuctionDB = { ["prices"] = { [6303] = 2500 } }
+kkowoUIDB = {
+    ["_navprobe"] = { ["mapID"] = 1411 },
+    ["modules"] = {
+        ["instanceTracker"] = {
+            ["lastByChar"] = { ["Mei Secret-Forever"] = { ["id"] = 1 } },
+            ["hourCap"] = 5,
+        },
+    },
+}
+'''
+            tops = psw.parse_sv(sample)
+            sc = psw.Scrubber({'Mei Secret'})
+            kept = []
+            for nm, tbl in tops:
+                if nm in psw.DROP_TOP_VARS:
+                    continue
+                sc.scrub(tbl, nm)
+                kept.append((nm, tbl))
+            out = psw.write_sv(kept)
+            assert 'DaylightUIAuctionDB' not in out, '未排除 DaylightUIAuctionDB'
+            assert 'Mei Secret' not in out, 'DaylightUIDB.characters 或 lastByChar 角色名泄露'
+            assert 'SecretItem' not in out, 'DaylightUIDB.accountBank 泄露'
+            assert 'my private note' not in out, 'DaylightUIDB.whisperNotes 泄露'
+            assert 'guideDebug' not in out and 'cdmWhy' not in out, 'DaylightUIDB 调试键未清理'
+            assert '_navprobe' not in out and 'lastByChar' not in out, 'kkowoUIDB 诊断/角色键未清理'
+            assert 'profileData' in out and 'hourCap' in out, '有效配置被误删'
+            checked.append('prepare_share_wtf.py 脱敏验证')
+        mfp_path = REPO / 'Tools' / 'make_friend_pack.py'
+        if mfp_path.is_file():
+            spec2 = importlib.util.spec_from_file_location('mfp_test', mfp_path)
+            mfp = importlib.util.module_from_spec(spec2)
+            spec2.loader.exec_module(mfp)
+            dui_out, n_drop = mfp.scrub_daylight('''
+DaylightUIDB = {
+    ["characters"] = { ["Alt-Realm"] = { ["money"] = 1 } },
+    ["accountBank"] = { ["money"] = 2 },
+    ["whisperNotes"] = { ["Pal"] = "secret whisper note" },
+    ["guideDebug"] = { 1 },
+    ["profileData"] = { ["Default"] = {} },
+}
+DaylightUIAuctionDB = { [1] = 2 }
+''')
+            assert 'DaylightUIAuctionDB' not in dui_out, 'make_friend_pack 未排除 DaylightUIAuctionDB'
+            assert 'Alt-Realm' not in dui_out, 'make_friend_pack 未清空 characters'
+            assert 'secret whisper note' not in dui_out, 'make_friend_pack 未清空 whisperNotes'
+            assert 'guideDebug' not in dui_out, 'make_friend_pack 未删除 guideDebug'
+            assert 'profileData' in dui_out and n_drop >= 4, f'make_friend_pack 脱敏计数异常: {n_drop}'
+            checked.append('make_friend_pack.py 脱敏验证')
+        # Also verify real Scales-kkowo BagOverlay.lua compiles under Lua 5.1 (if sibling repo exists)
+        scales_bag = REPO.parent / 'Scales-kkowo' / 'UI' / 'BagOverlay.lua'
+        if scales_bag.is_file():
+            from lupa.lua51 import LuaRuntime
+            lr = LuaRuntime(unpack_returned_tuples=True)
+            src = scales_bag.read_text(encoding='utf-8')
+            fn, err = lr.eval('function(s, n) local f, e = loadstring(s, n); return f, e end')(src, '@Scales-kkowo/UI/BagOverlay.lua')
+            assert fn is not None, f'Scales-kkowo BagOverlay.lua 语法错误: {err}'
+            checked.append('Scales-kkowo BagOverlay.lua 语法验证')
+        return ' / '.join(checked) or 'OK'
+
+    check('回归-09：分享包 DaylightUIDB/kkowoUIDB 隐私脱敏与 Scales-kkowo 语法核验', test_09_privacy_scrubber_and_scales_api)
 
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1

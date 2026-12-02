@@ -101,7 +101,7 @@ foreach ($name in $toArchive) {
 $daylightDeployed = @()
 if (Test-Path -LiteralPath (Join-Path $DaylightSrc 'DaylightUI.toc')) {
     $duiSubs = @(Get-ChildItem -LiteralPath $DaylightSrc -Directory | Where-Object {
-        $_.Name -like 'DaylightUI_*' -and (Test-Path -LiteralPath (Join-Path $_.FullName ($_.Name + '.toc')))
+        $_.Name -like 'DaylightUI_*' -and $_.Name -ne 'DaylightUI_Dev' -and (Test-Path -LiteralPath (Join-Path $_.FullName ($_.Name + '.toc')))
     } | Sort-Object Name)
 
     # 先归档游戏里已有的旧 DaylightUI 目录
@@ -112,9 +112,9 @@ if (Test-Path -LiteralPath (Join-Path $DaylightSrc 'DaylightUI.toc')) {
         }
     }
 
-    # 主包 DaylightUI（排除子插件目录、.git、tests、tools）
+    # 主包 DaylightUI（排除子插件目录与 .pkgmeta 忽略的非发布目录）
     $duiMainDst = Join-Path $AddOns 'DaylightUI'
-    $xdList = @('.git', '.github', 'tests', 'tools') + @($duiSubs | ForEach-Object { $_.Name })
+    $xdList = @('.git', '.github', '.claude', 'docs', 'screenshots', 'tests', 'tools', 'DaylightUI_Dev') + @($duiSubs | ForEach-Object { $_.Name })
     $xdFull = @($xdList | ForEach-Object { Join-Path $DaylightSrc $_ })
     $rcMain = @($DaylightSrc, $duiMainDst, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/XD') + $xdFull
     & robocopy @rcMain | Out-Null
@@ -145,7 +145,8 @@ foreach ($pkg in $pkgDirs) {
     Write-Host "已部署：$($pkg.Name) -> $dst（$nDst 个文件）" -ForegroundColor Green
 }
 
-# ---------- 4) 配套外置插件同步（ForeverFishing-kkowo / OpenMap-kkowo） ----------
+# ---------- 4) 配套外置插件同步（Scales-kkowo / ForeverFishing-kkowo / OpenMap-kkowo） ----------
+$scalesSrc = Join-Path $wowParent 'Scales-kkowo'
 $otherRoot = Join-Path $wowParent 'other-plugins'
 $ffSrc = Join-Path $otherRoot 'ForeverFishing-0.9.264\ForeverFishing'
 if (Test-Path -LiteralPath $otherRoot) {
@@ -155,6 +156,11 @@ if (Test-Path -LiteralPath $otherRoot) {
     }
 }
 $companionMap = @(
+    @{
+        Name = 'Scales-kkowo'; LegacyName = 'Scales'; Src = $scalesSrc;
+        ExcludeFiles = @();
+        ExcludeDirs = @('.git', '.github')
+    },
     @{ Name = 'ForeverFishing-kkowo'; LegacyName = 'ForeverFishing'; Src = $ffSrc; ExcludeFiles = @(); ExcludeDirs = @() },
     @{
         Name = 'OpenMap-kkowo'; LegacyName = 'OpenMap'; Src = (Join-Path $otherRoot 'OpenMap\OpenMap');

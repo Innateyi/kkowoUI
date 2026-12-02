@@ -782,6 +782,27 @@ local function PositionCrosshairAtCursor()
     end
 end
 
+local function SafeSetPropagateKeyboard(frame, allow)
+    if not (frame and frame.SetPropagateKeyboardInput) then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    pcall(frame.SetPropagateKeyboardInput, frame, allow == true)
+end
+
+local function SafeSetEnableKeyboard(frame, enable)
+    if not (frame and frame.EnableKeyboard) then return end
+    if InCombatLockdown and InCombatLockdown() then
+        if not enable then
+            F.RunOutOfCombat("kkowoUI_GroundPinKbdOff", function()
+                if frame and frame.EnableKeyboard and not clickActive then
+                    pcall(frame.EnableKeyboard, frame, false)
+                end
+            end)
+        end
+        return
+    end
+    pcall(frame.EnableKeyboard, frame, enable == true)
+end
+
 local function CancelAiming()
     holdActive = false
     clickActive = false
@@ -791,7 +812,7 @@ local function CancelAiming()
     end
     if clickCatcher then
         clickCatcher:SetScript("OnUpdate", nil)
-        if clickCatcher.EnableKeyboard then pcall(clickCatcher.EnableKeyboard, clickCatcher, false) end
+        SafeSetEnableKeyboard(clickCatcher, false)
         clickCatcher:Hide()
     end
 end
@@ -855,11 +876,15 @@ local function EnsureClickCatcher()
         end
     end)
     btn:SetScript("OnKeyDown", function(self, key)
+        if InCombatLockdown and InCombatLockdown() then
+            CancelAiming()
+            return
+        end
         if key == "ESCAPE" then
-            if self.SetPropagateKeyboardInput then pcall(self.SetPropagateKeyboardInput, self, false) end
+            SafeSetPropagateKeyboard(self, false)
             CancelAiming()
         else
-            if self.SetPropagateKeyboardInput then pcall(self.SetPropagateKeyboardInput, self, true) end
+            SafeSetPropagateKeyboard(self, true)
         end
     end)
     btn:Hide()
@@ -882,7 +907,7 @@ local function StartClickAim()
     ch:Show()
 
     local btn = EnsureClickCatcher()
-    if btn.EnableKeyboard then pcall(btn.EnableKeyboard, btn, true) end
+    SafeSetEnableKeyboard(btn, true)
     btn:SetScript("OnUpdate", function()
         if not clickActive or (InCombatLockdown and InCombatLockdown()) or GetTime() >= clickDeadline then
             CancelAiming()

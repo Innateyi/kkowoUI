@@ -295,12 +295,14 @@ local function BuildOptionsPages()
     local fxItems = {}
 
     local function pushToggle(list, mod)
+        local defOn = (mod.defaults and mod.defaults.enabled ~= false) ~= false
         list[#list + 1] = {
             type = "toggle",
-            key = "mod_" .. mod.key,
             label = mod.title or mod.key,
             desc = mod.desc or ("启用或停用「" .. tostring(mod.title or mod.key) .. "」。"),
-            default = (mod.defaults and mod.defaults.enabled ~= false) ~= false,
+            get = function() return mod:IsEnabled() end,
+            set = function(v) mod:SetEnabled(v == true) end,
+            default = function() return defOn end,
         }
     end
 
@@ -372,44 +374,20 @@ local function BuildOptionsPages()
     return pages
 end
 
-local function SyncSettingsFromDaylight(path, value)
-    if type(path) ~= "string" then return end
-    local modKey = path:match("^mod_(.+)$")
-    if modKey then
-        local m = Modules.Get(modKey)
-        if m and type(value) == "boolean" then
-            m:SetEnabled(value)
-        end
-    end
-end
-
 local function RegisterDaylightOptionsModule()
     if optionPagesRegistered then return end
     optionPagesRegistered = true
     if not (DUI and type(DUI.RegisterModule) == "function") then return end
 
-    local defs = {}
-    for _, mod in ipairs(Modules.All()) do
-        defs["mod_" .. mod.key] = mod:IsEnabled()
-    end
-
     pcall(DUI.RegisterModule, DUI, "kkowoUI", {
         plugin = "kkowoUI",
         label = "kkowoUI",
-        defaults = defs,
+        defaults = {},
         options = {
             pages = BuildOptionsPages(),
         },
         OnEnable = function() end,
     })
-
-    if me and type(me.On) == "function" then
-        pcall(me.On, "SettingChanged", function(scope, path, value)
-            if scope == "kkowoUI" then
-                SyncSettingsFromDaylight(path, value)
-            end
-        end)
-    end
 end
 
 ----------------------------------------------------------------------

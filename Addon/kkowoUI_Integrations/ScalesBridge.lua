@@ -141,16 +141,26 @@ local function RepaintTrackedSlots()
     return updated
 end
 
+local function OnScalesRefreshed()
+    if mod._active then
+        RepaintTrackedSlots()
+    end
+end
+
 local function HookScalesRefreshOnce()
     if refreshHooked then return end
     local S = _G.ScalesAPI
-    if type(S) == "table" and type(S.Refresh) == "function" and type(_G.hooksecurefunc) == "function" then
+    if type(S) ~= "table" then return end
+    if type(S.OnRefresh) == "function" then
+        local ok, reg = pcall(S.OnRefresh, OnScalesRefreshed)
+        if ok and reg ~= false then
+            refreshHooked = true
+            return
+        end
+    end
+    if type(S.Refresh) == "function" and type(_G.hooksecurefunc) == "function" then
         refreshHooked = true
-        pcall(_G.hooksecurefunc, S, "Refresh", function()
-            if mod._active then
-                RepaintTrackedSlots()
-            end
-        end)
+        pcall(_G.hooksecurefunc, S, "Refresh", OnScalesRefreshed)
     end
 end
 

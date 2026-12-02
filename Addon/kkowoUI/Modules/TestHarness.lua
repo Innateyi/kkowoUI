@@ -107,9 +107,9 @@ function TH.RunEdge()
     chk("保密值与禁读框体守卫",
         F.IsSecret(nil) == false and F.IsForbiddenFrame(nil) == true and F.SafeIsShown(nil) == false)
 
-    -- 3) zhCN 运行时补齐校验
+    -- 3) zhCN 运行时兜底词条校验（PR-1 合入上游后仅保留轻量兜底表）
     local lf = F.LocaleFix and F.LocaleFix.GetStats() or { totalEntries = 0 }
-    chk("zhCN词条加载", lf.totalEntries >= 80, lf.totalEntries)
+    chk("zhCN词条加载", lf.totalEntries >= 10, lf.totalEntries)
 
     -- 4) DaylightUI 公开 API 绑定
     local api = F.API()

@@ -25,6 +25,7 @@ local mod = F.RegisterModule("fxExecutePulse", {
 local PULSE_RGB = { 0.96, 0.30, 0.36 }
 
 local targetFrame = nil
+local gateHost = nil
 local pulseHost = nil
 local pulseAG = nil
 local cachedCurve = nil
@@ -43,16 +44,29 @@ local function StopPulse()
         pulseHost:SetAlpha(0)
         pulseHost:Hide()
     end
+    if gateHost then
+        gateHost:SetAlpha(0)
+        gateHost:Hide()
+    end
 end
 
 local function EnsureTargetPulse(frame)
     if not frame or F.IsForbiddenFrame(frame) then return nil end
-    if targetFrame == frame and pulseHost then return pulseHost end
+    if targetFrame == frame and gateHost and pulseHost then return gateHost end
+    StopPulse()
     targetFrame = frame
     local api = F.API()
     local host = (api and type(api.Attach) == "function" and api.Attach(frame)) or frame
-    local p = CreateFrame("Frame", nil, host)
-    p:SetAllPoints(host)
+    -- 外层 gateHost 专职接收 C_CurveUtil 机密血量门控 alpha（0 或 1），
+    -- 内层 pulseHost 专职播放 BOUNCE 呼吸动画，利用父子 alpha 相乘彻底避免呼吸动画覆写 0 透明度
+    local gate = CreateFrame("Frame", nil, host)
+    gate:SetAllPoints(host)
+    gate:EnableMouse(false)
+    gate:SetAlpha(0)
+    gate:Hide()
+
+    local p = CreateFrame("Frame", nil, gate)
+    p:SetAllPoints(gate)
     p:EnableMouse(false)
     p:SetAlpha(0)
     p:Hide()
@@ -71,9 +85,10 @@ local function EnsureTargetPulse(frame)
         if sp[6] then ln:SetHeight(sp[6]) end
         ln:SetColorTexture(PULSE_RGB[1], PULSE_RGB[2], PULSE_RGB[3], 0.95)
     end
+    gateHost = gate
     pulseHost = p
     pulseAG = F.AnimKit and F.AnimKit.CreatePulseAG(p, p, 0.25, 0.95, 0.65) or nil
-    return p
+    return gate
 end
 
 local function EnsureCurve(thr)
@@ -117,7 +132,7 @@ local function EvaluateTarget()
         local tf = api and type(api.GetUnitFrame) == "function" and api.GetUnitFrame("target") or nil
         if tf then EnsureTargetPulse(tf) end
     end
-    if not pulseHost then return end
+    if not (gateHost and pulseHost) then return end
     if not IsHostileAliveTarget() then
         StopPulse()
         return
@@ -133,10 +148,14 @@ local function EvaluateTarget()
         if curve and type(_G.UnitHealthPercent) == "function" then
             local ok, alphaVal = pcall(_G.UnitHealthPercent, "target", false, curve)
             if ok and alphaVal ~= nil then
+                gateHost:Show()
+                pcall(gateHost.SetAlpha, gateHost, alphaVal)
+                pulseHost:SetAlpha(0.85)
                 pulseHost:Show()
-                pcall(pulseHost.SetAlpha, pulseHost, alphaVal)
                 if F.AnimKit and F.AnimKit.SetPulsePlaying then
                     F.AnimKit.SetPulsePlaying(pulseAG, true)
+                elseif pulseAG then
+                    pcall(pulseAG.Play, pulseAG)
                 end
                 return
             end
@@ -146,6 +165,8 @@ local function EvaluateTarget()
     end
 
     if type(hp) == "number" and type(mx) == "number" and mx > 0 and hp > 0 and (hp / mx) <= thr then
+        gateHost:SetAlpha(1.0)
+        gateHost:Show()
         pulseHost:SetAlpha(0.85)
         pulseHost:Show()
         if F.AnimKit and F.AnimKit.SetPulsePlaying then
@@ -160,7 +181,11 @@ end
 
 function mod:EvaluateNow()
     EvaluateTarget()
-    return pulseHost
+    return gateHost
+end
+
+function mod:GetLayers()
+    return gateHost, pulseHost, pulseAG
 end
 
 function mod:OnEnable()

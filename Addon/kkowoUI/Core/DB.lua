@@ -31,14 +31,16 @@ local charModuleDefaults = {}
 
 function DB.RegisterDefaults(key, defaults)
     moduleDefaults[key] = defaults or {}
-    if F.db then
+    if type(F.db) == "table" then
+        if type(F.db.modules) ~= "table" then F.db.modules = {} end
         F.db.modules[key] = F.MergeDefaults(F.db.modules[key], moduleDefaults[key])
     end
 end
 
 function DB.GetModule(key)
     if not F.db then DB.Init() end
-    if not F.db.modules[key] then
+    if type(F.db.modules) ~= "table" then F.db.modules = {} end
+    if type(F.db.modules[key]) ~= "table" then
         F.db.modules[key] = F.DeepCopy(moduleDefaults[key] or {})
     end
     return F.db.modules[key]
@@ -62,6 +64,7 @@ end
 
 function DB.ResetModule(key, keepKeys)
     if not F.db then DB.Init() end
+    if type(F.db.modules) ~= "table" then F.db.modules = {} end
     local old = F.db.modules[key]
     local defs = moduleDefaults[key]
     if not defs then
@@ -184,13 +187,12 @@ local MIGRATIONS = {
     [3] = function(db)
         if type(db.modules) ~= "table" then db.modules = {} end
         local m = db.modules
-        -- 1) 从旧 chatBar 保留频道条有效偏好
+        -- 1) 从旧 chatBar 保留频道条有效偏好（密语提示音由 DaylightUI_Chat 原生接管，不再迁移 whisperSound）
         if type(m.chatBar) == "table" then
             local cb = DB.GetModule("channelBar")
             if type(m.chatBar.worldChannelName) == "string" and m.chatBar.worldChannelName ~= "" then
                 cb.worldChannelName = m.chatBar.worldChannelName
             end
-            if m.chatBar.whisperSound ~= nil then cb.whisperSound = m.chatBar.whisperSound == true end
             if m.chatBar.keywordAlert ~= nil then cb.keywordAlert = m.chatBar.keywordAlert == true end
             if type(m.chatBar.keywords) == "string" then cb.keywords = m.chatBar.keywords end
             if m.chatBar.loginQuiet ~= nil then cb.loginQuiet = m.chatBar.loginQuiet == true end
@@ -271,6 +273,8 @@ function DB.Init()
     _G.kkowoUICharDB = F.MergeDefaults(_G.kkowoUICharDB, CHAR_DEFAULTS)
     F.db = _G.kkowoUIDB
     F.charDB = _G.kkowoUICharDB
+    if type(F.db.modules) ~= "table" then F.db.modules = {} end
+    if type(F.db.positions) ~= "table" then F.db.positions = {} end
     for k, defs in pairs(moduleDefaults) do
         F.db.modules[k] = F.MergeDefaults(F.db.modules[k], defs)
     end
