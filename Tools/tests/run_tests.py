@@ -4,16 +4,20 @@ kkowoUI (DaylightUI Plugin) 离线 Lua 5.1 自动化回归测试套件（基于 
 注意：需要核验 DaylightUI 源文件（如 Locales/zhCN.lua 或 API.md）时，按本地路径引用
 D:\\code\\wow\\DaylightUI-PR（可用 DAYLIGHTUI_DIR 覆写），严禁向 kkowoUI 仓库复制任何 DaylightUI 文件。
 """
+import importlib.util
 import os
 import pathlib
 import re
+import shutil
 import sys
+import tempfile
 from lupa.lua51 import LuaRuntime
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 ADDON_BASE = REPO / 'Addon'
 DAYLIGHT_DIR = pathlib.Path(os.environ.get('DAYLIGHTUI_DIR', str(REPO.parent / 'DaylightUI-PR')))
+PLUGINS_DIR = pathlib.Path(os.environ.get('DAYLIGHTUI_PLUGINS_DIR', str(REPO.parent / 'DaylightUI-Plugins')))
 
 LOAD_ORDER = [
     'kkowoUI_Media',
@@ -821,6 +825,145 @@ def run_all():
         return 'CombatFX 6 模块全绿（kkowo_breath / ExecutePulse 默认关 / CastFinishFX+打断抖动 / PR-4 法力预测呼吸 / LowHealthVignette / HealthTrail）'
 
     check('Phase 5 战斗动效套件与 PR-4 施法法力预测/打断抖动', t_phase5_combatfx)
+
+    # 11. Full Ecosystem zhCN: Layer 1 (PluginZh.lua) + Layer 2 (Patches/plugin_zhcn_patch.py) + Lua 5.1 & Placeholder Parity
+    def t_plugin_zhcn():
+        F = lua.globals().kkowoUI
+        DUI = lua.globals().DaylightUI
+        fmt_re = re.compile(r'%(?:\.\d+)?[sdfYmdHM%]|\{[a-zA-Z0-9_]+\}')
+
+        # 1) Layer 1: PluginZh.lua in zhCN vs enUS + placeholder parity
+        st = F.LocaleFix.GetStats()
+        assert st.pluginTotalEntries >= 650, f'PluginZh 词条数不足: {st.pluginTotalEntries}'
+        assert st.pluginAppliedCount >= 600, f'PluginZh zhCN 未生效: {st.pluginAppliedCount}'
+        assert DUI.L['Field Kit'] == '野外套件', f'Field Kit 译文异常: {DUI.L["Field Kit"]}'
+        assert DUI.L['Junk Drop'] == '一键删垃圾', f'Junk Drop 译文异常: {DUI.L["Junk Drop"]}'
+        assert DUI.L['Tank Threat Lead'] == '坦克仇恨领先', f'HALO 词条异常: {DUI.L["Tank Threat Lead"]}'
+        assert DUI.L['Raidbuffs'] == '团队 Buff', f'Raidbuffs 译文异常: {DUI.L["Raidbuffs"]}'
+        assert DUI.L['%s from %s'] == '%s（来自 %s）', f'占位符顺序异常: {DUI.L["%s from %s"]}'
+        assert lua.globals().BINDING_NAME_DAYLIGHTJUNKDROP_DROP == '丢弃最便宜的垃圾物品', 'JunkDrop 按键绑定未汉化'
+
+        for k, v in F.LocaleFix.pluginEntries.items():
+            assert isinstance(v, str) and v != '', f'PluginZh 空译文: {k}'
+            assert fmt_re.findall(k) == fmt_re.findall(v), f'PluginZh 占位符失配: {k!r} -> {v!r}'
+
+        l_en, _, loader_en = create_env()
+        l_en.globals().DaylightUI.LOCALE = 'enUS'
+        loader_en('kkowoUI_Media')
+        loader_en('kkowoUI')
+        st_en = l_en.globals().kkowoUI.LocaleFix.GetStats()
+        assert st_en.pluginAppliedCount == 0, 'enUS 下 PluginZh 不应写入任何词条'
+        assert l_en.globals().BINDING_NAME_DAYLIGHTJUNKDROP_DROP is None, 'enUS 下不应覆写 JunkDrop 键位名'
+
+        # 2) Layer 2: Patches/plugin_zhcn_patch.py placeholder parity, idempotency, Lua 5.1 syntax & runtime check
+        patch_path = REPO / 'Patches' / 'plugin_zhcn_patch.py'
+        spec = importlib.util.spec_from_file_location('plugin_zhcn_patch', str(patch_path))
+        pmod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pmod)
+        assert len(pmod.FIELDKIT_ZH) >= 455, f'FieldKit 词条数不足: {len(pmod.FIELDKIT_ZH)}'
+        assert len(pmod.HALO_ZH) >= 600, f'HALO 词条数不足: {len(pmod.HALO_ZH)}'
+        for dname, dmap in (('FIELDKIT_ZH', pmod.FIELDKIT_ZH), ('HALO_ZH', pmod.HALO_ZH)):
+            for k, v in dmap.items():
+                assert isinstance(v, str) and v != '', f'{dname} 空译文: {k}'
+                assert fmt_re.findall(k) == fmt_re.findall(v), f'{dname} 占位符失配: {k!r} -> {v!r}'
+
+        src_map = {
+            'DaylightFieldKit': PLUGINS_DIR / 'DaylightFieldKit-0.5.124' / 'DaylightFieldKit',
+            'DaylightJunkDrop': PLUGINS_DIR / 'DaylightJunkDrop-v1.3.0-forever' / 'DaylightJunkDrop',
+            'DaylightUI_HALO': PLUGINS_DIR / 'HALO-1.0.2' / 'DaylightUI_HALO',
+        }
+        patch_note = ''
+        if all(p.is_dir() for p in src_map.values()):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_addons = pathlib.Path(tmp) / 'AddOns'
+                tmp_bak = pathlib.Path(tmp) / 'backups'
+                for name, src in src_map.items():
+                    shutil.copytree(src, tmp_addons / name)
+
+                s1, m1 = pmod.run(addons_dir=str(tmp_addons), check_only=True, backup_root=str(tmp_bak))
+                assert s1 == 'READY', f'首次 --check 应为 READY，实际 {s1}: {m1}'
+                s2, m2 = pmod.run(addons_dir=str(tmp_addons), check_only=False, backup_root=str(tmp_bak))
+                assert s2 == 'PATCHED', f'--apply 应为 PATCHED，实际 {s2}: {m2}'
+                s3, m3 = pmod.run(addons_dir=str(tmp_addons), check_only=True, backup_root=str(tmp_bak))
+                assert s3 == 'APPLIED', f'二次 --check 应为 APPLIED，实际 {s3}: {m3}'
+                s4, m4 = pmod.run(addons_dir=str(tmp_addons), check_only=False, backup_root=str(tmp_bak))
+                assert s4 == 'APPLIED', f'二次 --apply 幂等性失败，实际 {s4}: {m4}'
+
+                # Lua 5.1 syntax verification on ALL 4 patched files
+                l_chk, _, _ = create_env()
+                compile_fn = l_chk.eval('function(src, name) local f, e = loadstring(src, name); return { f, e } end')
+                patched_files = [
+                    tmp_addons / 'DaylightFieldKit' / 'Locale.lua',
+                    tmp_addons / 'DaylightJunkDrop' / 'JunkDrop.lua',
+                    tmp_addons / 'DaylightUI_HALO' / 'Core.lua',
+                    tmp_addons / 'DaylightUI_HALO' / 'OptionBadges.lua',
+                ]
+                compiled = {}
+                for pf in patched_files:
+                    src_txt = pf.read_text(encoding='utf-8-sig')
+                    res = compile_fn(src_txt, f'@{pf.parent.name}/{pf.name}')
+                    assert res[1] is not None, f'Lua 5.1 编译失败 {pf.name}: {res[2]}'
+                    compiled[f'{pf.parent.name}/{pf.name}'] = res[1]
+
+                # Runtime test: FieldKit Locale.lua under zhCN
+                fk_ns = l_chk.table()
+                compiled['DaylightFieldKit/Locale.lua']('DaylightFieldKit', fk_ns)
+                assert l_chk.globals().DAYLIGHT_FIELDKIT_KKOWO_ZHCN == 1, 'FieldKit 补丁签名未置位'
+                assert fk_ns.L['Pet Food Bar'] == '宠物喂食条', f'FieldKit 译文错: {fk_ns.L["Pet Food Bar"]}'
+                assert fk_ns.L['Warlock Utility Bar'] == '术士实用条'
+                assert fk_ns.L['%s in bags: %d'] == '背包中的%s：%d'
+                assert fk_ns.PageOrder['Pet Food Bar'] is not None, 'FieldKit PageOrder 未构建'
+
+                # Runtime test: HALO Core.lua + P.HALOLabel BEFORE kkowoUI loads (empty DaylightUI.L)
+                l_halo, _, _ = create_env()
+                l_halo.execute('DaylightUI.RegisterPlugin = function(self, id, spec) return { id = id, off = false, section = id } end')
+                halo_ns = l_halo.table()
+                halo_compile = l_halo.eval('function(src, name) local f, e = loadstring(src, name); return { f, e } end')
+                f_core = halo_compile((tmp_addons / 'DaylightUI_HALO' / 'Core.lua').read_text(encoding='utf-8-sig'), '@HALO/Core.lua')[1]
+                f_core('DaylightUI_HALO', halo_ns)
+                assert l_halo.globals().DAYLIGHT_HALO_KKOWO_ZHCN == 1, 'HALO 补丁签名未置位'
+                assert halo_ns.L('Raidbuffs') == '团队 Buff', f'HALO P.L 加载期未生效: {halo_ns.L("Raidbuffs")}'
+                assert halo_ns.Words('Tank Threat Lead', 'DE') == '坦克仇恨领先'
+                badge_src = (tmp_addons / 'DaylightUI_HALO' / 'OptionBadges.lua').read_text(encoding='utf-8-sig')
+                assert 'return P.L(label) .. badgeSuffix' in badge_src, 'HALO OptionBadges.lua P.HALOLabel 未补丁'
+
+                # Runtime test: JunkDrop JunkDrop.lua under zhCN
+                l_jd, _, _ = create_env()
+                l_jd.execute('StaticPopupDialogs = StaticPopupDialogs or {}; YES = "是"; NO = "否"; strtrim = function(s) return (s:gsub("^%s+",""):gsub("%s+$","")) end')
+                jd_compile = l_jd.eval('function(src, name) local f, e = loadstring(src, name); return { f, e } end')
+                f_jd = jd_compile((tmp_addons / 'DaylightJunkDrop' / 'JunkDrop.lua').read_text(encoding='utf-8-sig'), '@JunkDrop/JunkDrop.lua')[1]
+                f_jd('DaylightJunkDrop', l_jd.table())
+                assert l_jd.globals().DAYLIGHT_JUNKDROP_KKOWO_ZHCN == 1, 'JunkDrop 补丁签名未置位'
+                assert l_jd.globals().BINDING_NAME_DAYLIGHTJUNKDROP_DROP == '丢弃最便宜的垃圾物品'
+                assert l_jd.globals().StaticPopupDialogs['DAYLIGHTJUNKDROP_CONFIRM'].text == '确认删除 %s？'
+
+                patch_note = f'；层 2 补丁 3 目标幂等 + 4 文件 Lua 5.1 编译与运行全绿'
+
+        # 3) PatchAndGuard signature check positive path
+        ok_pg_pos = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local origLoaded = F.IsAddOnLoaded
+            F.IsAddOnLoaded = function(n)
+                if n == "DaylightFieldKit" or n == "DaylightJunkDrop" or n == "DaylightUI_HALO" then return true end
+                return origLoaded(n)
+            end
+            _G.DAYLIGHT_FIELDKIT_KKOWO_ZHCN = 1
+            _G.DAYLIGHT_JUNKDROP_KKOWO_ZHCN = 1
+            _G.DAYLIGHT_HALO_KKOWO_ZHCN = 1
+            local ids = {}
+            for _, p in ipairs(F.CheckPatches()) do ids[p.id] = p.ok end
+            _G.DAYLIGHT_FIELDKIT_KKOWO_ZHCN = nil
+            _G.DAYLIGHT_JUNKDROP_KKOWO_ZHCN = nil
+            _G.DAYLIGHT_HALO_KKOWO_ZHCN = nil
+            F.IsAddOnLoaded = origLoaded
+            return ids["plugin_zhcn_fieldkit"] == true
+                and ids["plugin_zhcn_junkdrop"] == true
+                and ids["plugin_zhcn_halo"] == true
+        end)()''')
+        assert ok_pg_pos is True, 'PatchAndGuard 正向签名巡检失败'
+        return f'层 1 PluginZh {st.pluginTotalEntries} 条（zhCN 注入 {st.pluginAppliedCount} / enUS 0）+ 占位符全匹配{patch_note}'
+
+    check('全生态简体中文双层方案（PluginZh + plugin_zhcn_patch）', t_plugin_zhcn)
 
     print(f'\n汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1

@@ -15,15 +15,20 @@ local string_find = string.find
 local LocaleFix = {
     appliedCount = 0,
     skippedUpstream = 0,
+    pluginAppliedCount = 0,
+    pluginSkippedUpstream = 0,
     active = false,
     entries = {},
+    pluginEntries = {},
     appliedKeys = {},
+    pluginAppliedKeys = {},
     legacyGuards = {},
+    zhHooks = {},
 }
 F.LocaleFix = LocaleFix
 
 -- 返回状态："write"（需写入兜底） | "owned"（此前已由本模块写入） | "upstream"（上游已有译文，跳过） | "invalid"
-local function ClassifyEntry(L, k, v)
+local function ClassifyEntry(L, k, v, ownedMap)
     if type(k) ~= "string" or type(v) ~= "string" or v == "" then
         return "invalid"
     end
@@ -31,7 +36,7 @@ local function ClassifyEntry(L, k, v)
     if existing == nil then
         return "write"
     end
-    if LocaleFix.appliedKeys[k] and existing == v then
+    if ownedMap[k] and existing == v then
         return "owned"
     end
     local badSub = LocaleFix.legacyGuards[k]
@@ -50,11 +55,22 @@ function LocaleFix.RegisterLegacyGuards(guards)
     end
 end
 
+function LocaleFix.RegisterZhHook(fn)
+    if type(fn) ~= "function" then return end
+    LocaleFix.zhHooks[#LocaleFix.zhHooks + 1] = fn
+    local DUI = _G.DaylightUI
+    if type(DUI) == "table" and DUI.LOCALE == "zhCN" then
+        fn()
+    end
+end
+
 local function SyncAll()
     local DUI = _G.DaylightUI
     if type(DUI) ~= "table" or DUI.LOCALE ~= "zhCN" or type(DUI.L) ~= "table" then
         LocaleFix.appliedCount = 0
         LocaleFix.skippedUpstream = 0
+        LocaleFix.pluginAppliedCount = 0
+        LocaleFix.pluginSkippedUpstream = 0
         LocaleFix.active = false
         return 0
     end
@@ -62,7 +78,7 @@ local function SyncAll()
     local applied = 0
     local skipped = 0
     for k, v in pairs(LocaleFix.entries) do
-        local st = ClassifyEntry(L, k, v)
+        local st = ClassifyEntry(L, k, v, LocaleFix.appliedKeys)
         if st == "write" then
             L[k] = v
             LocaleFix.appliedKeys[k] = true
@@ -74,10 +90,30 @@ local function SyncAll()
             skipped = skipped + 1
         end
     end
+    local pApplied = 0
+    local pSkipped = 0
+    for k, v in pairs(LocaleFix.pluginEntries) do
+        local st = ClassifyEntry(L, k, v, LocaleFix.pluginAppliedKeys)
+        if st == "write" then
+            L[k] = v
+            LocaleFix.pluginAppliedKeys[k] = true
+            pApplied = pApplied + 1
+        elseif st == "owned" then
+            pApplied = pApplied + 1
+        elseif st == "upstream" then
+            LocaleFix.pluginAppliedKeys[k] = nil
+            pSkipped = pSkipped + 1
+        end
+    end
+    for i = 1, #LocaleFix.zhHooks do
+        LocaleFix.zhHooks[i]()
+    end
     LocaleFix.appliedCount = applied
     LocaleFix.skippedUpstream = skipped
-    LocaleFix.active = (applied > 0 or skipped > 0)
-    return applied
+    LocaleFix.pluginAppliedCount = pApplied
+    LocaleFix.pluginSkippedUpstream = pSkipped
+    LocaleFix.active = (applied > 0 or skipped > 0 or pApplied > 0 or pSkipped > 0)
+    return applied + pApplied
 end
 
 function LocaleFix.Apply(dict)
@@ -86,6 +122,16 @@ function LocaleFix.Apply(dict)
     end
     for k, v in pairs(dict) do
         LocaleFix.entries[k] = v
+    end
+    return SyncAll()
+end
+
+function LocaleFix.ApplyPlugin(dict)
+    if type(dict) ~= "table" then
+        return 0
+    end
+    for k, v in pairs(dict) do
+        LocaleFix.pluginEntries[k] = v
     end
     return SyncAll()
 end
@@ -99,10 +145,17 @@ function LocaleFix.GetStats()
     for _ in pairs(LocaleFix.entries) do
         total = total + 1
     end
+    local pTotal = 0
+    for _ in pairs(LocaleFix.pluginEntries) do
+        pTotal = pTotal + 1
+    end
     return {
         active = LocaleFix.active,
         appliedCount = LocaleFix.appliedCount,
         skippedUpstream = LocaleFix.skippedUpstream,
         totalEntries = total,
+        pluginAppliedCount = LocaleFix.pluginAppliedCount,
+        pluginSkippedUpstream = LocaleFix.pluginSkippedUpstream,
+        pluginTotalEntries = pTotal,
     }
 end

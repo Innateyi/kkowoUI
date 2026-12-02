@@ -1,80 +1,68 @@
 # kkowoUI
 
-![kkowoUI v2.0](KkowoUI_cover.png)
+![kkowoUI](KkowoUI_cover.png)
 
-面向《魔兽世界：无限》（WoW Forever，Interface `16001`）的模块化界面增强套件，基于 [EllesmereUI](https://www.curseforge.com/wow/addons/ellesmereui) 构建，游戏内输入 `/kk` 打开设置面板。
+面向《魔兽世界：无限》（WoW Forever，Interface `16001`）的 **[DaylightUI](https://github.com/dayightt/DaylightUI) 扩展插件套件**（`DaylightUI Plugin`），全部扩展选项原生融入 `/dui` 设置面板，亦可输入 `/kk` 快捷操作。
 
-当前版本：**v2.0.0**（旧版 `KkowoUI` / `ForeverUI` 存档自动迁移，设置不丢失）。
+当前版本：**v3.0.0**（DB Schema v4；旧版 `KkowoUI` / `kkowoUI v2/v3` 存档自动无损迁移并自动清理废弃键与历史 CVar）。
 
-## 安装
+## 安装与补丁
 
-将仓库 `Addon/` 下的全部 9 个 `kkowoUI*` 目录复制到 `_forever_\Interface\AddOns\`，并确保已安装 EllesmereUI。
-
-如同时使用 EllesmereUIChat 与 Polestar，可在退出游戏后运行：
+1. 将仓库 `Addon/` 下的全部 5 个 `kkowoUI*` 目录复制到 `_forever_\Interface\AddOns\`，并确保已安装 `DaylightUI`（推荐 v2.5.6+）。
+2. 如同时使用 `OpenMap`、`DaylightFieldKit`、`DaylightJunkDrop`、`DaylightUI_HALO` 或 `Scales`，请在**完全退出魔兽世界后**运行：
 
 ```bash
-python Tools/apply_patches.py --apply
+python Tools/apply_patches.py --check   # 只读检查补丁状态（游戏运行时安全）
+python Tools/apply_patches.py --apply   # 退出游戏后一键应用（自动备份至 backups\）
 ```
 
-仅包含 2 个极简功能补丁（聊天标签瞬切 + Polestar 导航优化，并在 `.toc` 中统一标记 `by kkowo`）与 1 个可选独立插件脱钩改名（`Scales` → `Scales_kkowo` / `Scales by kkowo`），不新增其他第三方文件修改。
+外置补丁清单（均幂等、带版本标记与原版备份，绝不修改上游源码池）：
+- `Patches/openmap_perf_optimize.py`：`OpenMap` 开图/缩放/关图卡顿优化；
+- `Patches/plugin_zhcn_patch.py`：`DaylightFieldKit`、`DaylightJunkDrop` 与 `DaylightUI_HALO` 加载期及运行时简体中文补齐；
+- `Patches/scales_kkowo_rename.py`：`Scales` 可选脱钩改名（`Scales-kkowo`）。
 
-## 模块结构
+## 5 包架构
 
 | 子插件 | 加载方式 | 说明 |
 | --- | --- | --- |
-| `kkowoUI` | 常驻 | 核心框架、主题与安全圆角引擎、双层液态流与原生平滑动效引擎、存档、守卫、只读实机录制器与 ESC 队列 |
-| `kkowoUI_Media` | 常驻 | 字体、POT 液态流光与条体明暗材质、1024×1024 SDF 团队标记图集、法术书/天赋/系统栏图标、光柱与音效资源 |
-| `kkowoUI_CoreHUD` | 常驻 | 双翼血蓝条（含回蓝节拍与治疗预估）与技能球、低血量提醒、动效总控与对比演示、施法/挥砍/冷却追踪/动作条/姓名板/增益全统一动效 |
-| `kkowoUI_QoL` | 常驻 | 任务接交与快捷条、平滑经验条、3D 地图光柱与场景快捷键点地插旗（`GroundPin`）、扁平 Roll 点条、拾取播报、标记条、聊天条、系统栏、耐久与装备一览 |
-| `kkowoUI_Tooltip` | 常驻 | 内嵌 PrettyTooltip（MIT）与全界面圆角提示框样式、商人行去重与物品页脚智能防隔行 |
-| `kkowoUI_Integrations` | 常驻 | EUI / Polestar / Auctionator / 伤害统计美化、运行时修复、常用插件运行时简体中文补全、主城减卡 |
-| `kkowoUI_ClassPack` | 常驻 | 术士灵魂石提醒、猎人技能音效、武器附魔/特效统一计时条（引擎行零钩子液态流）、职业表情喊话 |
-| `kkowoUI_Options` | 按需加载 | `/kk` 设置面板（6 组 24 页）、总控台与 `/kk selftest` / `/kk doctor` / `/kk clickcheck` / `/kk fade why` |
-| `kkowoUI_KeybindBoard` | 按需加载 | `/kk keys` 可视化键位图，支持拖拽绑键与多种键盘尺寸 |
+| `kkowoUI` | 常驻 | 首位加载 `LocaleFix` + `DaylightZh` / `PluginZh` 简体中文桥接；DB v4 迁移；独占 QoL（精简频道条、目标头像 11 按钮安全圆环、大地图坐标框、3D 点地标点、升级击杀数估算、航线指引、无限服软交互汉化等）与精简 CombatFX |
+| `kkowoUI_Media` | 常驻 | 字体（注册至 `LibSharedMedia-3.0`，供 DaylightUI 原生伤害字体与全局字体选用）、POT 材质、1024×1024 SDF 高清团队标记图集与猎人技能音效 |
+| `kkowoUI_ClassPack` | 常驻 | 上马自动换加速装、猎人弹药预警与野兽技能提示、猎人 10 技能定制音效、术士 5 级灵魂石全团追踪 + 中文 TTS、9 职业副本喊话与武器/饰品触发监控（接入 PR-2 官方触发通道） |
+| `kkowoUI_Integrations` | 常驻 | `PatchAndGuard`（`DaylightFishing` 右键钓鱼防冲突 + `OpenMap` / `plugin_zhcn_patch` 补丁巡检）、`ScalesBridge` 背包升级箭头、`ThirdPartySkins`（`DungeonsForever` + 轻量让路 `BugSack`）、`TooltipDataExt`（分解/采集/法伤提示）与 9 职业 PR-3 冷却布局预设 |
+| `kkowoUI_KeybindBoard` | 按需加载 | `/kk keys` 可视化键盘键位图，支持拖拽绑键与战斗自动锁定 |
 
 ## 主要功能
 
-- **战斗 HUD 与全条类统一动效**：双翼血蓝条、职业技能球、原生平滑插值、治疗预估与受击/治疗柔光、0-OnUpdate 机密安全蓝条 5 秒/2 秒回蓝节拍；双层无缝连续液态流动（`fx_barFlow`）并全量统一施法条、挥砍条、EUI 冷却追踪条、武器附魔/特效条、Roll 点条、经验条与伤害统计条的液态玻璃质感（客户端 `SetTimerDuration` 计时 + 完整圆角遮罩防末端变矩形）；当前目标姓名板圆角绘制描边、按键下沉回弹与平滑曲线脱战淡隐（`/kk motion demo` 支持脱战实时对比）。
-- **地图标记、点地光柱与任务**：大地图/小地图 `Ctrl/Shift+左键` 与 3D 世界快捷键点地插旗（`GroundPin` 两帧透视求解 + `/kk navprobe` 校准），联动 3D 渐变光柱与北极星导航（距离显示为「米」，支持手动落点门控）；自动接交任务、任务等级与经验估算、平滑经验速率条、采集提醒。
-- **拾取、Roll、标记与提示框**：紧凑尾淡拾取微播报（支持 `0.11s` 依次错峰滑入/滑出与同类合并）、零挡点击扁平 Roll 点条、1:1 40px 高清头顶团队标记与按钮缩放；提示框去重 Auctionator 商人行、物品页脚全宽防隔行与紧凑金币排版。
-- **聊天、系统栏与面板美化**：左侧融合聊天条（与聊天框同步淡隐）、`eui_chat_tab_fast v6` 战斗记录标签瞬切、圆角聊天气泡、系统栏法术书与天赋双钮独立图标、法术书搜索框零跳动、人物面板装备一览、拍卖行精简合并、一键 ESC 关闭主流插件窗口。
-- **零补丁运行时汉化**：为 Polestar、GTFO、Auctionator、BigWigs_Classic、EllesmereUIQoL 与提示框设置页按需补齐简体中文，官方译文优先。
-- **WoW 12.1 副本机密值与回归保障**：全模块适配 12.1 机密值（AuraContainer 引擎按钮零脚本处理器、Buff 父框体圆角与安全方形降级、幂等换图防脱罩与防清计时器），内置常驻只读副本录制器、1,200 事件黑暗深渊离线回放框架、静态检查器（`Tools/check.js`）与 44 项离线回归测试。
+- **目标头像 11 按钮安全圆环（`QoL/MarkBar.lua`）**：支持 `"ring"`（默认）与 `"bar"` 双模式；`"ring"` 模式下自动隐藏独立横条并保留全局高清团队标记图集替换。采用两层战斗安全架构（外层 `anchorFrame` 经 `me.Paint("unit")` 锚定目标头像外沿并由 `SecureHandlerStateTemplate` + `RegisterStateDriver` 托管显隐；内层 `ringFrame` 容纳 8 枚标记 + 清除 + 就位 + 倒数共 11 枚 `SecureActionButtonTemplate` 按钮），支持战斗中展开、点击打标后自动收起且零 taint。
+- **大地图坐标输入框与 3D 点地插旗（`QoL/WaypointBridge.lua`、`QoL/GroundPin.lua`）**：在 `WorldMapFrame` 嵌入紧凑的 DUI 风格 `X, Y` 坐标输入框（兼容 `42.5, 68.1` / `42 68` 与越界保护）+ 一键发送当前坐标聊天链接，直连 `DaylightUI` 导航 / `C_Map.SetUserWaypoint` + `C_SuperTrack`；搭配 `GroundPin` 快捷键 3D 地面标点。
+- **副本进度与升级击杀数估算（`QoL/InstanceTracker.lua`）**：统计 5/h 与 30/24h 爆本进度、团本 CD 与经验速率，并通过 `PLAYER_XP_UPDATE` + `QUEST_TURNED_IN`（零 `OnUpdate`）维护最近 10 次有效击杀 XP 滑动均值（自动处理跨级正向增量并过滤交任务后 2 秒内跳变），在信息栏与提示中显示 `还需约 N 次击杀升级`（满级自动隐藏）。
+- **生态协作与自动让路**：内置 `F.IsPluginActive`（支持 `-kkowo` 别名回退），在 4 处入口自动避让对应生态插件：`MacroAndSocial` 让路 `RXPGuides` 奖励推荐、`PolishAndAudio` 让路 `DaylightEssentials` `NameplateText`、`ThirdPartySkins` 让路 `DaylightAddonSkins`（`BugSack` 皮肤）、`TooltipDataExt` 让路 `DaylightRecipes` 采集提示；`PatchAndGuard` 检测到 `DaylightFishing` 时通过 `me.Override("QoL", "fishClick", false)` 无损让渡右键钓鱼。
+- **全生态双层简体中文**：层 1 `Core/Data/PluginZh.lua` 仅在 `zhCN` 且上游 `DUI.L` 缺失时补入（绝不覆盖上游译文）；层 2 `Patches/plugin_zhcn_patch.py` 补齐早于 `kkowoUI` 加载的 `DaylightFieldKit`、`DaylightJunkDrop` 与 `DaylightUI_HALO` 加载期/运行时文案，实现零半英文残留。
+- **精简战斗动效与 12.x 机密值安全**：全部 CombatFX（`HealthTrail`、`CastFinishFX` + 打断抖动、`CastManaPredict`、`LowHealthVignette`、`GlowStyles`、`ExecutePulse`）服从 `DaylightUI.API.MotionOn()`，零 CLEU、零常驻 `OnUpdate`，严格兼容 Interface `16001` 机密值与 `DAMAGE_TEXT_FONT` 单主控（由 DaylightUI 原生负责，kkowoUI 仅通过 LSM 提供战伤字体）。
+
+> **HALO 与 PR-3 冷却预设操作提示**：若同时启用 `DaylightUI_HALO`，`HALO` 会在 `/cdm` 内嵌编辑页隐藏药丸工具栏按钮，导致 PR-3 的药丸按钮不可见；此时请直接通过 **`DUI 选项 › 动作条 › 冷却布局 › 预设`** 下拉菜单访问与切换 `kkowoUI` 提供的 9 职业冷却预设。
 
 ## 常用命令
 
 | 命令 | 作用 |
 | --- | --- |
-| `/kk` | 打开设置面板 |
-| `/kk keys` | 打开可视化键位图 |
-| `/kk tip` | 打开提示框样式编辑器（`/kk tip options` 打开设置页） |
-| `/kk zlmap <地图编号> <x> <y>` | 微调大地图区域标签位置（`/kk zlmap reset` 全部重置） |
-| `/kk test ui` 等 | 游戏内预览与验收框架（`ui` / `orb` / `qol` / `unlock` / `scene` / `edge` / `reset`） |
-| `/kk unlock` | 进入 EUI 解锁模式调整框体位置 |
-| `/kk status` | 查看版本与各模块运行状态 |
-| `/kk doctor` / `/kk selftest` | 插件环境体检 / 自动化自检 |
-| `/kk clickcheck` / `/kk fade why` | 隐形挡点击全屏排查 / 脱战淡隐条件诊断（战斗安全只读） |
-| `/kk motion demo` / `/kk navprobe` | 条形动效新旧对比演示 / 点地光柱透视探针 |
-| `/kk rec` | 副本只读录制器状态与开关（`on` / `off` / `mark` / `clear`） |
-| `/kk slim` / `/kk restore` | 停用冗余插件 / 还原 |
-| `/kk hud` / `/kk perf` / `/kk friendly` | 切换脱战淡隐 / 场景稳帧 / 友方姓名板模式 |
-| `/kk toast` / `/kk ss` / `/kk wp` | 预览拾取播报 / 灵魂石提醒 / 武器特效条 |
+| `/kk` 或 `/dui kk` | 打开 `/dui` 中的 `kkowoUI` 选项页 |
+| `/kk keys` | 打开可视化键位图（按需加载 `kkowoUI_KeybindBoard`） |
+| `/kk status` | 查看版本、模块运行状态与让路概况 |
+| `/kk selftest` | 运行核心模块与存档 Schema v4 自动化自检 |
+| `/kk clickcheck` | 隐形挡点击全屏排查（战斗安全只读） |
+| `/kk test ui` / `edge` / `reset` | 触发 `/dui test` 联动预览与边界校验 |
+| `/kk rec` | 只读战斗/副本遥测录制器（`status` / `on` / `off` / `mark` / `clear`） |
+| `/kk loginlog` | 查看被折叠的登录刷屏汇总 |
 
-## 更新日志
+## 离线质量门禁
 
-### v2.0.0
-- **架构重构与 6 组设置面板**：拆分为 9 个独立子插件（资源分离至 `kkowoUI_Media`，设置页与键位图改为 `LoadOnDemand` 按需加载；内嵌 MIT 版 `kkowoUI_Tooltip`）；重组为 6 组 24 页，全面精简 897 条界面文案；旧版 `KkowoUI` / `ForeverUI` 存档自动无损迁移。
-- **条形质感与双层连续液态流动**：新增 `motionFX` 动效总控与 `/kk motion demo` 对比面板；自制 POT 条体明暗填充、柔光火花与双层 C∞ 水平无缝液态流动贴图（纯 C 端 `AnimationGroup`，0 `OnUpdate`）；全量统一血蓝条、施法条、挥砍条（彻底根治末端变矩形）、EUI 冷却追踪条、武器附魔/特效条（引擎行与自绘行一致）、Roll 点条、经验条与伤害统计条的液态玻璃质感，支持停用无损还原。
-- **战斗与界面体验打磨**：新增蓝条 0-OnUpdate 机密安全回蓝节拍火花、目标光环竖线分隔与自身光环一键切换、Buff 图标父框体圆角遮罩（含安全方形降级）、头顶团队标记 1:1 40px 锁定与按钮缩放、系统栏法术书/天赋双钮重绘与法术书搜索框零跳动、提示框商人行去重与物品页脚全宽防隔行。
-- **3D 光柱与场景点地导航**：新增大地图/小地图 `Ctrl/Shift+左键` 3D 渐变光柱及 `GroundPin` 快捷键点地插旗（两帧透视求解 + `/kk navprobe` 校准），联动北极星导航（`polestar_nav_optimize v3`）。
-- **聊天瞬切与零补丁汉化**：升级 `eui_chat_tab_fast` 至 v6，战斗记录统一走 EUI 渲染与细滚动条，标签瞬切零重排；左侧聊天条与 EUI 聊天框 1:1 同步淡隐；运行时按需补全 Polestar、GTFO、Auctionator、BigWigs_Classic、EllesmereUIQoL 与提示框简体中文。
-- **WoW 12.1 副本机密值加固与全链路回归**：彻底排查并修复副本/战斗机密值报错（移除 AuraContainer 引擎按钮脚本钩子、修复脱战机密值淡隐失效、消除 Roll 条挡点击、幂等换图避免实时脱罩）；新增常驻只读副本录制器、1,200 事件黑暗深渊实机回放、增强版静态检查器（75 个 Lua 文件 0 错 0 警）与 **44/44 离线回归测试全通过**；完善 `Tools/update_upstream.py`（支持 `DungeonsForever` 及 `QuestieDB` 无限服净包裁剪）。
-
-### 历史版本
-- **v1.5.1**：修复 12.1 引擎 9 宫格圆角遮罩空图问题，新增 1024×1024 SDF 高清团队标记与 Roll 点条层级优化。
-- **v1.5.0**：新增武器附魔/特效计时条，脱战淡隐合并为统一开关。
-- **v1.4.0**：圆角与战斗动效改版，新增人物面板装备一览与可视化键位图。
-- **v1.3.x**：正式定名 `kkowoUI`，统一提示框、气泡、拍卖行、角色面板与经验条风格。
+```bash
+node Tools/check.js --selftest          # 静态检查器自检
+node Tools/check.js                     # Lua 5.1 / 机密值 / 零 Polestar / 禁写 DAMAGE_TEXT_FONT 门禁
+python Tools/tests/run_tests.py         # Lua 5.1 (lupa) 自动化回归与双层汉化测试
+python Tools/tests/test_audit_regression.py  # 打包与脱敏审计回归
+```
 
 ## 许可
 
@@ -82,4 +70,4 @@ kkowoUI 原创代码、贴图与脚本采用 **CC BY-NC-SA 4.0**（署名-非商
 
 - 欢迎个人免费游玩、学习及非商业分享（须保留 `Innateyi / kkowoUI` 署名与仓库链接，修改后公开分发须采用相同协议）。
 - **禁止一切商业用途**（含平台售卖、付费群/付费链接分发、商业打包搭售等）。
-- `Addon/kkowoUI_Tooltip/Vendor/` 保留上游 PrettyTooltip 原 MIT 许可；EllesmereUI、Polestar 等第三方插件版权归各自作者所有。
+- `Addon/kkowoUI_Integrations/Data/TooltipExt/PrettyTooltip_LICENSE.txt` 保留上游 PrettyTooltip 原 MIT 许可；`DaylightUI` 及各第三方插件版权归各自作者所有。

@@ -12,6 +12,7 @@
 
 Core\LocaleFix.lua
 Core\Data\DaylightZh.lua
+Core\Data\PluginZh.lua
 Core\Init.lua
 Core\DB.lua
 Core\AnimKit.lua

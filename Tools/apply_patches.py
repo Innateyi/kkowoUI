@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATCH_DIR = os.path.join(ROOT, 'Patches')
 PATCH_LIST = [
     'openmap_perf_optimize.py',
+    'plugin_zhcn_patch.py',
     'scales_kkowo_rename.py',
 ]
 
