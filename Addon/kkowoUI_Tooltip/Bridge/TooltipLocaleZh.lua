@@ -40,6 +40,9 @@ if type(L) == "table" then
     L["On: Draws the PrettyTooltip panel.\n\nOff: This kind keeps the game's own tooltip, with the details modifier's rows added to it."] =
         "开启：显示美化提示面板。\n\n关闭：此类提示保留游戏原有外观，并追加提示详情修饰键的内容。"
     L["Draw the PrettyTooltip panel for each kind that is restyled."] = "为每种开启重绘的类型绘制美化提示面板。"
+    -- 斜杠命令已收进 /kk（/ptip 不再注册，见 Bridge/TooltipStyle.lua F._AdoptTooltipCommands）
+    L["Every setting, with a live sample: which kinds of tooltip are restyled and follow the cursor, the modifier keys, and the look of each kind, down to the font and color of every part. Also /ptip."] =
+        "所有设置，附实时预览：哪些提示类型会重绘并跟随鼠标、修饰键，以及每种类型的外观，细到每个部分的字体和颜色。也可用 /kk tip。"
     L["PrettyTooltip: hover something first; there is no tooltip to dump."] = "提示框：请先将鼠标移到目标上，目前没有可导出的提示。"
     L["PrettyTooltip: this tooltip cannot be read right now (%s)."] = "提示框：目前无法读取此提示（%s）。"
     L["PrettyTooltip: the options cannot open during combat. Try again once it ends."] =

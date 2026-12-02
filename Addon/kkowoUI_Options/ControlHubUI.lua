@@ -386,21 +386,21 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "提示框编辑器",
         buttonText = "打开",
         width = 110,
-        tooltip = "打开内置提示框样式编辑器，微调物品与单位卡片（/ptip）。",
+        tooltip = "打开内置提示框样式编辑器，微调物品与单位卡片（/kk tip）。",
         onClick = function()
             local loaded = F.IsAddOnLoaded("kkowoUI_Tooltip") or F.IsAddOnLoaded("PrettyTooltip")
             if not loaded then
                 F.Print("未启用提示框模块，请在插件列表启用 kkowoUI_Tooltip。")
                 return
             end
-            OpenOrWarn(nil, "/ptip", "", "提示框编辑器", nil, false, GetPrettyEditor)
+            OpenOrWarn(nil, "/kk", "tip", "提示框编辑器", nil, false, GetPrettyEditor)
         end,
     }, {
         type = "labeledButton",
         text = "可视化键位图",
         buttonText = "打开",
         width = 110,
-        tooltip = "打开实体键盘拖拽绑键面板，支持按需加载（/kkkeys）。",
+        tooltip = "打开实体键盘拖拽绑键面板，支持按需加载（/kk keys）。",
         onClick = function()
             if InCombatLockdown and InCombatLockdown() then
                 F.Print("|cffe0a24b战斗中无法打开可视化键位图，请脱战后再试。|r")
@@ -435,13 +435,13 @@ function mod:BuildLauncherPage(W, parent, y, blank)
         text = "界面对齐验收",
         buttonText = "预览",
         width = 110,
-        tooltip = "收起设置并预览界面条、目标、宠物与经验条（/kktest ui）。",
+        tooltip = "收起设置并预览界面条、目标、宠物与经验条（/kk test ui）。",
         onClick = function()
             local EUI = _G.EllesmereUI
             if EUI and type(EUI.Hide) == "function" then
                 pcall(EUI.Hide, EUI)
             end
-            F.RunSlashCommand("/kktest", "ui")
+            F.RunSlashCommand("/kk", "test ui")
         end,
     })
     y = y - h

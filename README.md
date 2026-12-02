@@ -30,7 +30,7 @@ python Tools/apply_patches.py --apply
 | `kkowoUI_Integrations` | 常驻 | EUI / Polestar / Auctionator / 伤害统计美化、运行时修复、常用插件运行时简体中文补全、主城减卡 |
 | `kkowoUI_ClassPack` | 常驻 | 术士灵魂石提醒、猎人技能音效、武器附魔/特效统一计时条（引擎行零钩子液态流）、职业表情喊话 |
 | `kkowoUI_Options` | 按需加载 | `/kk` 设置面板（6 组 24 页）、总控台与 `/kk selftest` / `/kk doctor` / `/kk clickcheck` / `/kk fade why` |
-| `kkowoUI_KeybindBoard` | 按需加载 | `/kkkeys` 可视化键位图，支持拖拽绑键与多种键盘尺寸 |
+| `kkowoUI_KeybindBoard` | 按需加载 | `/kk keys` 可视化键位图，支持拖拽绑键与多种键盘尺寸 |
 
 ## 主要功能
 
@@ -47,6 +47,9 @@ python Tools/apply_patches.py --apply
 | --- | --- |
 | `/kk` | 打开设置面板 |
 | `/kk keys` | 打开可视化键位图 |
+| `/kk tip` | 打开提示框样式编辑器（`/kk tip options` 打开设置页） |
+| `/kk zlmap <地图编号> <x> <y>` | 微调大地图区域标签位置（`/kk zlmap reset` 全部重置） |
+| `/kk test ui` 等 | 游戏内预览与验收框架（`ui` / `orb` / `qol` / `unlock` / `scene` / `edge` / `reset`） |
 | `/kk unlock` | 进入 EUI 解锁模式调整框体位置 |
 | `/kk status` | 查看版本与各模块运行状态 |
 | `/kk doctor` / `/kk selftest` | 插件环境体检 / 自动化自检 |

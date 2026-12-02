@@ -21,6 +21,35 @@ if type(ptNS) == "table" and ptNS._yielded then
     ptNS = nil
 end
 
+-- 斜杠命令收口：内置 PrettyTooltip 不再注册 /prettytooltip、/ptip，改由 /kk tip 调用同一处理函数。
+-- 不改 Vendor 源码（会被 Tools/sync_vendored_tooltip.py 同步覆盖），这里在它注册后取走处理函数并撤销全局注册。
+-- 让位给独立安装的 PrettyTooltip 时 ptNS 为 nil，对方的 /ptip 原样保留。
+function F._AdoptTooltipCommands(ns)
+    if not (type(ns) == "table" and type(ns.Commands) == "table" and type(ns.Commands.register) == "function") then
+        return false
+    end
+    if ns.Commands._kkAdopted then return true end
+    local origRegister = ns.Commands.register
+    ns.Commands.register = function(...)
+        origRegister(...)
+        local list = _G.SlashCmdList
+        local handler = type(list) == "table" and list.PRETTYTOOLTIP or nil
+        if type(handler) == "function" then
+            F.TooltipSlash = handler
+            list.PRETTYTOOLTIP = nil
+        end
+        _G.SLASH_PRETTYTOOLTIP1 = nil
+        _G.SLASH_PRETTYTOOLTIP2 = nil
+        if type(_G.hash_SlashCmdList) == "table" then
+            _G.hash_SlashCmdList["/PRETTYTOOLTIP"] = nil
+            _G.hash_SlashCmdList["/PTIP"] = nil
+        end
+    end
+    ns.Commands._kkAdopted = true
+    return true
+end
+F._AdoptTooltipCommands(ptNS)
+
 -- 把 PrettyTooltip 的技能学派识别/学派色暴露给核心 HUD（技能球中环）。
 -- 仅做只读查询，不改变提示框渲染；未加载 PrettyTooltip 时 HUD 自动回退。
 do

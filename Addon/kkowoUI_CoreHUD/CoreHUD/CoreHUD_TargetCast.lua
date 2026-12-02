@@ -409,6 +409,6 @@ function CH.IsTargetCastOwnedByStrip()
     return enabled == true and GetStrip() ~= nil
 end
 
--- 供测试与 /kktest 使用
+-- 供测试与 /kk test 使用
 CH.TargetCastState = state
 CH.RefreshTargetCast = StartFromUnit

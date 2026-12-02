@@ -6,7 +6,7 @@
 --    3) 世界地图区域页分离式「飞艇 / 航船航线」圆角标牌（彻底解决双飞艇图标重叠看不清去哪的问题）
 --    4) 飞艇塔 / 码头「当前泊位」顶部悬浮胶囊（站上平台即显示本侧与对侧分别前往何地，离开零开销）
 --    5) 飞艇管理员头顶姓名板航线胶囊 + 鼠标悬停提示补充（走上塔楼一眼分清弗雷萨/斯努尔克去哪）
---    6) /zlmap 微调命令：/zlmap <mapID> <x> <y> 或 /zlmap reset
+--    6) /kk zlmap 微调命令：/kk zlmap <mapID> <x> <y> 或 /kk zlmap reset
 ----------------------------------------------------------------------
 local _G = _G
 local F = _G.kkowoUI
@@ -1066,9 +1066,8 @@ function mod:OnThemeChanged()
     ScheduleRedraw(true)
 end
 
--- /zlmap 微调命令：兼容原用法
-_G.SLASH_KKOWOUIZLMAP1 = "/zlmap"
-_G.SlashCmdList.KKOWOUIZLMAP = function(msg)
+-- /kk zlmap 微调命令（原 /zlmap，已收进 /kk 子命令；由 Core/OptionsProxy 的 /kk 分发调用）
+function mod:HandleSlash(msg)
     local db = mod:GetDB()
     db.customOffsets = db.customOffsets or {}
     msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -1085,7 +1084,7 @@ _G.SlashCmdList.KKOWOUIZLMAP = function(msg)
         F.Print(string_format("已更新区域 %d 偏移：x=%.3f, y=%.3f", id, x, y))
         ScheduleRedraw(true)
     else
-        F.Print("用法：/zlmap <地图编号> <x偏移> <y偏移>（例如 /zlmap 1442 0.02 -0.025），或 /zlmap reset 重置。")
+        F.Print("用法：/kk zlmap <地图编号> <x偏移> <y偏移>（例如 /kk zlmap 1442 0.02 -0.025），或 /kk zlmap reset 重置。")
     end
 end
 

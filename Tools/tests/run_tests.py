@@ -155,9 +155,9 @@ def run_all():
         assert res1[1], f'kkowoUI_Options 加载失败: {res1[2]}'
         res2 = lua.eval('function(n) local a, b = C_AddOns.LoadAddOn(n); return { a, b } end')('kkowoUI_KeybindBoard')
         assert res2[1], f'kkowoUI_KeybindBoard 加载失败: {res2[2]}'
-        # Try calling /kk and /kkkeys during combat
+        # Try calling /kk and /kk keys during combat
         mock.RunSlash('/kk', 'status')
-        mock.RunSlash('/kkkeys', '')
+        mock.RunSlash('/kk', 'keys')
         viol = list(mock.GetProtectedViolations().values())
         mock.SetInCombat(False)
         assert not viol, f'战斗中触发受保护调用: {viol}'

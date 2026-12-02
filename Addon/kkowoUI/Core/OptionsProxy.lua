@@ -1,9 +1,9 @@
 ----------------------------------------------------------------------
 --  kkowoUI — Core/OptionsProxy.lua
 --  极轻量配置入口代理（常驻）：
---    • 启动时向 EllesmereUI 注册 6 个顶层侧边栏菜单（24 页，44 模块全覆盖）
+--    • 启动时向 EllesmereUI 注册 6 个顶层侧边栏菜单（23 页，全部模块覆盖，见 F.OPTION_GROUPS）
 --    • 真正点击菜单页或输入 /kk 时按需加载 kkowoUI_Options (LoadOnDemand: 1)
---    • 输入 /kkkeys 时按需加载 kkowoUI_KeybindBoard (LoadOnDemand: 1)
+--    • /kk 是唯一斜杠命令；/kk keys 时按需加载 kkowoUI_KeybindBoard (LoadOnDemand: 1)
 ----------------------------------------------------------------------
 local _, F = ...
 
@@ -603,6 +603,31 @@ _G.SLASH_KKOWOUI1 = "/kk"
 _G.SlashCmdList.KKOWOUI = function(msg)
     local raw = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
     local cmd = (raw:match("^(%S+)") or ""):lower()
+    local rest = raw:match("^%S+%s*(.*)$") or ""
+    -- 原独立命令全部收进 /kk 子命令（不必加载设置面板即可使用）：
+    --   /kk keys（原 /kkkeys）· /kk test（原 /kktest）· /kk zlmap（原 /zlmap）· /kk tip（原 /ptip）
+    if cmd == "test" then
+        local TH = F.TestHarness
+        if TH and type(TH.HandleSlash) == "function" then TH.HandleSlash(rest) end
+        return
+    end
+    if cmd == "zlmap" or cmd == "zl" then
+        local zl = F.Modules and F.Modules.Get and F.Modules.Get("zoneLabels")
+        if zl and type(zl.HandleSlash) == "function" then
+            zl:HandleSlash(rest)
+        else
+            F.Print("未加载「地图等级与航线」（kkowoUI_QoL），无法调整区域标签。")
+        end
+        return
+    end
+    if cmd == "tip" or cmd == "ptip" then
+        if type(F.TooltipSlash) == "function" then
+            F.TooltipSlash(rest)
+        else
+            F.Print("提示框引擎未加载（kkowoUI_Tooltip 未启用，或已让位给独立的 PrettyTooltip）。")
+        end
+        return
+    end
     if cmd == "keys" or cmd == "keybind" then
         local kb = F.EnsureKeybindBoardLoaded()
         if kb and kb.ToggleBoard then kb:ToggleBoard() end
@@ -639,14 +664,5 @@ _G.SlashCmdList.KKOWOUI = function(msg)
     local ui = F.EnsureOptionsLoaded()
     if ui and type(ui.HandleSlash) == "function" then
         ui.HandleSlash(msg)
-    end
-end
-
--- /kkkeys 快捷入口（按需加载 kkowoUI_KeybindBoard）
-_G.SLASH_KKOWOKEYS1 = "/kkkeys"
-_G.SlashCmdList.KKOWOKEYS = function()
-    local kb = F.EnsureKeybindBoardLoaded()
-    if kb and kb.ToggleBoard then
-        kb:ToggleBoard()
     end
 end

@@ -17,7 +17,7 @@ kkowoUI 全量审计改造与边界条件专项离线回归测试套件
  13) Polestar 990 条物品中文（670427 守望者的手提箱）+ 原生怪点图钉 + 远处任务物品高亮 + 温和路线补丁 v4
  14) 上马自动换提速装（100% 脱战安全/战斗排队 0 污染）+ 猎人弹药提醒 + 野兽可学技能提示
  15) ImmersiveHUD 进战/悬停 0.15s 丝滑恢复
- 16) 游戏内 /kktest 全命令矩阵（ui / orb / qol / unlock / scene city|world|dungeon|combat / edge / reset）
+ 16) 游戏内 /kk test 全命令矩阵（ui / orb / qol / unlock / scene city|world|dungeon|combat / edge / reset）
  17) F1 目标条流光无缝平铺/无蓝条自动隐藏/ToT矢量箭头零方块/目标光环登录预创建
  18) F3 标记条 3 按钮 256x256 光学等大 + 10 职业重绘全彩矢量图标原色渲染
  19) F2 施法星环延迟弧/引导刻度/打退/打断 + #1 休息星光Zzz + #2 超距淡隐 + #3/#9 OT/低蓝/ToT锁红 + #8 目标施法可打断边框
@@ -1105,13 +1105,20 @@ def run_all():
 
     check('审计回归-15b：ImmersiveHUD 不对受保护动作条挂 SetAlpha', test_15b_immersive_alpha_guard_protected)
 
-    # 16. In-game /kktest harness full command matrix
+    # 16. In-game /kk test harness full command matrix
     def test_16_kktest_harness_matrix():
         lua, mock, _ = boot_full()
         res = lua.eval(r'''(function()
             local TH = kkowoUI.TestHarness
             assert(type(TH) == "table" and type(TH.HandleSlash) == "function", "TestHarness 未加载")
-            assert(_G.SLASH_KKOWOUI_TEST1 == "/kktest", "/kktest 斜杠命令未注册")
+            -- 原独立命令 kktest 已收进 /kk test：不再单独注册，由 /kk 分发到同一个 TH.HandleSlash
+            assert(_G.SLASH_KKOWOUI_TEST1 == nil and SlashCmdList.KKOWOUI_TEST == nil, "旧命令 kktest 仍被单独注册")
+            local routed = nil
+            local origTH = TH.HandleSlash
+            TH.HandleSlash = function(msg) routed = msg; return true end
+            SlashCmdList.KKOWOUI("test scene city")
+            TH.HandleSlash = origTH
+            assert(routed == "scene city", "/kk test 未把子命令原样转给测试框架: " .. tostring(routed))
             local okHelp = TH.HandleSlash("")
             local okUI = TH.HandleSlash("ui")
             local okOrb = TH.HandleSlash("orb")
@@ -1134,12 +1141,12 @@ def run_all():
                 cleanReset = (not unlockedAfterReset) and (not quietAfterReset),
             }
         end)()''')
-        assert res.allOK is True, f'/kktest 命令矩阵有子命令返回 false: {res}'
-        assert int(res.edgePass) >= 5 and int(res.edgeFail) == 0, f'/kktest edge 存在失败项: {res}'
-        assert res.cleanReset is True, '/kktest reset 未彻底恢复解锁与动效状态'
-        return f'/kktest 全 11 项子命令(含 orb/qol) 0 报错通过，edge 校验 {res.edgePass}/{res.edgePass} 绿灯，reset 零残留'
+        assert res.allOK is True, f'/kk test 命令矩阵有子命令返回 false: {res}'
+        assert int(res.edgePass) >= 5 and int(res.edgeFail) == 0, f'/kk test edge 存在失败项: {res}'
+        assert res.cleanReset is True, '/kk test reset 未彻底恢复解锁与动效状态'
+        return f'/kk test 全 11 项子命令(含 orb/qol) 0 报错通过，edge 校验 {res.edgePass}/{res.edgePass} 绿灯，reset 零残留'
 
-    check('审计回归-16：游戏内 /kktest 全命令矩阵与边界自检', test_16_kktest_harness_matrix)
+    check('审计回归-16：游戏内 /kk test 全命令矩阵与边界自检', test_16_kktest_harness_matrix)
 
     # 17. F1: Target bar seamless flow tiling, powerless ppBar hide, ToT vector arrow, target aura pre-creation
     def test_17_f1_target_flow_pp_tot_and_auras():
@@ -1537,7 +1544,7 @@ def run_all():
 
     check('审计回归-21：去重精简 QoL 微提升与 ForeverFishing/OpenMap 直接整合', test_21_lean_qol_and_companion_integration)
 
-    # 22. Review Regression: EUI Unlock Registration, Pet Icon Scale, MirrorTimer Cleanup/Combat, yieldIfLoaded, /kktest reset
+    # 22. Review Regression: EUI Unlock Registration, Pet Icon Scale, MirrorTimer Cleanup/Combat, yieldIfLoaded, /kk test reset
     def test_22_review_defect_regressions():
         lua, mock, _ = boot_full()
         res = lua.eval(r'''(function()
@@ -1602,7 +1609,7 @@ def run_all():
             end
             mcMod:GetDB().modernBlizzHUD = true
 
-            -- 5) /kktest ui -> /kktest reset genuinely hides petFrame (no pet) & disables WeaponProcs preview
+            -- 5) /kk test ui -> /kk test reset genuinely hides petFrame (no pet) & disables WeaponProcs preview
             F.TestHarness.HandleSlash("ui")
             local uiPetShown = CH.petFrame:IsShown()
             local uiWpOn = F.Modules.Get("weaponProcs")._previewOn == true
@@ -1636,10 +1643,10 @@ def run_all():
         assert res.getSizeOK is True, f'Mover getSize 未按 GetEffectiveScale/UIParentScale 换算: {dict(res)}'
         assert res.petIconScaled is True, f'宠物图标 _iconBox 未随 petScale 几何缩放: {dict(res)}'
         assert res.mirrorSkinned is True and res.mirrorCleaned is True, f'MirrorTimer 换肤或关闭清理残留: {dict(res)}'
-        assert res.uiResetOK is True, f'/kktest ui -> reset 未干净还原宠物框或武器预览: {dict(res)}'
+        assert res.uiResetOK is True, f'/kk test ui -> reset 未干净还原宠物框或武器预览: {dict(res)}'
         assert y_res.y1 is True and y_res.y2 is True and y_res.y3 is True and y_res.a1 is False, \
             f'MountAndHunterQoL yieldIfLoaded 未对 GearInsight_Forever 自动让位: {dict(y_res)}'
-        return 'EUI全量注册 + getSize跨缩放 + 宠物_iconBox缩放 + MirrorTimer清理 + /kktest reset闭环 + MountAndHunter让位 全部通过'
+        return 'EUI全量注册 + getSize跨缩放 + 宠物_iconBox缩放 + MirrorTimer清理 + /kk test reset闭环 + MountAndHunter让位 全部通过'
 
     check('审计回归-22：本轮 Review 新发现隐患防回归测试', test_22_review_defect_regressions)
 
@@ -3065,7 +3072,7 @@ process.stdout.write(JSON.stringify(res));
 
     check('审计回归-28：Tools/check.js 红线拦截反向自检（防门禁失效）', test_28_static_checker_negative_selftest)
 
-    # 29. /kktest orb MUST preview prism state + OT + low-mana glows and auto-restore at 2.4s without lingering glow
+    # 29. /kk test orb MUST preview prism state + OT + low-mana glows and auto-restore at 2.4s without lingering glow
     def test_29_kktest_orb_no_lingering_blink():
         lua, mock, _ = boot_full()
         mock.SetResting(False)
@@ -3074,7 +3081,7 @@ process.stdout.write(JSON.stringify(res));
             local TH = kkowoUI.TestHarness
             local ch = kkowoUI._CoreHUD
             local cf = ch.coreFrame
-            assert(TH.HandleSlash("orb") == true, "/kktest orb 返回 false")
+            assert(TH.HandleSlash("orb") == true, "/kk test orb 返回 false")
             local otOnStart = cf._hpWing._otGlow:IsShown()
             local manaOnStart = cf._ppWing._lowManaGlow:IsShown()
             local prismReady = cf._prism ~= nil and cf._chassis ~= nil
@@ -3093,11 +3100,11 @@ process.stdout.write(JSON.stringify(res));
             }
         end''')(mock)
         assert res.prismReady is True and res.otOnStart is True and res.manaOnStart is True, \
-            f'/kktest orb 启动态异常（棱镜/OT/低蓝预警未亮起）: {dict(res)}'
-        assert res.afterClean is True, f'/kktest orb 2.4s 演示结束后未自动还原，导致预警光晕残留: {dict(res)}'
-        return '/kktest orb 棱镜双翼+OT/低蓝预警演示清晰 + 2.4s 自动还原无光晕残留'
+            f'/kk test orb 启动态异常（棱镜/OT/低蓝预警未亮起）: {dict(res)}'
+        assert res.afterClean is True, f'/kk test orb 2.4s 演示结束后未自动还原，导致预警光晕残留: {dict(res)}'
+        return '/kk test orb 棱镜双翼+OT/低蓝预警演示清晰 + 2.4s 自动还原无光晕残留'
 
-    check('审计回归-29：/kktest orb 棱镜状态演示与 2.4s 自动还原防残留', test_29_kktest_orb_no_lingering_blink)
+    check('审计回归-29：/kk test orb 棱镜状态演示与 2.4s 自动还原防残留', test_29_kktest_orb_no_lingering_blink)
 
     # 30. Beast Training (Enum.TrainerType.Pet): ZERO taint calls to ClassTrainerFrame_Update / FilterDropdown / ScrollToBegin + guaranteed available/used/unavailable refresh on 1st open & UNIT_PET
     def test_30_beast_training_zero_taint_and_one_open_refresh():
@@ -6028,6 +6035,71 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
         return '只保留 /kk + 6 组目录全覆盖无重复 + 兼容修复页 + 统一淡隐汇总写回 + 原页去重 + 动效总开关解绑(含迁移/重置收窄) + 目标条三预设'
 
     check('审计回归-72：设置面板重构（目录/斜杠/动效解绑/统一淡隐/目标预设）', test_72_options_restructure)
+
+    # 73. 全部斜杠命令收进 /kk：keys / test / zlmap / tip 子命令可用，旧 /kkkeys /kktest /zlmap /ptip /prettytooltip 不再注册
+    def test_73_single_slash_entry():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function(mock)
+            local F = kkowoUI
+            local out = {}
+            -- A) 本插件只剩一个斜杠命令
+            local own = {}
+            for key in pairs(SlashCmdList) do
+                local s1 = _G["SLASH_" .. key .. "1"]
+                if key:find("^KKOWO") or key == "PRETTYTOOLTIP" then own[#own + 1] = key .. "=" .. tostring(s1) end
+            end
+            table.sort(own)
+            out.own = table.concat(own, ",")
+            out.oldGlobals = tostring(_G.SLASH_KKOWOKEYS1) .. tostring(_G.SLASH_KKOWOUIZLMAP1)
+                .. tostring(_G.SLASH_KKOWOUI_TEST1) .. tostring(_G.SLASH_PRETTYTOOLTIP1) .. tostring(_G.SLASH_PRETTYTOOLTIP2)
+
+            -- B) /kk zlmap 写入区域偏移，reset 清空
+            local zl = F.Modules.Get("zoneLabels")
+            SlashCmdList.KKOWOUI("zlmap 1442 0.02 -0.025")
+            local off = zl:GetDB().customOffsets and zl:GetDB().customOffsets[1442]
+            out.zlX = off and off.x or 0
+            SlashCmdList.KKOWOUI("zl reset")
+            out.zlCleared = next(zl:GetDB().customOffsets or {}) == nil
+
+            -- C) /kk tip：内置提示框注册后取走处理函数并撤销 /ptip 全局注册
+            local fakeHandled
+            local fakeNS = { Commands = {} }
+            fakeNS.Commands.register = function()
+                _G.SLASH_PRETTYTOOLTIP1 = "/prettytooltip"
+                _G.SLASH_PRETTYTOOLTIP2 = "/ptip"
+                SlashCmdList.PRETTYTOOLTIP = function(msg) fakeHandled = msg end
+            end
+            local savedTip = F.TooltipSlash
+            F.TooltipSlash = nil
+            out.adopted = F._AdoptTooltipCommands(fakeNS) == true
+            fakeNS.Commands.register()
+            out.ptipGone = _G.SLASH_PRETTYTOOLTIP1 == nil and _G.SLASH_PRETTYTOOLTIP2 == nil and SlashCmdList.PRETTYTOOLTIP == nil
+            SlashCmdList.KKOWOUI("tip options")
+            out.tipRouted = fakeHandled
+            -- 未加载提示框引擎时给出说明而不是报错
+            F.TooltipSlash = nil
+            local printed = {}
+            local origPrint = F.Print
+            F.Print = function(msg) printed[#printed + 1] = tostring(msg) end
+            SlashCmdList.KKOWOUI("tip")
+            F.Print = origPrint
+            out.tipMissingMsg = printed[1] or ""
+            F.TooltipSlash = savedTip
+
+            -- D) /kk keys 仍可用（按需加载键位图）
+            local okKeys = pcall(SlashCmdList.KKOWOUI, "keys")
+            out.keysOK = okKeys
+            return out
+        end''')(mock)
+        assert res.own == 'KKOWOUI=/kk', f'本插件应只注册 /kk 一个斜杠命令: {res.own}'
+        assert res.oldGlobals == 'nilnilnilnilnil', f'旧命令全局仍残留: {res.oldGlobals}'
+        assert abs(float(res.zlX) - 0.02) < 1e-9 and res.zlCleared, f'/kk zlmap 未生效: {dict(res)}'
+        assert res.adopted and res.ptipGone and res.tipRouted == 'options', f'/kk tip 收口失败: {dict(res)}'
+        assert '提示框引擎未加载' in res.tipMissingMsg, f'/kk tip 缺少未加载说明: {dict(res)}'
+        assert res.keysOK, '/kk keys 调用报错'
+        return '只剩 /kk + keys/test/zlmap/tip 子命令可用 + 内置提示框 /ptip 撤销注册并转给 /kk tip'
+
+    check('审计回归-73：斜杠命令全部收进 /kk', test_73_single_slash_entry)
 
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

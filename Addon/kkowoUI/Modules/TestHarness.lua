@@ -1,13 +1,13 @@
 ----------------------------------------------------------------------
 --  kkowoUI — Modules/TestHarness.lua
---  游戏内全场景与边界条件验收框架（命令：/kktest）
---    • /kktest ui       — 强制展示全部条类、背景框体、呼吸条、宠物/目标框体与经验条衔接
---    • /kktest orb      — 演示双翼施法光环（延迟弧/打断抖动）、休息星光 Zzz、OT/低蓝与宠物警示
---    • /kktest qol      — 演示卖灰暗玻璃轻提示、坐骑换装图标提示、弹窗暗玻璃、聊天卡与 OpenMap 状态
---    • /kktest unlock   — 模拟进出 EUI 解锁模式，核验宠物框体 1:1 尺寸与零演示动画残留
---    • /kktest scene <city|world|dungeon|combat> — 主城 / 野外 / 副本专项 / 高压战斗压测
---    • /kktest edge     — 超长名、0/满/溢出数值、满级经验条、宠物瞬隐、4 档极端 UI 缩放校验
---    • /kktest reset    — 一键清理全部 Mock 状态与预览，无损恢复正常界面
+--  游戏内全场景与边界条件验收框架（命令：/kk test）
+--    • /kk test ui       — 强制展示全部条类、背景框体、呼吸条、宠物/目标框体与经验条衔接
+--    • /kk test orb      — 演示双翼施法光环（延迟弧/打断抖动）、休息星光 Zzz、OT/低蓝与宠物警示
+--    • /kk test qol      — 演示卖灰暗玻璃轻提示、坐骑换装图标提示、弹窗暗玻璃、聊天卡与 OpenMap 状态
+--    • /kk test unlock   — 模拟进出 EUI 解锁模式，核验宠物框体 1:1 尺寸与零演示动画残留
+--    • /kk test scene <city|world|dungeon|combat> — 主城 / 野外 / 副本专项 / 高压战斗压测
+--    • /kk test edge     — 超长名、0/满/溢出数值、满级经验条、宠物瞬隐、4 档极端 UI 缩放校验
+--    • /kk test reset    — 一键清理全部 Mock 状态与预览，无损恢复正常界面
 ----------------------------------------------------------------------
 local _, F = ...
 if not F then return end
@@ -74,7 +74,7 @@ local function EnsureBreathMockBar()
     local lbl = sb:CreateFontString(nil, "OVERLAY")
     lbl:SetPoint("CENTER", sb, "CENTER", 0, 0)
     F.Theme.ApplyFont(lbl, 11, "OUTLINE")
-    lbl:SetText("呼吸（/kktest 预览） 68%")
+    lbl:SetText("呼吸（/kk test 预览） 68%")
     f.Text = lbl
     f.timer = "BREATH"
     if F.Theme and F.Theme.StylePanel then
@@ -114,7 +114,7 @@ local function ShowBanner(text)
 end
 
 ----------------------------------------------------------------------
---  /kktest reset：一键彻底清理全部 Mock 状态与预览
+--  /kk test reset：一键彻底清理全部 Mock 状态与预览
 ----------------------------------------------------------------------
 function TH.Reset(silent)
     CancelAllTickers()
@@ -168,17 +168,17 @@ function TH.Reset(silent)
     if xp and xp.OnRefresh then pcall(xp.OnRefresh, xp) end
 
     if not silent then
-        F.Print("|cff5fd3a6[/kktest reset]|r 已清理全部模拟状态与预览，恢复正常游戏界面。")
+        F.Print("|cff5fd3a6[/kk test reset]|r 已清理全部模拟状态与预览，恢复正常游戏界面。")
     end
     return true
 end
 
 ----------------------------------------------------------------------
---  /kktest ui：强制展示所有核心条类、呼吸条、目标/ToT/宠物与经验条衔接
+--  /kk test ui：强制展示所有核心条类、呼吸条、目标/ToT/宠物与经验条衔接
 ----------------------------------------------------------------------
 function TH.RunUI()
     if InCombatLockdown and InCombatLockdown() then
-        F.Print("|cffe0a24b[/kktest ui]|r 战斗中无法强显全部受保护框体，已加入脱战队列。")
+        F.Print("|cffe0a24b[/kk test ui]|r 战斗中无法强显全部受保护框体，已加入脱战队列。")
         F.RunOutOfCombat("kktest_ui", TH.RunUI)
         return false
     end
@@ -240,14 +240,14 @@ function TH.RunUI()
         pcall(wp.PopProcFloatText, "灼热武器", "fire", "+42 火焰")
     end
 
-    ShowBanner("|cff5fd3a6/kktest ui|r 全元素对齐预览中 — 输入 /kktest reset 恢复")
-    F.Print("|cff5fd3a6[/kktest ui]|r 已展示：" .. table_concat(shownList, " · ") .. "。核对完毕后输入 |cffffd24d/kktest reset|r 恢复。")
+    ShowBanner("|cff5fd3a6/kk test ui|r 全元素对齐预览中 — 输入 /kk test reset 恢复")
+    F.Print("|cff5fd3a6[/kk test ui]|r 已展示：" .. table_concat(shownList, " · ") .. "。核对完毕后输入 |cffffd24d/kk test reset|r 恢复。")
     state.lastReport = { mode = "ui", count = #shownList }
     return true
 end
 
 ----------------------------------------------------------------------
---  /kktest unlock：模拟进出 EUI 解锁，验证宠物 1:1 尺寸与零演示动画
+--  /kk test unlock：模拟进出 EUI 解锁，验证宠物 1:1 尺寸与零演示动画
 ----------------------------------------------------------------------
 function TH.RunUnlock(arg)
     local wantOn
@@ -262,7 +262,7 @@ function TH.RunUnlock(arg)
 
     if wantOn then
         if InCombatLockdown and InCombatLockdown() then
-            F.Print("|cffe0a24b[/kktest unlock]|r 战斗锁定中禁止进入解锁模式，请脱战后重试。")
+            F.Print("|cffe0a24b[/kk test unlock]|r 战斗锁定中禁止进入解锁模式，请脱战后重试。")
             state.lastReport = { mode = "unlock_blocked", blockedByCombat = true }
             return false
         end
@@ -314,8 +314,8 @@ function TH.RunUnlock(arg)
         if wp and wp._previewOn == true then
             wpQuiet = false
         end
-        ShowBanner("|cffffd24d/kktest unlock|r 解锁静默验收中 — 再次输入 /kktest unlock 退出")
-        F.Print(string_format("|cff5fd3a6[/kktest unlock]|r 进入模拟解锁：unlocked=%s · 动画静默=%s · 双翼静默=%s · 宠物框=%s · 目标框=%s · 武器预览停止=%s",
+        ShowBanner("|cffffd24d/kk test unlock|r 解锁静默验收中 — 再次输入 /kk test unlock 退出")
+        F.Print(string_format("|cff5fd3a6[/kk test unlock]|r 进入模拟解锁：unlocked=%s · 动画静默=%s · 双翼静默=%s · 宠物框=%s · 目标框=%s · 武器预览停止=%s",
             tostring(unlocked), tostring(quiet), tostring(wingsQuiet), petMsg,
             targetOK and "PASS" or "FAIL", tostring(wpQuiet)))
         state.lastReport = {
@@ -333,14 +333,14 @@ function TH.RunUnlock(arg)
         end
         HideMockFrames()
         local restored = not (F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet())
-        F.Print(string_format("|cff5fd3a6[/kktest unlock]|r 已退出模拟解锁，动效静默解除=%s。", tostring(restored)))
+        F.Print(string_format("|cff5fd3a6[/kk test unlock]|r 已退出模拟解锁，动效静默解除=%s。", tostring(restored)))
         state.lastReport = { mode = "unlock_exit", restored = restored }
         return restored
     end
 end
 
 ----------------------------------------------------------------------
---  /kktest scene <city|world|dungeon|combat>
+--  /kk test scene <city|world|dungeon|combat>
 ----------------------------------------------------------------------
 local function RunSceneCity()
     TH.Reset(true)
@@ -360,9 +360,9 @@ local function RunSceneCity()
     local imOn = im and im._active == true
     local fadeDiag = (im and im.InspectFadeState) and im:InspectFadeState() or nil
     local fastRestore = F.StyleTokens and F.StyleTokens.IsFXEnabled and F.StyleTokens.IsFXEnabled("fx_fadeCurve") == true
-    ShowBanner(string_format("|cff5fd3a6/kktest scene city|r 休息=%s(经验%d) · 友方板=%s · 脱战淡隐=%s(0.15s恢复=%s)",
+    ShowBanner(string_format("|cff5fd3a6/kk test scene city|r 休息=%s(经验%d) · 友方板=%s · 脱战淡隐=%s(0.15s恢复=%s)",
         tostring(resting), rested, tostring(npMode), tostring(imOn), tostring(fastRestore)))
-    F.Print(string_format("|cff5fd3a6[/kktest scene city]|r 主城检查：休息态=%s(星环就绪=%s) · 休息经验=%d(经验条=%s) · 友方姓名板=%s · 脱战淡隐=%s(判定=%s, 0.15s平滑=%s)。",
+    F.Print(string_format("|cff5fd3a6[/kk test scene city]|r 主城检查：休息态=%s(星环就绪=%s) · 休息经验=%d(经验条=%s) · 友方姓名板=%s · 脱战淡隐=%s(判定=%s, 0.15s平滑=%s)。",
         tostring(resting), tostring(orbRestReady), rested, tostring(xpReady),
         tostring(npMode), tostring(imOn),
         fadeDiag and (fadeDiag.shouldImmerse and "可淡隐" or tostring(fadeDiag.blockedBy)) or "N/A",
@@ -407,8 +407,8 @@ local function RunSceneWorld()
     if wp and wp.PopProcFloatText then
         pcall(wp.PopProcFloatText, "苏萨斯", "shadow", "暗影触发")
     end
-    ShowBanner("|cff5fd3a6/kktest scene world|r 野外模拟：带宠/呼吸条/切目标/上马换装/猎人提示")
-    F.Print(string_format("|cff5fd3a6[/kktest scene world]|r 野外专项：宠物更新=%s · 目标切换=%s · 呼吸条换肤=PASS · 坐骑换装=%s · 猎人弹药/野兽=%s/%s。",
+    ShowBanner("|cff5fd3a6/kk test scene world|r 野外模拟：带宠/呼吸条/切目标/上马换装/猎人提示")
+    F.Print(string_format("|cff5fd3a6[/kk test scene world]|r 野外专项：宠物更新=%s · 目标切换=%s · 呼吸条换肤=PASS · 坐骑换装=%s · 猎人弹药/野兽=%s/%s。",
         tostring(petReady), tostring(tgtReady),
         tostring(mountMod ~= nil), tostring(ammoMod ~= nil), tostring(beastMod ~= nil)))
     state.lastReport = {
@@ -469,8 +469,8 @@ local function RunSceneDungeon()
     local lwMsg = (not hasBW) and "未装首领警报" or (hasLWC and "完整" or "缺少经典五人本警报")
     checks[#checks + 1] = "五人本警报=" .. lwMsg
 
-    ShowBanner("|cff5fd3a6/kktest scene dungeon|r 副本专项验收完成（详情见聊天框）")
-    F.Print("|cff5fd3a6[/kktest scene dungeon]|r 副本专项结果：" .. table_concat(checks, " · "))
+    ShowBanner("|cff5fd3a6/kk test scene dungeon|r 副本专项验收完成（详情见聊天框）")
+    F.Print("|cff5fd3a6[/kk test scene dungeon]|r 副本专项结果：" .. table_concat(checks, " · "))
     state.lastReport = {
         mode = "scene:dungeon",
         partyActive = partyActive,
@@ -495,7 +495,7 @@ local function RunSceneCombat()
     local ch = F._CoreHUD
     local wp = F.Modules and F.Modules.Get and F.Modules.Get("weaponProcs")
 
-    ShowBanner("|cffff7864/kktest scene combat|r 高压战斗 20Hz 数值抖动压测中（4 秒）...")
+    ShowBanner("|cffff7864/kk test scene combat|r 高压战斗 20Hz 数值抖动压测中（4 秒）...")
     AddTicker(0.05, function()
         ticks = ticks + 1
         local now = GetTime()
@@ -514,7 +514,7 @@ local function RunSceneCombat()
         if ticks >= 80 then
             local memAfter = collectgarbage and collectgarbage("count") or 0
             local deltaKB = memAfter - memBefore
-            F.Print(string_format("|cff5fd3a6[/kktest scene combat]|r 高压压测完成：80 次高频更新 · 最大帧间隔 %.1fms · 内存变化 %+.1fKB。",
+            F.Print(string_format("|cff5fd3a6[/kk test scene combat]|r 高压压测完成：80 次高频更新 · 最大帧间隔 %.1fms · 内存变化 %+.1fKB。",
                 maxDt * 1000, deltaKB))
             state.lastReport = { mode = "scene:combat", ticks = ticks, maxDtMs = maxDt * 1000, memDeltaKB = deltaKB }
             TH.Reset(true)
@@ -530,13 +530,13 @@ function TH.RunScene(sceneName)
     elseif s == "dungeon" then return RunSceneDungeon()
     elseif s == "combat" then return RunSceneCombat()
     else
-        F.Print("用法：/kktest scene <city|world|dungeon|combat>")
+        F.Print("用法：/kk test scene <city|world|dungeon|combat>")
         return false
     end
 end
 
 ----------------------------------------------------------------------
---  /kktest edge：边界条件与 4 档极端 UI 缩放自动化校验
+--  /kk test edge：边界条件与 4 档极端 UI 缩放自动化校验
 ----------------------------------------------------------------------
 function TH.RunEdge()
     TH.Reset(true)
@@ -688,18 +688,18 @@ function TH.RunEdge()
 
     local summary = string_format("边界校验 %d/%d 通过%s", pass, pass + fail,
         #notes > 0 and ("；失败项：" .. table_concat(notes, "、")) or "（全部绿灯）")
-    ShowBanner("|cff5fd3a6/kktest edge|r " .. summary)
-    F.Print("|cff5fd3a6[/kktest edge]|r " .. summary)
+    ShowBanner("|cff5fd3a6/kk test edge|r " .. summary)
+    F.Print("|cff5fd3a6[/kk test edge]|r " .. summary)
     state.lastReport = { mode = "edge", pass = pass, fail = fail, notes = notes }
     return fail == 0
 end
 
 ----------------------------------------------------------------------
---  /kktest orb：演示棱镜双翼边框色温、中央状态光棱、OT 与低蓝警示
+--  /kk test orb：演示棱镜双翼边框色温、中央状态光棱、OT 与低蓝警示
 ----------------------------------------------------------------------
 function TH.RunOrb()
     if InCombatLockdown and InCombatLockdown() then
-        F.Print("|cffe0a24b[/kktest orb]|r 战斗中无法运行状态演示，脱战后再试。")
+        F.Print("|cffe0a24b[/kk test orb]|r 战斗中无法运行状态演示，脱战后再试。")
         return false
     end
     TH.Reset(true)
@@ -724,17 +724,17 @@ function TH.RunOrb()
         AddTicker(2.4, function()
             if state.activeMode ~= "orb" then return end
             TH.Reset(true)
-            F.Print("|cff5fd3a6[/kktest orb]|r 演示完成，已自动恢复正常状态。")
+            F.Print("|cff5fd3a6[/kk test orb]|r 演示完成，已自动恢复正常状态。")
         end, 1)
     end
-    ShowBanner("|cff5fd3a6/kktest orb|r 棱镜双翼状态色温/OT/低蓝演示中（2.4s 后自动恢复）")
-    F.Print("|cff5fd3a6[/kktest orb]|r 已演示：" .. table_concat(tested, " · ") .. "（2.4s 自动恢复）。")
+    ShowBanner("|cff5fd3a6/kk test orb|r 棱镜双翼状态色温/OT/低蓝演示中（2.4s 后自动恢复）")
+    F.Print("|cff5fd3a6[/kk test orb]|r 已演示：" .. table_concat(tested, " · ") .. "（2.4s 自动恢复）。")
     state.lastReport = { mode = "orb", count = #tested }
     return #tested >= 1
 end
 
 ----------------------------------------------------------------------
---  /kktest qol：演示卖灰/换装暗玻璃轻提示、弹窗暗玻璃、聊天卡与外部插件状态
+--  /kk test qol：演示卖灰/换装暗玻璃轻提示、弹窗暗玻璃、聊天卡与外部插件状态
 ----------------------------------------------------------------------
 function TH.RunQoL()
     TH.Reset(true)
@@ -761,8 +761,8 @@ function TH.RunQoL()
     end
     notes[#notes + 1] = "无缝地图=" .. ((type(_G.OpenMapAPI) == "table") and "已接入" or "未加载")
     notes[#notes + 1] = "无限钓鱼=" .. ((F.HasCompanionAddon and F.HasCompanionAddon("foreverfishing")) and "已加载" or "未加载")
-    ShowBanner("|cff5fd3a6/kktest qol|r 便利提示与联动状态预览中")
-    F.Print("|cff5fd3a6[/kktest qol]|r " .. table_concat(notes, " · "))
+    ShowBanner("|cff5fd3a6/kk test qol|r 便利提示与联动状态预览中")
+    F.Print("|cff5fd3a6[/kk test qol]|r " .. table_concat(notes, " · "))
     state.lastReport = { mode = "qol", count = #notes }
     return #notes >= 4
 end
@@ -772,14 +772,14 @@ function TH.GetLastReport()
 end
 
 local function PrintUsage()
-    F.Print("游戏内测试框架 /kktest 用法：")
-    _G.print("  /kktest ui — 强显全部条类/呼吸条/宠物/目标/经验条，肉眼核对对齐与动效")
-    _G.print("  /kktest orb — 演示双翼施法星环、延迟弧、打断抖动、休息星光与低蓝预警")
-    _G.print("  /kktest qol — 演示卖灰修装/坐骑换装暗玻璃提示、弹窗接管、聊天卡与地图状态")
-    _G.print("  /kktest unlock [on|off] — 模拟进出解锁模式，核验宠物 1:1 尺寸与零演示动画")
-    _G.print("  /kktest scene <city|world|dungeon|combat> — 主城 / 野外 / 副本专项 / 高压战斗压测")
-    _G.print("  /kktest edge — 超长名、0/满/溢出数值、满级经验条、宠物瞬隐与 4 档极端缩放校验")
-    _G.print("  /kktest reset — 一键清理所有模拟状态，恢复正常游戏界面")
+    F.Print("游戏内测试框架 /kk test 用法：")
+    _G.print("  /kk test ui — 强显全部条类/呼吸条/宠物/目标/经验条，肉眼核对对齐与动效")
+    _G.print("  /kk test orb — 演示双翼施法星环、延迟弧、打断抖动、休息星光与低蓝预警")
+    _G.print("  /kk test qol — 演示卖灰修装/坐骑换装暗玻璃提示、弹窗接管、聊天卡与地图状态")
+    _G.print("  /kk test unlock [on|off] — 模拟进出解锁模式，核验宠物 1:1 尺寸与零演示动画")
+    _G.print("  /kk test scene <city|world|dungeon|combat> — 主城 / 野外 / 副本专项 / 高压战斗压测")
+    _G.print("  /kk test edge — 超长名、0/满/溢出数值、满级经验条、宠物瞬隐与 4 档极端缩放校验")
+    _G.print("  /kk test reset — 一键清理所有模拟状态，恢复正常游戏界面")
 end
 
 -- 进战自动清理全部模拟预览与模拟解锁态，杜绝战斗中锁定动效或覆写血量文字
@@ -815,5 +815,4 @@ function TH.HandleSlash(msg)
     end
 end
 
-_G.SLASH_KKOWOUI_TEST1 = "/kktest"
-_G.SlashCmdList.KKOWOUI_TEST = TH.HandleSlash
+-- 入口：/kk test <子命令>（原独立命令 kktest 已收进 /kk；由 Core/OptionsProxy 的 /kk 分发调用 TH.HandleSlash）
