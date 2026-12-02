@@ -225,6 +225,47 @@ local function ImportLegacyIfPresent()
     F.db.migratedFromHaaland = true
 end
 
+----------------------------------------------------------------------
+--  存档结构版本迁移（F.db.version）：PLAYER_LOGIN 时、启用模块之前按版本号依次执行一次。
+--  新增迁移：在 MIGRATIONS 末尾追加 [n] = function(db) ... end，n 必须连续递增。
+----------------------------------------------------------------------
+local MIGRATIONS = {
+    -- 2：「圆角与动效」不再是 7 个模块的总开关。旧版关闭它会连带停用这些模块；
+    --    已经关着它的玩家，把这 7 个模块各自设为关闭，进游戏看到的与迁移前一致。
+    [2] = function(db)
+        local mf = db.modules and db.modules.motionFX
+        if not (type(mf) == "table" and mf.enabled == false) then return end
+        local keys = { "coreHUD", "lowHealthAlert", "castbarMotion", "swingTimerMotion",
+                       "actionBarMotion", "auraBarSkin", "nameplateMotion" }
+        for i = 1, #keys do
+            local m = DB.GetModule(keys[i])
+            m.enabled = false
+        end
+    end,
+}
+DB.MIGRATIONS = MIGRATIONS
+-- 当前存档结构版本（= MIGRATIONS 最大下标；表从 [2] 开始，不能用 # 取长度）
+DB.SCHEMA_VERSION = 2
+
+function DB.RunMigrations()
+    if not F.db then DB.Init() end
+    local db = F.db
+    local v = tonumber(db.version) or 1
+    while v < DB.SCHEMA_VERSION do
+        local nextV = v + 1
+        local fn = MIGRATIONS[nextV]
+        if fn then
+            local ok, err = pcall(fn, db)
+            if not ok then
+                F.Print("|cffff5555存档迁移 v" .. nextV .. " 失败：|r" .. tostring(err))
+                return
+            end
+        end
+        v = nextV
+        db.version = v
+    end
+end
+
 function DB.Init()
     -- 插件改名为 kkowoUI（区分大小写）后存档变量也改了名：旧存档里是 KkowoUIDB / KkowoUICharDB
     -- （.toc 同时声明了旧名，旧存档才读得进来）。搬到新名字后把旧变量清空，下次存盘就只剩新名字。

@@ -270,7 +270,8 @@ function UI.BuildGroupPage(groupSpec, pageName, parent, yOffset)
 
     F._buildingKkowoOptionsPage = true
     local ok, ret = pcall(function()
-        if groupSpec.isHub then
+        local hubMapped = groupSpec.pageMap and groupSpec.pageMap[pageName]
+        if groupSpec.isHub and not hubMapped then
             local hub = F.Modules.Get("controlHub")
             if hub then
                 if pageName == "体检与守卫" and hub.BuildHealthPage then
@@ -286,7 +287,13 @@ function UI.BuildGroupPage(groupSpec, pageName, parent, yOffset)
 
         local keys = groupSpec.pageMap and groupSpec.pageMap[pageName] or {}
         for _, modSpec in ipairs(keys) do
-            y = BuildModuleSection(modSpec, W, parent, y)
+            local builderName = modSpec:match("^@(.+)$")
+            if builderName then
+                local fn = F.OptionPageBuilders[builderName]
+                if fn then y = fn(W, parent, y, blank) end
+            else
+                y = BuildModuleSection(modSpec, W, parent, y)
+            end
         end
         return math_abs(y) + 20
     end)
@@ -327,6 +334,80 @@ local SLIM_LIST = {
 
 -- 供离线测试校验子控件置灰/按钮动作包装
 UI.MakeScopedW = MakeScopedW
+
+----------------------------------------------------------------------
+--  跨模块汇总设置（pageMap 里以 "@名字" 引用）
+----------------------------------------------------------------------
+F.OptionPageBuilders = F.OptionPageBuilders or {}
+
+-- 统一淡隐页下半部分：战斗中淡出（一个透明度 + 各条单独勾选），原先散在 5 个模块页与主题高级区
+local COMBAT_FADE_TARGETS = {
+    { key = "chatBar",   text = "聊天条",     tip = "进入战斗后淡出聊天条。" },
+    { key = "markBar",   text = "快捷标记条", tip = "进入战斗后淡出标记条，鼠标移上去立刻清晰。" },
+    { key = "questBar",  text = "任务快捷条", tip = "进入战斗后淡出任务快捷按钮，鼠标移上去立刻清晰。" },
+    { key = "systemBar", text = "系统栏",     tip = "进入战斗后淡出系统栏。" },
+    { key = "xpBar",     text = "经验声望条", tip = "进入战斗后淡出经验与声望条。" },
+}
+UI.COMBAT_FADE_TARGETS = COMBAT_FADE_TARGETS
+
+local function CombatFadeSlot(spec)
+    if not spec then return nil end
+    local function getMod() return F.Modules.Get(spec.key) end
+    return {
+        type = "toggle",
+        text = spec.text,
+        tooltip = spec.tip,
+        disabled = function()
+            local m = getMod()
+            return not (m and m:IsEnabled())
+        end,
+        disabledTooltip = function()
+            local m = getMod()
+            return "需先开启「" .. tostring(m and m.title or spec.text) .. "」。"
+        end,
+        getValue = function()
+            local m = getMod()
+            return m ~= nil and m:GetDB().combatFade == true
+        end,
+        setValue = function(v)
+            local m = getMod()
+            if not m then return end
+            if type(m.SetCombatFade) == "function" then
+                m:SetCombatFade(v)
+            else
+                m:GetDB().combatFade = v == true
+                m:Refresh()
+            end
+        end,
+    }
+end
+
+F.OptionPageBuilders.combatFade = function(W, parent, y, blank)
+    local _, h = W:SectionHeader(parent, "战斗中淡出", y)
+    y = y - h
+    local themeDB = (F.DB and F.DB.GetTheme and F.DB.GetTheme()) or { combatFadeAlpha = 0.18 }
+    _, h = W:DualRow(parent, y, {
+        type = "slider",
+        text = "淡出透明度",
+        tooltip = "下面勾选的条在进入战斗后淡到这个透明度。",
+        min = 0.0, max = 0.6, step = 0.05,
+        getValue = function() return themeDB.combatFadeAlpha or 0.18 end,
+        setValue = function(v)
+            themeDB.combatFadeAlpha = v
+            if F.NotifyModulesTheme then F.NotifyModulesTheme() end
+        end,
+    }, blank)
+    y = y - h
+    local i = 1
+    while i <= #COMBAT_FADE_TARGETS do
+        local left = CombatFadeSlot(COMBAT_FADE_TARGETS[i])
+        local right = CombatFadeSlot(COMBAT_FADE_TARGETS[i + 1]) or blank
+        _, h = W:DualRow(parent, y, left, right)
+        y = y - h
+        i = i + 2
+    end
+    return y
+end
 
 UI.SLIM_GROUPS = {
     {

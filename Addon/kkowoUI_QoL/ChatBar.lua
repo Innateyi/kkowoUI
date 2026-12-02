@@ -2970,6 +2970,12 @@ function mod:OnThemeChanged()
     SkinChatOverflow()
 end
 
+-- 「外观与动效 → 统一淡隐」汇总页通过这里开关本模块的战斗淡出（原页面不再单独放这个开关）
+function mod:SetCombatFade(v)
+    self:GetDB().combatFade = v == true
+    SyncAlpha(false)
+end
+
 function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
@@ -3040,13 +3046,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         tooltip = "收到新密语时播放简短提示音。",
         getValue = function() return db.whisperSound ~= false end,
         setValue = function(v) db.whisperSound = v == true end,
-    }, {
-        type = "toggle",
-        text = "战斗淡出",
-        tooltip = "进入战斗后自动淡出聊天条，默认关闭。",
-        getValue = function() return db.combatFade == true end,
-        setValue = function(v) db.combatFade = v == true; SyncAlpha(false) end,
-    })
+    }, blank)
     y = y - h
 
     local function buildAdv(w, p, curY)

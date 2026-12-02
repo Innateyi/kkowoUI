@@ -1115,7 +1115,7 @@ local function EnsurePanel()
     local tipFS = f:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(tipFS, ST.FONT.caption, 0.66, 0.72, 0.80, 0.92)
     tipFS:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 12)
-    tipFS:SetText("提示：进入战斗或按 ESC 自动关闭；可在「界面外观 → 圆角与动效」中按需单独开关。")
+    tipFS:SetText("提示：进入战斗或按 ESC 自动关闭；可在「外观与动效 → 主题与圆角」中按需单独开关。")
 
     f:HookScript("OnHide", CleanupDemoRuntime)
 

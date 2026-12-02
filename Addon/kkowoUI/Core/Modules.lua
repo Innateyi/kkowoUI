@@ -253,6 +253,8 @@ bootFrame:SetScript("OnEvent", function(self, event, arg1)
         if not F.db then
             F.DB.Init()
         end
+        -- 存档结构迁移必须在任何模块启用前完成
+        if F.DB.RunMigrations then F.DB.RunMigrations() end
         modulesBooted = true
         -- 若检测到旧版哈兰德同时启用，给出一次友好提示，避免双重生效
         if F.IsAddOnLoaded("EUI_Haalandtool") then

@@ -1715,6 +1715,12 @@ function mod:OnThemeChanged()
     ApplyVisuals()
 end
 
+-- 「外观与动效 → 统一淡隐」汇总页通过这里开关本模块的战斗淡出（原页面不再单独放这个开关）
+function mod:SetCombatFade(v)
+    self:GetDB().combatFade = v == true
+    ApplyVisuals()
+end
+
 function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
@@ -1770,12 +1776,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         tooltip = "系统栏显示重置所有副本按钮，副本内自动防误触。",
         getValue = function() return db.quickResetInstances ~= false end,
         setValue = function(v) db.quickResetInstances = v == true; ApplyVisuals() end,
-    }, {
-        type = "toggle",
-        text = "战斗淡出",
-        getValue = function() return db.combatFade == true end,
-        setValue = function(v) db.combatFade = v == true; ApplyVisuals() end,
-    })
+    }, blank)
     y = y - h
 
     _, h = W:DualRow(parent, y, {

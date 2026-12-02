@@ -27,7 +27,6 @@ local mod = F.RegisterModule("coreHUD", {
     desc = "启用棱镜双翼血蓝条、宠物条与顶部目标条，关闭即恢复 EUI 头像。",
     group = "motion",
     order = 10,
-    masterKey = "motionFX",
     defaults = {
         enabled = true,
         showCoreHUD = true,

@@ -23,7 +23,6 @@ local mod = F.RegisterModule("actionBarMotion", {
     desc = "为动作条、冷却图标与伤害统计添加圆角、按键回弹与冷却脉冲。",
     group = "motion",
     order = 30,
-    masterKey = "motionFX",
     defaults = {
         enabled = true,
         roundActionBars = true,

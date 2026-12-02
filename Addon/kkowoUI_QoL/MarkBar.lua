@@ -912,6 +912,12 @@ function mod:OnThemeChanged()
     LayoutAndStyle()
 end
 
+-- 「外观与动效 → 统一淡隐」汇总页通过这里开关本模块的战斗淡出（原页面不再单独放这个开关）
+function mod:SetCombatFade(v)
+    self:GetDB().combatFade = v == true
+    SyncAlpha(false)
+end
+
 function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
@@ -968,12 +974,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             tooltip = "单人和小队始终显示，团队中非团长或助理时自动隐藏。",
             getValue = function() return db.hideWithoutPermission ~= false end,
             setValue = function(v) db.hideWithoutPermission = v == true; UpdateVisibility() end,
-        }, {
-            type = "toggle",
-            text = "战斗淡出",
-            getValue = function() return db.combatFade == true end,
-            setValue = function(v) db.combatFade = v == true; SyncAlpha(false) end,
-        })
+        }, blank)
         curY = curY - rh
         return curY
     end

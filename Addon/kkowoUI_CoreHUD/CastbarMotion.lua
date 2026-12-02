@@ -28,7 +28,6 @@ local mod = F.RegisterModule("castbarMotion", {
     desc = "为施法条叠加圆角渐变、延迟安全区、引导刻度与完成反馈。",
     group = "motion",
     order = 20,
-    masterKey = "motionFX",
     defaults = {
         enabled = true,
         anchorMode = "host",          -- "host"（跟随宿主/自由拖位） | "above"（双翼上方） | "below"（双翼下方）

@@ -23,7 +23,6 @@ local mod = F.RegisterModule("auraBarSkin", {
     desc = "美化小地图左侧增益与减益图标，应用圆角描边与清晰计时。",
     group = "motion",
     order = 6,
-    masterKey = "motionFX",
     defaults = {
         enabled = true,
         radius = 5,

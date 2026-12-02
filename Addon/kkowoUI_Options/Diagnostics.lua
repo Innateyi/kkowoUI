@@ -927,8 +927,12 @@ function Diag.RunSelfTest()
         if type(g.pageMap) == "table" then
             for pname, keys in pairs(g.pageMap) do
                 for _, mk in ipairs(keys) do
+                    local builderName = mk:match("^@(.+)$")
                     local baseKey = mk:match("^([^:]+)") or mk
-                    local m = F.Modules.Get(baseKey)
+                    local m = (not builderName) and F.Modules.Get(baseKey) or nil
+                    if builderName and F.OptionPageBuilders and F.OptionPageBuilders[builderName] then
+                        m = true
+                    end
                     if not m and baseKey == "keybindBoard" and F.EnsureKeybindBoardLoaded then
                         m = F.EnsureKeybindBoardLoaded()
                     end

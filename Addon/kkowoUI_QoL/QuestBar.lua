@@ -1029,6 +1029,12 @@ function mod:OnThemeChanged()
     RefreshButtons()
 end
 
+-- 「外观与动效 → 统一淡隐」汇总页通过这里开关本模块的战斗淡出（原页面不再单独放这个开关）
+function mod:SetCombatFade(v)
+    self:GetDB().combatFade = v == true
+    RefreshButtons()
+end
+
 function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
@@ -1049,13 +1055,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         tooltip = "左键仅看当前地图任务，右键切换自动折叠已完成任务。",
         getValue = function() return db.showZoneBtn ~= false end,
         setValue = function(v) db.showZoneBtn = v == true; RefreshButtons() end,
-    }, {
-        type = "toggle",
-        text = "战斗淡出",
-        tooltip = "进入战斗后自动淡出任务快捷按钮，鼠标移上去立刻清晰。",
-        getValue = function() return db.combatFade == true end,
-        setValue = function(v) db.combatFade = v == true; RefreshButtons() end,
-    })
+    }, blank)
     y = y - h
 
     _, h = W:DualRow(parent, y, {

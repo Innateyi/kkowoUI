@@ -612,7 +612,7 @@ function mod:TriggerCommand(arg)
         local lines = GetCategoryLines(catKey)
         local tpl = PickRandomLine("cmd:" .. catKey, lines)
         if not tpl then
-            F.Print("该分类暂无文案，请在「职业专属 → 职业表情」中编辑。")
+            F.Print("该分类暂无文案，请在「战斗 HUD → 职业专属」中编辑。")
             return
         end
         msg = FormatTemplate(tpl, { mana = GetManaPct() })

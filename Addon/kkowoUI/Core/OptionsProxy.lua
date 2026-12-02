@@ -46,73 +46,77 @@ function F.EnsureKeybindBoardLoaded()
     return nil
 end
 
+-- 设置面板目录（C 批重构：总控 + 5 大类）
+--   pageMap 里的 "模块键" 渲染该模块设置；"模块键:分片" 渲染模块的某一分片；
+--   "@名字" 渲染跨模块的汇总设置（F.OptionPageBuilders[名字]，见 kkowoUI_Options/Options.lua）
 F.OPTION_GROUPS = {
     {
         key   = "ControlHub",
         title = "总控",
-        desc  = "快捷入口、综合体检、一键瘦身与诊断工具。",
-        pages = { "快捷入口", "体检与守卫", "瘦身与高级" },
+        desc  = "快捷入口、综合体检、兼容修复、一键瘦身与诊断工具。",
+        pages = { "快捷入口", "体检与守卫", "兼容修复", "瘦身与高级" },
+        pageMap = {
+            ["兼容修复"] = { "euiRuntimeFixes" },
+        },
         isHub = true,
     },
     {
-        key   = "Appearance",
-        title = "界面外观",
-        desc  = "主题圆角、提示框、系统栏、伤害统计、人物拍卖与窗口沉浸。",
-        pages = { "主题与圆角", "提示框", "系统栏与统计", "人物与拍卖", "窗口与沉浸" },
+        key   = "UnitFrames",
+        title = "单位框体",
+        desc  = "双翼血蓝条、目标长舱与施法条、宠物与目标的目标、低血预警与光环栏。",
+        pages = { "双翼与目标", "预警与光环" },
         pageMap = {
-            ["主题与圆角"]   = { "modernChrome:theme", "motionFX", "auraBarSkin" },
-            ["提示框"]       = { "tooltipStyle" },
-            ["系统栏与统计"] = { "systemBar", "damageMeterSkin" },
-            ["人物与拍卖"]   = { "modernChrome:character", "gearList", "auctionSkin" },
-            ["窗口与沉浸"]   = { "immersiveHUD", "companionSkin", "perfAutoTier", "extraFrameMover", "keybindBoard" },
+            ["双翼与目标"] = { "coreHUD" },
+            ["预警与光环"] = { "lowHealthAlert", "auraBarSkin" },
         },
     },
     {
         key   = "CombatHUD",
-        title = "战斗界面",
-        desc  = "双翼与目标、施法与挥砍、动作条、姓名板、标记与冷却预设。",
-        pages = { "双翼与目标", "施法与挥砍", "动作条与提醒", "姓名板", "标记与标记条" },
+        title = "战斗 HUD",
+        desc  = "施法与挥砍、动作条与标记、姓名板、战斗提醒与职业专属。",
+        pages = { "施法与挥砍", "动作条与标记", "姓名板", "战斗提醒", "职业专属" },
         pageMap = {
-            ["双翼与目标"]   = { "coreHUD", "lowHealthAlert" },
             ["施法与挥砍"]   = { "castbarMotion", "swingTimerMotion" },
-            ["动作条与提醒"] = { "actionBarMotion", "combatAlert", "cdPresets", "buffReminder" },
-            ["姓名板"]       = { "nameplateMotion", "nameplateSmart", "euiRuntimeFixes" },
-            ["标记与标记条"] = { "markBar" },
+            ["动作条与标记"] = { "actionBarMotion", "cdPresets", "markBar" },
+            ["姓名板"]       = { "nameplateMotion" },
+            ["战斗提醒"]     = { "combatAlert", "buffReminder", "weaponProcs" },
+            ["职业专属"]     = { "soulstoneAlert", "spellSounds", "modernChrome:audio", "hunterAmmoAlert", "hunterBeastTooltip", "classEmote" },
         },
     },
     {
         key   = "QuestMap",
-        title = "任务与地图",
-        desc  = "自动任务、任务条、经验与声望、大地图、导航与采集提醒。",
-        pages = { "自动任务与任务条", "经验与声望", "大地图与导航", "采集提醒" },
+        title = "地图与任务",
+        desc  = "自动任务、任务条、经验声望与爆本追踪、大地图导航与采集提醒。",
+        pages = { "任务与经验", "大地图与导航", "采集提醒" },
         pageMap = {
-            ["自动任务与任务条"] = { "questAuto", "questBar", "questXP" },
-            ["经验与声望"]       = { "xpBar" },
-            ["大地图与导航"]     = { "zoneLabels", "waypointAutoTrack", "groundPin", "polestarNav", "modernChrome:map", "worldNames" },
-            ["采集提醒"]         = { "nodeReminder" },
+            ["任务与经验"]   = { "questAuto", "questBar", "questXP", "xpBar", "instanceTracker" },
+            ["大地图与导航"] = { "zoneLabels", "waypointAutoTrack", "groundPin", "polestarNav", "modernChrome:map", "worldNames" },
+            ["采集提醒"]     = { "nodeReminder" },
         },
     },
     {
-        key   = "ChatSocial",
-        title = "聊天与社交",
-        desc  = "聊天条、气泡、社交与邮件、拾取播报、耐久与坐骑。",
-        pages = { "聊天条", "气泡与社交", "拾取与耐久" },
+        key   = "DailyQoL",
+        title = "日常 QoL",
+        desc  = "聊天与社交、背包与拾取、角色与装备、窗口拖动与键位图。",
+        pages = { "聊天与社交", "背包与拾取", "角色与装备", "窗口与键位" },
         pageMap = {
-            ["聊天条"]     = { "chatBar" },
-            ["气泡与社交"] = { "chatBubbles", "socialTools" },
-            ["拾取与耐久"] = { "bagUtility", "lootToast", "durability", "instanceTracker", "mountSpeedSwap" },
+            ["聊天与社交"] = { "chatBar", "chatBubbles", "socialTools" },
+            ["背包与拾取"] = { "bagUtility", "lootToast", "auctionSkin" },
+            ["角色与装备"] = { "modernChrome:character", "gearList", "durability", "mountSpeedSwap" },
+            ["窗口与键位"] = { "extraFrameMover", "keybindBoard" },
         },
     },
     {
-        key   = "ClassPack",
-        title = "职业专属",
-        desc  = "术士灵魂石、猎人工具与音效、武器特效与职业表情喊话。",
-        pages = { "灵魂石", "猎人专属", "武器特效", "职业表情" },
+        key   = "Appearance",
+        title = "外观与动效",
+        desc  = "主题与圆角、统一淡隐、提示框、系统栏与统计、扩展插件美化与性能。",
+        pages = { "主题与圆角", "统一淡隐", "提示框", "系统栏与统计", "插件美化与性能" },
         pageMap = {
-            ["灵魂石"]   = { "soulstoneAlert" },
-            ["猎人专属"] = { "spellSounds", "modernChrome:audio", "hunterAmmoAlert", "hunterBeastTooltip" },
-            ["武器特效"] = { "weaponProcs" },
-            ["职业表情"] = { "classEmote" },
+            ["主题与圆角"]     = { "modernChrome:theme", "motionFX" },
+            ["统一淡隐"]       = { "immersiveHUD", "@combatFade" },
+            ["提示框"]         = { "tooltipStyle" },
+            ["系统栏与统计"]   = { "systemBar", "damageMeterSkin" },
+            ["插件美化与性能"] = { "companionSkin", "perfAutoTier", "nameplateSmart" },
         },
     },
 }
@@ -594,11 +598,8 @@ euiOverrideWatch:SetScript("OnEvent", function(_, event, addonName)
     end
 end)
 
--- /kk, /kkowoui, /fui, /foreverui 统一入口（按需加载 kkowoUI_Options）
+-- /kk 唯一入口（按需加载 kkowoUI_Options）；旧别名 /kkowoui、/fui、/foreverui 已移除
 _G.SLASH_KKOWOUI1 = "/kk"
-_G.SLASH_KKOWOUI2 = "/kkowoui"
-_G.SLASH_KKOWOUI3 = "/fui"
-_G.SLASH_KKOWOUI4 = "/foreverui"
 _G.SlashCmdList.KKOWOUI = function(msg)
     local raw = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
     local cmd = (raw:match("^(%S+)") or ""):lower()

@@ -45,7 +45,7 @@ python Tools/apply_patches.py --apply
 
 | 命令 | 作用 |
 | --- | --- |
-| `/kk` | 打开设置面板（别名 `/kkowoui`、`/fui`） |
+| `/kk` | 打开设置面板 |
 | `/kk keys` | 打开可视化键位图 |
 | `/kk unlock` | 进入 EUI 解锁模式调整框体位置 |
 | `/kk status` | 查看版本与各模块运行状态 |

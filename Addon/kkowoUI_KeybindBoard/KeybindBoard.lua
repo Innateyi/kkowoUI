@@ -885,7 +885,7 @@ end
 
 function mod:ToggleBoard()
     if not self._active then
-        F.Print("键位图已关闭，请在「界面外观 → 窗口与沉浸」中启用。")
+        F.Print("键位图已关闭，请在「日常 QoL → 窗口与键位」中启用。")
         return
     end
     BuildBoard()

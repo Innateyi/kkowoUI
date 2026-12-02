@@ -1710,6 +1710,12 @@ function mod:OnThemeChanged()
     if updateXPFade then updateXPFade(ThemeCombatAlpha()) end
 end
 
+-- 「外观与动效 → 统一淡隐」汇总页通过这里开关本模块的战斗淡出（原页面不再单独放这个开关）
+function mod:SetCombatFade(v)
+    self:GetDB().combatFade = v == true
+    self:Refresh()
+end
+
 function mod:BuildOptions(W, parent, y, enableSlot, blank)
     local db = self:GetDB()
     local _, h
@@ -1777,11 +1783,6 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     y = y - h
 
     _, h = W:DualRow(parent, y, {
-        type = "toggle",
-        text = "战斗淡出",
-        getValue = function() return db.combatFade == true end,
-        setValue = function(v) db.combatFade = v == true; self:Refresh() end,
-    }, {
         type = "button",
         text = "重置经验速率",
         noCapture = true,
@@ -1790,7 +1791,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
             ResetXPSession(false)
             UpdateXP()
         end,
-    })
+    }, blank)
     y = y - h
 
     local function buildAdv(w, p, curY, blk)

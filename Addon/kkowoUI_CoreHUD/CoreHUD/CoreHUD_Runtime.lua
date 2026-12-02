@@ -1398,6 +1398,59 @@ local function ApplyPetDockPreset(preset)
 end
 CH.ApplyPetDockPreset = ApplyPetDockPreset
 
+-- 目标条预设：6 类目标的「显示方式 / 大小」（键后缀与 CoreHUD_PetAndTarget 的 TARGET_DB_SUFFIX 一致）
+local TARGET_PRESET_SUFFIXES = { "Normal", "Elite", "Boss", "Npc", "Other", "Player" }
+local TARGET_PRESETS = {
+    minimal = {
+        mode = { Normal = "plate", Elite = "both", Boss = "both", Npc = "plate", Other = "plate", Player = "both" },
+        size = { Normal = "std", Elite = "std", Boss = "large", Npc = "std", Other = "std", Player = "std" },
+    },
+    balanced = {
+        mode = { Normal = "both", Elite = "both", Boss = "both", Npc = "both", Other = "both", Player = "both" },
+        size = { Normal = "std", Elite = "std", Boss = "large", Npc = "std", Other = "std", Player = "std" },
+    },
+    boss = {
+        mode = { Normal = "both", Elite = "both", Boss = "both", Npc = "both", Other = "both", Player = "both" },
+        size = { Normal = "small", Elite = "std", Boss = "large", Npc = "small", Other = "small", Player = "std" },
+    },
+}
+CH.TARGET_PRESETS = TARGET_PRESETS
+
+local function EffectiveTargetRule(db, suffix)
+    local m = db["targetMode" .. suffix] or "both"
+    -- 普通怪 / NPC 不提供「仅目标条」，旧存档残留 bar 按 both 处理（与 GetTargetDisplayMode 一致）
+    if m == "bar" and (suffix == "Normal" or suffix == "Npc") then m = "both" end
+    local sz = db["targetSize" .. suffix] or (suffix == "Boss" and "large" or "std")
+    return m, sz
+end
+
+function CH.DetectTargetPreset(db)
+    for _, name in ipairs({ "balanced", "minimal", "boss" }) do
+        local pr = TARGET_PRESETS[name]
+        local match = true
+        for _, suf in ipairs(TARGET_PRESET_SUFFIXES) do
+            local m, sz = EffectiveTargetRule(db, suf)
+            if m ~= pr.mode[suf] or sz ~= pr.size[suf] then
+                match = false
+                break
+            end
+        end
+        if match then return name end
+    end
+    return "custom"
+end
+
+-- 返回 true 表示写入了新值（选「自定义」不改动任何项）
+function CH.ApplyTargetPreset(db, name)
+    local pr = TARGET_PRESETS[name]
+    if not pr then return false end
+    for _, suf in ipairs(TARGET_PRESET_SUFFIXES) do
+        db["targetMode" .. suf] = pr.mode[suf]
+        db["targetSize" .. suf] = pr.size[suf]
+    end
+    return true
+end
+
 local function ApplyTargetGeometry(forceStyle)
     local f = CH.topTargetFrame
     if not f then return end
@@ -2415,43 +2468,68 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
         { label = "其它怪", suffix = "Other"  },
         { label = "玩家",   suffix = "Player" },
     }
-    for _, rule in ipairs(TARGET_RULE_UI) do
-        local modeKey = "targetMode" .. rule.suffix
-        local sizeKey = "targetSize" .. rule.suffix
-        local simpleMode = (rule.suffix == "Normal" or rule.suffix == "Npc")
-        _, h = W:DualRow(parent, y, {
-            type = "dropdown",
-            text = rule.label .. "显示",
-            tooltip = simpleMode
-                and "仅姓名板：隐藏顶部目标条；姓名板 + 目标条：两者都显示。"
-                or "仅姓名板藏目标条；仅目标条压暗该目标姓名板；两者同时显示。",
-            values = simpleMode
-                and { plate = "仅姓名板", both = "姓名板 + 目标条" }
-                or  { plate = "仅姓名板", bar = "仅目标条", both = "姓名板 + 目标条" },
-            order = simpleMode and { "plate", "both" } or { "plate", "bar", "both" },
-            getValue = function()
-                local v = db[modeKey] or "both"
-                return (simpleMode and v == "bar") and "both" or v
-            end,
-            setValue = function(v)
-                db[modeKey] = v
-                if mod._active then ApplyLayoutAndTheme() end
-            end,
-        }, {
-            type = "dropdown",
-            text = rule.label .. "大小",
-            tooltip = "设置该类目标条大小：紧凑、标准、醒目三档。",
-            values = { small = "紧凑 (90%)", std = "标准 (100%)", large = "醒目 (125%)" },
-            order = { "small", "std", "large" },
-            disabled = function() return (db[modeKey] or "both") == "plate" end,
-            getValue = function() return db[sizeKey] or (rule.suffix == "Boss" and "large" or "std") end,
-            setValue = function(v)
-                db[sizeKey] = v
-                if mod._active then ApplyLayoutAndTheme() end
-            end,
-        })
-        y = y - h
+    -- 3 个预设一次写入 12 项（6 类目标 × 显示方式/大小）；与任何预设都不一致时显示「自定义」
+    _, h = W:DualRow(parent, y, {
+        type = "dropdown",
+        text = "目标条预设",
+        tooltip = "一键设置 6 类目标的显示方式与大小，也可在下方逐项微调。",
+        values = {
+            minimal  = "简洁（小怪只看姓名板）",
+            balanced = "均衡（推荐默认）",
+            boss     = "首领强化（小怪缩小）",
+            custom   = "自定义（见下方逐项设置）",
+        },
+        order = { "minimal", "balanced", "boss", "custom" },
+        disabled = function() return db.enableTopTarget == false end,
+        getValue = function() return CH.DetectTargetPreset(db) end,
+        setValue = function(v)
+            if CH.ApplyTargetPreset(db, v) and mod._active then ApplyLayoutAndTheme() end
+        end,
+    }, blank)
+    y = y - h
+
+    local function buildTargetRules(w, p, curY)
+        local _, rh
+        for _, rule in ipairs(TARGET_RULE_UI) do
+            local modeKey = "targetMode" .. rule.suffix
+            local sizeKey = "targetSize" .. rule.suffix
+            local simpleMode = (rule.suffix == "Normal" or rule.suffix == "Npc")
+            _, rh = w:DualRow(p, curY, {
+                type = "dropdown",
+                text = rule.label .. "显示",
+                tooltip = simpleMode
+                    and "仅姓名板：隐藏顶部目标条；姓名板 + 目标条：两者都显示。"
+                    or "仅姓名板藏目标条；仅目标条压暗该目标姓名板；两者同时显示。",
+                values = simpleMode
+                    and { plate = "仅姓名板", both = "姓名板 + 目标条" }
+                    or  { plate = "仅姓名板", bar = "仅目标条", both = "姓名板 + 目标条" },
+                order = simpleMode and { "plate", "both" } or { "plate", "bar", "both" },
+                getValue = function()
+                    local v = db[modeKey] or "both"
+                    return (simpleMode and v == "bar") and "both" or v
+                end,
+                setValue = function(v)
+                    db[modeKey] = v
+                    if mod._active then ApplyLayoutAndTheme() end
+                end,
+            }, {
+                type = "dropdown",
+                text = rule.label .. "大小",
+                tooltip = "设置该类目标条大小：紧凑、标准、醒目三档。",
+                values = { small = "紧凑 (90%)", std = "标准 (100%)", large = "醒目 (125%)" },
+                order = { "small", "std", "large" },
+                disabled = function() return (db[modeKey] or "both") == "plate" end,
+                getValue = function() return db[sizeKey] or (rule.suffix == "Boss" and "large" or "std") end,
+                setValue = function(v)
+                    db[sizeKey] = v
+                    if mod._active then ApplyLayoutAndTheme() end
+                end,
+            })
+            curY = curY - rh
+        end
+        return curY
     end
+    y = F.BuildCollapsibleSection("coreHUD:targetRules", "按目标类型逐项设置", W, parent, y, buildTargetRules, blank)
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",

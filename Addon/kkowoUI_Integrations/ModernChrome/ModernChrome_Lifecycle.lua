@@ -272,7 +272,7 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
     local themeDB = (F.DB and F.DB.GetTheme and F.DB.GetTheme()) or { accentMode = "class", combatFadeAlpha = 0.18 }
     local _, h
     local function disabledWhenOff() return not mod:IsEnabled() end
-    local offTip = "需先在「界面外观 → 主题与圆角」启用外观与界面统一。"
+    local offTip = "需先在「外观与动效 → 主题与圆角」启用外观与界面统一。"
 
     if slice == "theme" then
         _, h = W:DualRow(parent, y, enableSlot, {
@@ -437,23 +437,14 @@ function mod:BuildOptionsSection(slice, W, parent, y, enableSlot, blank)
 
         local function buildAdv(w, p, curY, blk)
             local _, rh
+            -- 「淡出透明度」已移到「外观与动效 → 统一淡隐」汇总页
             _, rh = w:DualRow(p, curY, {
-                type = "slider",
-                text = "淡出透明度",
-                tooltip = "开启战斗淡出的模块在进入战斗后的透明度。",
-                min = 0.0, max = 0.6, step = 0.05,
-                getValue = function() return themeDB.combatFadeAlpha or 0.18 end,
-                setValue = function(v)
-                    themeDB.combatFadeAlpha = v
-                    if F.NotifyModulesTheme then F.NotifyModulesTheme() end
-                end,
-            }, {
                 type = "toggle",
                 text = "美化报错窗",
                 tooltip = "将报错口袋窗口统一为暗色现代样式。",
                 getValue = function() return db.skinBugSack ~= false end,
                 setValue = function(v) db.skinBugSack = v == true; SkinBugSackIfReady() end,
-            })
+            }, blk)
             curY = curY - rh
 
             _, rh = w:DualRow(p, curY, {

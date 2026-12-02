@@ -201,6 +201,11 @@ def run_all():
             for pname in pages:
                 if g.pageMap and g.pageMap[pname]:
                     for mk in g.pageMap[pname].values():
+                        if mk.startswith('@'):
+                            # 跨模块汇总页：必须有对应的 F.OptionPageBuilders 构建函数
+                            if F.OptionPageBuilders is None or F.OptionPageBuilders[mk[1:]] is None:
+                                missing_mods.append(f'{g.key}/{pname} -> {mk}')
+                            continue
                         base_mk = mk.split(':', 1)[0]
                         if F.Modules.Get(base_mk) is None:
                             missing_mods.append(f'{g.key}/{pname} -> {mk}')

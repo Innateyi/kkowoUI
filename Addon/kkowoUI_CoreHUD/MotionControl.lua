@@ -1,14 +1,17 @@
 ----------------------------------------------------------------------
 --  kkowoUI — Modules/MotionControl.lua
---  「动效与视觉增强」总控中心：
---    • 一键总开关（关闭时自动无损休眠全部动效子模块，零事件/零 OnUpdate 占用）
---    • 全局圆角半径、全职业渐变风格切换、以及一键恢复默认（带 EUI 确认弹窗）
+--  「圆角与动效」：全局圆角、职业渐变风格与动效强度
+--    • 总开关只管动画：关闭 = 所有平滑/闪光/拖尾/流光/淡入一律停用（动效强度视为「关」），
+--      双翼与目标、施法条、姓名板等模块照常工作。（旧版关闭它会连带停用 7 个模块，
+--      单位框体会整块消失；存档迁移见 Core/DB.lua MIGRATIONS[2]。）
+--    • 一键恢复默认（带 EUI 确认弹窗）只重置本页参数
 ----------------------------------------------------------------------
 local _G = _G
 local F = _G.kkowoUI
 if not F then return end
 local ipairs, pairs, pcall, type, math_floor = ipairs, pairs, pcall, type, math.floor
 
+-- 带动效的模块：总开关 / 强度变动时刷新它们的动效状态（不再随总开关启停）
 local MOTION_SUBMODULES = {
     "coreHUD",
     "lowHealthAlert",
@@ -35,7 +38,7 @@ local FX_CONSUMER_MODULES = {
 
 local mod = F.RegisterModule("motionFX", {
     title = "圆角与动效",
-    desc = "统一设置全局圆角半径、职业色渐变风格与条形动效开关，关闭即恢复原样。",
+    desc = "统一设置全局圆角、职业渐变与动效强度；关闭只停动画，不影响各框体功能。",
     group = "motion",
     order = 1,
     defaults = {
@@ -74,26 +77,12 @@ local function RefreshFXConsumers()
     end
 end
 
+-- 总开关切换：只刷新各模块的动效状态（ST.GetFXIntensity 在总开关关闭时返回 "off"），不启停模块
 local function SyncSubModules()
-    local masterOn = mod._active == true
     for _, key in ipairs(MOTION_SUBMODULES) do
         local sub = F.Modules.Get(key)
-        if sub then
-            if masterOn then
-                if sub:IsEnabled() then
-                    if not sub._active then
-                        sub:Enable()
-                    else
-                        sub:Refresh()
-                    end
-                elseif sub._active then
-                    sub:Disable()
-                end
-            else
-                if sub._active then
-                    sub:Disable()
-                end
-            end
+        if sub and sub._active then
+            sub:Refresh()
         end
     end
     RefreshFXConsumers()
@@ -117,8 +106,8 @@ local function ResetAllMotionDefaults()
         return
     end
     if not (F.db and F.db.modules) then return end
+    -- 只重置本页（圆角/渐变/动效强度与各动效开关）；双翼、施法条等模块的设置与坐标各自在自己页里管理
     local keys = { "motionFX" }
-    for _, k in ipairs(MOTION_SUBMODULES) do keys[#keys + 1] = k end
     for _, k in ipairs(keys) do
         local sub = F.Modules.Get(k)
         if sub and sub.defaults then
@@ -151,18 +140,6 @@ local function ResetAllMotionDefaults()
             else
                 F.db.modules[k] = fresh
             end
-        end
-    end
-    -- 清空新增 HUD 自定义拖动坐标并立即归位
-    local posKeys = { "CoreHUD", "PetHUD", "TopTargetHUD", "SwingTimerHUD", "CastbarOverlay" }
-    if F.DB and F.DB.ClearPosition then
-        for _, pk in ipairs(posKeys) do
-            F.DB.ClearPosition(pk)
-        end
-    end
-    if F.Mover and F.Mover.ApplyRegistered then
-        for _, pk in ipairs(posKeys) do
-            F.Mover.ApplyRegistered(pk)
         end
     end
     if mod:IsEnabled() and not mod._active then
@@ -229,12 +206,12 @@ function mod:BuildOptions(W, parent, y, enableSlot)
         text = "恢复默认",
         buttonText = "一键重置",
         width = 110,
-        tooltip = "重置动效开关、圆角与坐标，不影响 EUI 配置。",
+        tooltip = "只重置本页的圆角、渐变与动效开关，不动框体设置与坐标。",
         onClick = function()
             if F.EUI and F.EUI.ShowConfirm then
                 F.EUI.ShowConfirm({
                     title = "重置圆角与动效",
-                    message = "仅重置「圆角与动效」参数与坐标，不影响 EUI 布局与其它模块。确定继续？",
+                    message = "只重置「圆角与动效」本页参数，双翼、施法条等设置与坐标保持不变。确定继续？",
                     confirmText = "确认恢复",
                     cancelText = "取消",
                     onConfirm = ResetAllMotionDefaults,

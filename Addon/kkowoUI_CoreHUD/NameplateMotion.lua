@@ -25,7 +25,6 @@ local mod = F.RegisterModule("nameplateMotion", {
     desc = "提供姓名板圆角、任务进度、目标箭头、条纹、非目标压暗与残影。",
     group = "motion",
     order = 40,
-    masterKey = "motionFX",
     defaults = {
         enabled = true,
         roundBars = true,

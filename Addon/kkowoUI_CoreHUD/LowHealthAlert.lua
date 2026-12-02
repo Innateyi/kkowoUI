@@ -21,7 +21,6 @@ local mod = F.RegisterModule("lowHealthAlert", {
     desc = "血量低于阈值时在屏幕四周显示深红脉冲暗角，可选提示音。",
     group = "motion",
     order = 15,
-    masterKey = "motionFX",
     defaults = {
         enabled = true,
         threshold = 30,       -- 触发百分比阈值（10% ~ 60%）

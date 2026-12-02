@@ -769,20 +769,16 @@ def run_all():
             for _, g in ipairs(kkowoUI.OPTION_GROUPS) do
                 if g.key == "QuestMap" then xpGroup = g; break end
             end
-            kkowoUI._OptionsUI.BuildGroupPage(xpGroup, "经验与声望", parent, 0)
+            kkowoUI._OptionsUI.BuildGroupPage(xpGroup, "任务与经验", parent, 0)
             W.DualRow = origDual
 
             local enableDis = captured["启用"] and captured["启用"].disabled and captured["启用"].disabled()
-            -- Pick any child toggle that was true in DB
+            -- 「任务与经验」页现含 5 个模块：固定取经验条自己的子开关（默认开启的「满级自动隐藏」）
             local childDis, childDotKept = false, false
-            for txt, cfg in pairs(captured) do
-                if txt ~= "启用" and cfg.type == "toggle" and cfg.getValue then
-                    if cfg.getValue() == true then
-                        childDotKept = true
-                        childDis = cfg.disabled and cfg.disabled() == true
-                        break
-                    end
-                end
+            local cfg = captured["满级自动隐藏"]
+            if cfg and cfg.getValue and cfg.getValue() == true then
+                childDotKept = true
+                childDis = cfg.disabled and cfg.disabled() == true
             end
             xpMod:SetEnabled(true)
 
@@ -5874,6 +5870,164 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
         return '圆角 8/6/4 + 随全局圆角缩放(0→直角, 10→11) + SurfaceOpts 窗口档 + 10px 下限 + 面板/流光卡 0 处手写数值'
 
     check('审计回归-71：设计变量（表面/圆角/最小字号）收口', test_71_style_tokens_surfaces)
+
+    # 72. C 批设置面板重构：只保留 /kk + 新目录全覆盖 + 「圆角与动效」解绑与存档迁移 + 统一淡隐汇总页 + 目标条预设
+    def test_72_options_restructure():
+        # A) 迁移：旧存档里「圆角与动效」是关着的 → 7 个原子模块各自关闭，版本号升到 2
+        pre_off = r'''kkowoUIDB = { version = 1, modules = { motionFX = { enabled = false } } }'''
+        lua0, _, _ = boot_full(pre_sv_lua=pre_off)
+        mig = lua0.eval(r'''(function()
+            local F = kkowoUI
+            local out = { version = F.db.version }
+            for _, k in ipairs({ "coreHUD", "lowHealthAlert", "castbarMotion", "swingTimerMotion", "actionBarMotion", "auraBarSkin", "nameplateMotion" }) do
+                out[k] = F.Modules.Get(k):IsEnabled() == true
+            end
+            out.chatBar = F.Modules.Get("chatBar"):IsEnabled() == true
+            return out
+        end)()''')
+        assert mig.version == 2, f'存档版本未迁移到 2: {dict(mig)}'
+        for k in ('coreHUD', 'lowHealthAlert', 'castbarMotion', 'swingTimerMotion', 'actionBarMotion', 'auraBarSkin', 'nameplateMotion'):
+            assert mig[k] is False, f'旧存档关着「圆角与动效」，迁移后 {k} 应保持关闭（与迁移前所见一致）: {dict(mig)}'
+        assert mig.chatBar is True, f'迁移误伤了无关模块: {dict(mig)}'
+
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function(mock)
+            local F = kkowoUI
+            local UI = F._OptionsUI
+            local out = {}
+
+            -- B) 斜杠命令只剩 /kk
+            out.slash1 = _G.SLASH_KKOWOUI1
+            out.slashExtra = (_G.SLASH_KKOWOUI2 or "") .. (_G.SLASH_KKOWOUI3 or "") .. (_G.SLASH_KKOWOUI4 or "")
+
+            -- C) 目录：6 组顺序 + 每个模块恰好出现一次（modernChrome 以 4 个分片出现）+ 汇总页构建函数存在
+            local titles, seen, dup = {}, {}, {}
+            for _, g in ipairs(F.OPTION_GROUPS) do
+                titles[#titles + 1] = g.title
+                for _, keys in pairs(g.pageMap or {}) do
+                    for _, mk in ipairs(keys) do
+                        if seen[mk] then dup[#dup + 1] = mk end
+                        seen[mk] = true
+                    end
+                end
+            end
+            out.titles = table.concat(titles, "|")
+            local missing = {}
+            for _, m in ipairs(F.Modules.All()) do
+                local k = m.key
+                if k ~= "controlHub" and k ~= "modernChrome" and not seen[k] then missing[#missing + 1] = k end
+            end
+            for _, sl in ipairs({ "theme", "character", "map", "audio" }) do
+                if not seen["modernChrome:" .. sl] then missing[#missing + 1] = "modernChrome:" .. sl end
+            end
+            out.missing = table.concat(missing, ",")
+            out.dup = table.concat(dup, ",")
+            out.hasFadeBuilder = type(F.OptionPageBuilders and F.OptionPageBuilders.combatFade) == "function"
+
+            -- 构建页面并收集控件文字
+            local W = EllesmereUI.Widgets
+            local function capturePage(groupKey, pageName)
+                local captured, headers = {}, {}
+                local origDual, origHdr = W.DualRow, W.SectionHeader
+                W.DualRow = function(self, parent, y, l, r, ...)
+                    if type(l) == "table" and l.text then captured[l.text] = l end
+                    if type(r) == "table" and r.text then captured[r.text] = r end
+                    return origDual(self, parent, y, l, r, ...)
+                end
+                W.SectionHeader = function(self, parent, text, y, ...)
+                    headers[#headers + 1] = tostring(text)
+                    return origHdr(self, parent, text, y, ...)
+                end
+                local grp
+                for _, g in ipairs(F.OPTION_GROUPS) do if g.key == groupKey then grp = g end end
+                local parent = CreateFrame("Frame", nil, UIParent)
+                parent:SetSize(700, 600)
+                local hgt = UI.BuildGroupPage(grp, pageName, parent, 0)
+                W.DualRow, W.SectionHeader = origDual, origHdr
+                return captured, table.concat(headers, "|"), hgt
+            end
+
+            -- D) 总控「兼容修复」页渲染生态运行时修复
+            local _, hubHeaders, hubH = capturePage("ControlHub", "兼容修复")
+            out.hubHeaders = hubHeaders
+            out.hubH = hubH
+
+            -- E) 统一淡隐页：闲置淡隐 + 战斗中淡出（透明度 + 5 个条），勾选写回各模块存档
+            local fadeCfg, fadeHeaders = capturePage("Appearance", "统一淡隐")
+            out.fadeHeaders = fadeHeaders
+            out.fadeHasAlpha = fadeCfg["淡出透明度"] ~= nil
+            local names = { "聊天条", "快捷标记条", "任务快捷条", "系统栏", "经验声望条" }
+            local allThere = true
+            for _, n in ipairs(names) do if not fadeCfg[n] then allThere = false end end
+            out.fadeAllBars = allThere
+            local sysDB = F.Modules.Get("systemBar"):GetDB()
+            sysDB.combatFade = false
+            fadeCfg["系统栏"].setValue(true)
+            out.sysFadeWritten = sysDB.combatFade == true
+            sysDB.combatFade = false
+
+            -- 原页面不再重复放「战斗淡出」/主题高级区不再放「淡出透明度」
+            local dupFound = {}
+            for _, pg in ipairs({ { "DailyQoL", "聊天与社交" }, { "CombatHUD", "动作条与标记" }, { "QuestMap", "任务与经验" }, { "Appearance", "系统栏与统计" } }) do
+                local cfg = capturePage(pg[1], pg[2])
+                if cfg["战斗淡出"] then dupFound[#dupFound + 1] = pg[2] end
+            end
+            out.dupFadeToggles = table.concat(dupFound, ",")
+
+            -- F) 「圆角与动效」关闭：只停动画，单位框体/施法条照常运行
+            local mf = F.Modules.Get("motionFX")
+            mf:SetEnabled(false)
+            out.coreStillActive = F.Modules.Get("coreHUD")._active == true
+            out.castStillActive = F.Modules.Get("castbarMotion")._active == true
+            out.fxOff = F.StyleTokens.GetFXIntensity() == "off"
+            mf:SetEnabled(true)
+            out.fxBack = F.StyleTokens.GetFXIntensity() ~= "off"
+
+            -- 「恢复默认」只重置本页参数，不动双翼设置
+            local coreDB = F.Modules.Get("coreHUD"):GetDB()
+            coreDB.wingWidth = 160
+            mf:GetDB().cornerRadius = 9
+            local mfCfg = capturePage("Appearance", "主题与圆角")
+            local origConfirm = F.EUI and F.EUI.ShowConfirm
+            if F.EUI then F.EUI.ShowConfirm = nil end
+            if mfCfg["恢复默认"] and mfCfg["恢复默认"].onClick then mfCfg["恢复默认"].onClick() end
+            if F.EUI then F.EUI.ShowConfirm = origConfirm end
+            out.wingKept = coreDB.wingWidth == 160
+            out.radiusReset = mf:GetDB().cornerRadius == 6
+            coreDB.wingWidth = 142
+
+            -- G) 目标条预设：默认识别为均衡；简洁 → 普通怪只看姓名板；手动改一项 → 自定义
+            local CH = F._CoreHUD
+            out.presetDefault = CH.DetectTargetPreset(coreDB)
+            CH.ApplyTargetPreset(coreDB, "minimal")
+            out.presetMinimal = CH.DetectTargetPreset(coreDB)
+            mock.SetUnit("target", { exists = true, name = "野猪", guid = "Creature-0-1-1-1-1-1", hp = 100, hpMax = 100,
+                classification = "normal", canAttack = true, isFriend = false })
+            out.normalMode = CH.GetTargetDisplayMode("target")
+            coreDB.targetSizeElite = "small"
+            out.presetCustom = CH.DetectTargetPreset(coreDB)
+            out.customNoop = CH.ApplyTargetPreset(coreDB, "custom") == false
+            CH.ApplyTargetPreset(coreDB, "balanced")
+            out.presetBack = CH.DetectTargetPreset(coreDB)
+            mock.SetUnit("target", nil)
+            return out
+        end''')(mock)
+        assert res.slash1 == '/kk' and res.slashExtra == '', f'斜杠命令应只保留 /kk: {dict(res)}'
+        assert res.titles == '总控|单位框体|战斗 HUD|地图与任务|日常 QoL|外观与动效', f'目录分组/顺序异常: {res.titles}'
+        assert res.missing == '' and res.dup == '', f'目录遗漏或重复模块: missing={res.missing} dup={res.dup}'
+        assert res.hasFadeBuilder, '缺少「战斗中淡出」汇总页构建函数'
+        assert '生态运行时修复' in res.hubHeaders and float(res.hubH) > 20, f'总控「兼容修复」页未渲染生态运行时修复: {dict(res)}'
+        assert '战斗中淡出' in res.fadeHeaders and res.fadeHasAlpha and res.fadeAllBars and res.sysFadeWritten, \
+            f'统一淡隐页缺控件或勾选未写回模块存档: {dict(res)}'
+        assert res.dupFadeToggles == '', f'原页面仍重复放「战斗淡出」: {res.dupFadeToggles}'
+        assert res.coreStillActive and res.castStillActive and res.fxOff and res.fxBack, \
+            f'关闭「圆角与动效」应只停动画、不再停用双翼/施法条: {dict(res)}'
+        assert res.wingKept and res.radiusReset, f'「恢复默认」应只重置本页参数，不动双翼设置: {dict(res)}'
+        assert (res.presetDefault, res.presetMinimal, res.normalMode, res.presetCustom, res.presetBack) == \
+            ('balanced', 'minimal', 'plate', 'custom', 'balanced') and res.customNoop, f'目标条预设识别/应用异常: {dict(res)}'
+        return '只保留 /kk + 6 组目录全覆盖无重复 + 兼容修复页 + 统一淡隐汇总写回 + 原页去重 + 动效总开关解绑(含迁移/重置收窄) + 目标条三预设'
+
+    check('审计回归-72：设置面板重构（目录/斜杠/动效解绑/统一淡隐/目标预设）', test_72_options_restructure)
 
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

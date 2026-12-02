@@ -22,7 +22,6 @@ local mod = F.RegisterModule("swingTimerMotion", {
     desc = "原地增强 EUI 挥砍条或启用独立细条，支持双持与猎人平射。",
     group = "motion",
     order = 25,
-    masterKey = "motionFX",
     defaults = {
         enabled = true,
         mode = "enhance_eui", -- "enhance_eui" | "standalone"
