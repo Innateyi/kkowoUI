@@ -123,21 +123,42 @@ function F.PrintOnce(key, msg)
     F.Print(msg or key)
 end
 
--- 脱战延迟执行队列（同 key 自动覆盖，避免堆积）
-local oocQueue = {}
+-- 脱战延迟执行队列（全套件唯一一条）：
+--   · 按首次入队顺序执行（先建框体、后布局/显隐等有依赖的任务不会乱序）；
+--   · 同 key 再次入队只替换函数、保留原位置，避免堆积；
+--   · 出错交给游戏错误处理器（BugSack 可见），不再被 pcall 静默吞掉，也不中断后续任务。
+local oocOrder = {}   -- 有序 key 列表
+local oocFns = {}     -- key -> fn
 local oocFrame = CreateFrame("Frame")
+
+local function ReportDeferredError(err)
+    local handler = _G.geterrorhandler and _G.geterrorhandler()
+    if type(handler) == "function" then
+        handler(err)
+    end
+    return err
+end
+
 oocFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 oocFrame:SetScript("OnEvent", function()
     if InCombatLockdown and InCombatLockdown() then
         return
     end
-    local snapshot = {}
-    for k, fn in pairs(oocQueue) do
-        snapshot[k] = fn
-        oocQueue[k] = nil
+    local n = #oocOrder
+    if n == 0 then return end
+    local keys, fns = {}, {}
+    for i = 1, n do
+        local k = oocOrder[i]
+        keys[i] = k
+        fns[i] = oocFns[k]
+        oocOrder[i] = nil
+        oocFns[k] = nil
     end
-    for _, fn in pairs(snapshot) do
-        pcall(fn)
+    for i = 1, n do
+        local fn = fns[i]
+        if fn then
+            xpcall(fn, ReportDeferredError)
+        end
     end
 end)
 
@@ -146,10 +167,21 @@ function F.RunOutOfCombat(key, fn)
         return
     end
     if InCombatLockdown and InCombatLockdown() then
-        oocQueue[key] = fn
+        if key == nil then key = fn end
+        if oocFns[key] == nil then
+            oocOrder[#oocOrder + 1] = key
+        end
+        oocFns[key] = fn
     else
         fn()
     end
+end
+
+-- 供测试与诊断：当前排队的 key（按执行顺序）
+function F.GetOutOfCombatQueue()
+    local out = {}
+    for i = 1, #oocOrder do out[i] = oocOrder[i] end
+    return out
 end
 
 -- 防抖：interval 秒内只执行最后一次（复用回调闭包，避免高频路径重复 GC）

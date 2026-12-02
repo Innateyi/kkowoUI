@@ -5698,6 +5698,60 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
 
     check('审计回归-68：扩展插件美化按需窗口/停用还原/图鉴保留底图', test_68_companion_skin_lazy_restore_light)
 
+    # 69. 脱战队列：有序执行 + 同 key 保留原位 + 出错上报且不中断后续 + CombatDefer 共用同一队列；WideDualButton 空回调不串位
+    def test_69_ordered_ooc_queue_and_dual_button():
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function(mock)
+            local F = kkowoUI
+            local log, reported = {}, {}
+            local origEH = _G.geterrorhandler
+            _G.geterrorhandler = function() return function(err) reported[#reported + 1] = tostring(err) end end
+            mock.SetInCombat(true)
+            F.RunOutOfCombat("t_create", function() log[#log + 1] = "create" end)
+            F.CombatDefer("t_layout", function() log[#log + 1] = "layout" end)
+            F.RunOutOfCombat("t_boom", function() error("deferred boom") end)
+            F.RunOutOfCombat("t_vis", function() log[#log + 1] = "vis" end)
+            -- 同 key 重新入队：只替换函数，保留原来的第 1 位
+            F.RunOutOfCombat("t_create", function() log[#log + 1] = "create2" end)
+            local queued = F.GetOutOfCombatQueue()
+            local queuedStr = table.concat(queued, ",")
+            mock.SetInCombat(false)
+            mock.FireEvent("PLAYER_REGEN_ENABLED")
+            _G.geterrorhandler = origEH
+            local afterLen = #F.GetOutOfCombatQueue()
+
+            -- WideDualButton：第一个回调为空时，第一个按钮不能执行第二个按钮的动作
+            local UI = F._OptionsUI
+            local fired = { b1 = 0, b2 = 0 }
+            local fakeW = {
+                WideDualButton = function(_, parent, t1, t2, y, c1, c2)
+                    local holder = CreateFrame("Frame", nil, parent)
+                    local b1 = CreateFrame("Button", nil, holder)
+                    local b2 = CreateFrame("Button", nil, holder)
+                    b1:SetScript("OnClick", c1); b2:SetScript("OnClick", c2)
+                    holder._b1, holder._b2 = b1, b2
+                    return holder, 30
+                end,
+            }
+            local fakeMod = { title = "测试", key = "test", IsEnabled = function() return true end }
+            local scoped = UI.MakeScopedW(fakeW, fakeMod, nil)
+            local holder = scoped:WideDualButton(UIParent, "一", "二", 0, nil, function() fired.b2 = fired.b2 + 1 end)
+            local s1 = holder._b1:GetScript("OnClick")
+            local s2 = holder._b2:GetScript("OnClick")
+            if s1 then s1(holder._b1) end
+            if s2 then s2(holder._b2) end
+            return { log = table.concat(log, ","), queued = queuedStr, reported = #reported,
+                     reportedMsg = reported[1] or "", afterLen = afterLen, b2 = fired.b2 }
+        end''')(mock)
+        assert res.queued == 't_create,t_layout,t_boom,t_vis', f'队列未按首次入队顺序排列/同 key 未保留原位: {dict(res)}'
+        assert res.log == 'create2,layout,vis', f'脱战执行顺序/同 key 替换/出错后续任务异常: {dict(res)}'
+        assert res.reported == 1 and 'deferred boom' in res.reportedMsg, f'延迟任务出错未上报错误处理器: {dict(res)}'
+        assert res.afterLen == 0, f'执行后队列未清空: {dict(res)}'
+        assert res.b2 == 1, f'WideDualButton 第一个回调为空时第一个按钮串用了第二个动作: {dict(res)}'
+        return '有序执行 + 同 key 原位替换 + 出错上报不中断 + CombatDefer 同队列 + 双按钮空回调不串位'
+
+    check('审计回归-69：脱战有序队列与双按钮回调', test_69_ordered_ooc_queue_and_dual_button)
+
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0
 

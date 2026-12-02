@@ -1679,34 +1679,9 @@ function ST.ApplyRoundedBorder(host, radius, r, g, b, a, levelOffset)
     return bf
 end
 
--- 战斗安全延迟队列：优先复用 EllesmereUI.NewCombatQueue（空闲 0 事件开销）
-local combatQueue = nil
-local function EnsureCombatQueue()
-    if combatQueue ~= nil then return combatQueue end
-    local EUI = _G.EllesmereUI
-    if EUI and type(EUI.NewCombatQueue) == "function" then
-        local ok, q = pcall(EUI.NewCombatQueue, CreateFrame("Frame"))
-        if ok and type(q) == "table" and type(q.Defer) == "function" then
-            combatQueue = q
-            return combatQueue
-        end
-    end
-    combatQueue = false
-    return combatQueue
-end
-
+-- 战斗安全延迟：与 F.RunOutOfCombat 共用同一条有序队列（不再另走 EUI 队列，两条队列之间顺序不可控）
 function F.CombatDefer(key, fn)
-    if type(fn) ~= "function" then return end
-    if not (InCombatLockdown and InCombatLockdown()) then
-        fn()
-        return
-    end
-    local q = EnsureCombatQueue()
-    if q then
-        q.Defer(key, fn)
-    else
-        F.RunOutOfCombat(key, fn)
-    end
+    F.RunOutOfCombat(key, fn)
 end
 
 -- 经典 / 无限服引导法术分段跳数共享表（施法横条与中央施法圆环共源，避免双份维护失步）

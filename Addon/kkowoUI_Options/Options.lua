@@ -181,7 +181,10 @@ local function MakeScopedW(W, mod, enableSlot)
                         local okT, isBtn = pcall(ch.IsObjectType, ch, "Button")
                         if okT and (not F.IsSecret(isBtn)) and isBtn then
                             idx = idx + 1
-                            ApplyWideButtonGuard(frame, ch, idx == 1 and onClick1 or onClick2)
+                            -- 显式分支：onClick1 为空时 `idx == 1 and onClick1 or onClick2` 会把第二个动作错挂到第一个按钮
+                            local clickFn
+                            if idx == 1 then clickFn = onClick1 else clickFn = onClick2 end
+                            ApplyWideButtonGuard(frame, ch, clickFn)
                         end
                     end
                 end
@@ -321,6 +324,9 @@ local SLIM_LIST = {
     "EllesmereUIFriends", "EllesmereUIGroupFinder", "Polestar_Arcade",
     "GlowingBars", "MiniMarkers", "163UI_Info", "QuestieTrace", "BlizzMove_Debug",
 }
+
+-- 供离线测试校验子控件置灰/按钮动作包装
+UI.MakeScopedW = MakeScopedW
 
 UI.SLIM_GROUPS = {
     {
