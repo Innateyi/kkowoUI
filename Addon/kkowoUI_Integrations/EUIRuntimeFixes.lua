@@ -637,24 +637,26 @@ end
 --     执行 FlushLogRefit -> Refit -> sc:ResetZoom()；此时 OpenMap 的 live 视图已写入、
 --     画布宽高未变，ResetView 落到整图默认缩放，于是开图后第 1 帧肉眼可见地缩放跳动。
 --
---     旧实现只在 sc:ResetZoom 之后用 hooksecurefunc 后置补回视角，且挂钩时机可能早于
---     OpenMap 的 Setup：实际执行顺序会变成「我们补回 -> OpenMap 再 ResetView」，补回被
---     覆盖，跳动依旧。现在改为「同帧同步接管」：
---       · 在外层包装 sc.ResetZoom：调用默认重置（含 OpenMap 的 ResetView）之前先记下当前
---         OpenMap 视角，整条默认链跑完后在同一个调用栈内同步还原，中间不产生任何可见帧；
---       · 每次开图都重新确认自己仍是最外层（OpenMap 若后挂 hooksecurefunc，就在它外层再包
---         一层），保证还原一定是最后一步，不会再被 OpenMap 覆盖；
+--     早期实现只挂一次 hooksecurefunc 后置补回，挂钩时机早于 OpenMap 的 Setup 时执行顺序会
+--     变成「我们补回 -> OpenMap 再 ResetView」，补回被覆盖；随后一版改为直接替换
+--     sc.ResetZoom 包装器，虽能同帧接管，但暴雪代码一调 ResetZoom 就会进入被污染的执行路径
+--     （OpenMap 源码 #345 明确警告：会污染任务日志后续的受保护调用）。现在的做法：
+--       · 只用 hooksecurefunc 后置钩子，绝不替换暴雪方法；
+--       · 每次开图确认自己的钩子仍是最外层（OpenMap 后挂了就再挂一层，旧层自动失效），
+--         因此还原一定排在 OpenMap 的 ResetView 之后，同一调用栈内完成，不产生可见帧；
+--       · 视角在开图瞬间登记（OpenMap 尚未就绪时回退到上次关图时的视角）；
 --       · 仅在「开图窗口内 + 同地图 + 画布尺寸未变 + 无鼠标操作 + 脱战 + 非最大化/任务详情」
 --         时接管：玩家自己缩放、拖拽、开关任务日志、切换地图都不受影响。
 ----------------------------------------------------------------------
 local WM_OPEN_ZOOM_WINDOW = 0.5       -- 开图后接管默认 ResetZoom 的时间窗（秒）
 local WM_OPEN_ZOOM_MAX_RESTORES = 6   -- 单次开图最多还原次数（防御性上限，正常只需 1 次）
 
-local wmZoomWrapped = setmetatable({}, { __mode = "k" })   -- sc -> { inner, wrapper, orig }
+local wmZoomTop = setmetatable({}, { __mode = "k" })   -- sc -> 我们最近一层钩子挂上后的 sc.ResetZoom
 local wmZoomHookedFrame = setmetatable({}, { __mode = "k" })
 local wmZoomRestoring = false
 local wmOpenSession = nil
-local wmOpenSessionBuf = { at = 0, w = 0, h = 0, mapID = 0, userActed = false, restores = 0 }
+local wmOpenSessionBuf = { at = 0, w = 0, h = 0, mapID = 0, userActed = false, restores = 0, u = nil, v = nil, z = nil }
+local wmLastView = { u = nil, v = nil, z = nil }
 
 local function GetOpenMapWorldMap()
     local om = _G.OpenMap
@@ -743,8 +745,24 @@ local function MarkWorldMapUserActed()
     end
 end
 
--- 开图瞬间登记窗口：只记时间/地图/画布尺寸，不需要预先读到视角，
--- 因此 OpenMap 尚未 Attach（active=false、ViewNow 为空）时也能正确登记。
+-- 开图瞬间登记窗口：记时间/地图/画布尺寸与当下视角；OpenMap 尚未 Attach（ViewNow 为空）
+-- 时回退到上次关图时记下的视角。
+local function RememberWorldMapLastView()
+    local wmMod = GetOpenMapWorldMap()
+    if not wmMod then return end
+    local u, v, z = ReadOpenMapView(wmMod)
+    if u then
+        wmLastView.u, wmLastView.v, wmLastView.z = u, v, z
+    end
+end
+
+local function OnWorldMapHidden()
+    if IsWorldMapZoomGuardEnabled() then
+        RememberWorldMapLastView()
+    end
+    ClearWorldMapOpenSession()
+end
+
 local function ArmWorldMapOpenSession(wmf)
     wmOpenSession = nil
     if not IsWorldMapZoomGuardEnabled() then return end
@@ -757,12 +775,17 @@ local function ArmWorldMapOpenSession(wmf)
     local h = F.PlainNumber(sc.GetHeight and sc:GetHeight(), nil)
     local mapID = wmf.GetMapID and F.PlainNumber(wmf:GetMapID(), nil) or nil
     if not (w and h and w > 0 and h > 0 and mapID) then return end
+    local u, v, z = ReadOpenMapView(GetOpenMapWorldMap())
+    if not u then
+        u, v, z = wmLastView.u, wmLastView.v, wmLastView.z
+    end
     wmOpenSessionBuf.at = GetTime and F.PlainNumber(GetTime(), 0) or 0
     wmOpenSessionBuf.w = w
     wmOpenSessionBuf.h = h
     wmOpenSessionBuf.mapID = mapID
     wmOpenSessionBuf.userActed = false
     wmOpenSessionBuf.restores = 0
+    wmOpenSessionBuf.u, wmOpenSessionBuf.v, wmOpenSessionBuf.z = u, v, z
     wmOpenSession = wmOpenSessionBuf
 end
 
@@ -802,52 +825,48 @@ local function ShouldTakeOverOpenReset(sc, wmf)
     return true, wmMod
 end
 
--- 把 sc.ResetZoom 包成「记录视角 -> 跑完默认链 -> 同帧还原」的外层包装器。
--- 幂等：每次开图调用一次，若发现别人又挂到了我们外层，就在新函数外再包一层。
-local function InstallWorldMapZoomInterceptor(sc)
-    local cur = sc and sc.ResetZoom
-    if type(cur) ~= "function" then return false end
-    local rec = wmZoomWrapped[sc]
-    if rec and cur == rec.wrapper then return true end
-    local orig = (rec and rec.orig) or cur
-    local myRec = { inner = cur, orig = orig }
-    local wrapper
-    wrapper = function(self, ...)
-        -- 仅当前最新一层包装器执行接管，避免多层重包重复还原
-        if self ~= sc or wmZoomWrapped[sc] ~= myRec then return cur(self, ...) end
-        local wmf = _G.WorldMapFrame
-        local takeover, wmMod = ShouldTakeOverOpenReset(sc, wmf)
-        if not takeover then return cur(self, ...) end
-        local u, v, zoom = ReadOpenMapView(wmMod)
-        local r1, r2 = cur(self, ...)
-        if u and wmOpenSession then
-            local nu, nv, nz = ReadOpenMapView(wmMod)
-            local drifted = not (nu and nv and nz)
-                or math_abs(nu - u) > 1e-3
-                or math_abs(nv - v) > 1e-3
-                or math_abs(nz - zoom) > 1e-2
-            if drifted then
-                wmZoomRestoring = true
-                pcall(wmMod.ShowNow, u, v, zoom)
-                wmZoomRestoring = false
-                wmOpenSession.restores = wmOpenSession.restores + 1
-            end
-        end
-        return r1, r2
+-- 只用 hooksecurefunc 后置钩子（绝不替换暴雪的 sc.ResetZoom，避免污染其调用链）。
+-- 幂等：若 sc.ResetZoom 已不是我们最近一层挂上后的函数（OpenMap 又在外面挂了一层），
+-- 就再挂一层；只有最外层那一层真正执行还原，旧层自动失效。
+local function OnWorldMapResetZoomPost(sc, layerTop)
+    -- 只让最外层执行：内层钩子运行时 sc.ResetZoom 是更外层的函数
+    if sc.ResetZoom ~= layerTop[1] then return end
+    local wmf = _G.WorldMapFrame
+    local takeover, wmMod = ShouldTakeOverOpenReset(sc, wmf)
+    if not takeover then return end
+    local sess = wmOpenSession
+    local u, v, zoom = sess and sess.u, sess and sess.v, sess and sess.z
+    if not (u and v and zoom) then return end
+    local nu, nv, nz = ReadOpenMapView(wmMod)
+    local drifted = not (nu and nv and nz)
+        or math_abs(nu - u) > 1e-3
+        or math_abs(nv - v) > 1e-3
+        or math_abs(nz - zoom) > 1e-2
+    if drifted then
+        wmZoomRestoring = true
+        pcall(wmMod.ShowNow, u, v, zoom)
+        wmZoomRestoring = false
+        sess.restores = sess.restores + 1
     end
-    myRec.wrapper = wrapper
-    sc.ResetZoom = wrapper
-    wmZoomWrapped[sc] = myRec
+end
+
+local function InstallWorldMapZoomInterceptor(sc)
+    if not (sc and type(sc.ResetZoom) == "function" and _G.hooksecurefunc) then return false end
+    local top = wmZoomTop[sc]
+    if top and sc.ResetZoom == top[1] then return true end
+    local layerTop = {}
+    _G.hooksecurefunc(sc, "ResetZoom", function(self)
+        if self == sc then OnWorldMapResetZoomPost(sc, layerTop) end
+    end)
+    layerTop[1] = sc.ResetZoom
+    wmZoomTop[sc] = layerTop
     return true
 end
 
+-- 钩子无法摘除：停用时只需清掉开图会话，各层钩子的 ShouldTakeOverOpenReset 自然放行
 local function RestoreWorldMapZoomInterceptor(sc)
-    local rec = sc and wmZoomWrapped[sc]
-    if not rec then return end
-    if sc.ResetZoom == rec.wrapper then
-        sc.ResetZoom = rec.inner
-    end
-    wmZoomWrapped[sc] = nil
+    ClearWorldMapOpenSession()
+    return sc ~= nil
 end
 
 local function EnsureWorldMapOpenZoomGuard()
@@ -861,7 +880,7 @@ local function EnsureWorldMapOpenZoomGuard()
     if not wmMod then return false end
 
     -- 每次调用都确认自己仍是最外层：OpenMap 的 Setup 可能晚于本模块登录时执行，
-    -- 若它把 hooksecurefunc 挂在我们之后，这里就在它外层再包一层。
+    -- 若它把 hooksecurefunc 挂在我们之后，这里就再挂一层后置钩子。
     InstallWorldMapZoomInterceptor(sc)
 
     if not wmZoomHookedFrame[wmf] then
@@ -880,7 +899,7 @@ local function EnsureWorldMapOpenZoomGuard()
                 InstallWorldMapZoomInterceptor(sc)
                 ArmWorldMapOpenSession(self)
             end)
-            wmf:HookScript("OnHide", ClearWorldMapOpenSession)
+            wmf:HookScript("OnHide", OnWorldMapHidden)
         end
         if _G.hooksecurefunc then
             if type(wmf.Maximize) == "function" then

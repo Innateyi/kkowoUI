@@ -3392,14 +3392,12 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
         assert abs(res['z'] - 1.0) < 1e-6 and res['shows'] == 0, \
             f"开图窗口外的合法重置被守卫拦截: {dict(res)}"
 
-        # E) 选项关闭 / 模块停用：包装器必须无损还原，暴雪默认重置照常执行
+        # E) 选项关闭 / 模块停用：不再接管，暴雪默认重置照常执行；且全程从未替换暴雪的 sc.ResetZoom（防污染 #345）
         res = lua.eval(r'''(function()
             local mod = kkowoUI.Modules.Get("euiRuntimeFixes")
             local wmf, sc = WorldMapFrame, WorldMapFrame.ScrollContainer
-            local wrapped = sc.ResetZoom
             mod:GetDB().fixWorldMapOpenZoom = false
             mod.RestoreWorldMapZoomInterceptor(sc)
-            local restored = sc.ResetZoom ~= wrapped
             WM_ZOOM_VIEW = { 0.42, 0.61, 3.5 }
             WM_ZOOM_SHOWS, WM_ZOOM_RESETS = 0, 0
             wmf:Hide()
@@ -3408,13 +3406,32 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
             local z = WM_ZOOM_VIEW[3]
             mod:GetDB().fixWorldMapOpenZoom = true
             mod.EnsureWorldMapOpenZoomGuard()
-            return { restored = restored, z = z, shows = WM_ZOOM_SHOWS, resets = WM_ZOOM_RESETS }
+            return { z = z, shows = WM_ZOOM_SHOWS, resets = WM_ZOOM_RESETS }
         end)()''')
-        assert res['restored'] is True, '停用守卫后 sc.ResetZoom 未还原为原函数'
         assert res['resets'] == 1 and abs(res['z'] - 1.0) < 1e-6 and res['shows'] == 0, \
             f"守卫停用后仍在接管默认重置: {dict(res)}"
+        src = (ADDON_BASE / 'kkowoUI_Integrations' / 'EUIRuntimeFixes.lua').read_text(encoding='utf-8')
+        import re as _re
+        assert not _re.search(r'\bsc\.ResetZoom\s*=(?!=)', src) and 'hooksecurefunc(sc, "ResetZoom"' in src, \
+            'EUIRuntimeFixes 仍以赋值方式替换暴雪 sc.ResetZoom（会污染地图/任务日志调用链）'
 
-        return '同帧接管 ResetZoom（OpenMap 后挂钩子仍最外层）+ 用户滚轮/画布变化/超窗/停用全部放行'
+        # F) OpenMap 未就绪时的回退：开图瞬间读不到视角，用上次关图时的视角还原
+        res = lua.eval(r'''(function()
+            local wmf, sc = WorldMapFrame, WorldMapFrame.ScrollContainer
+            WM_ZOOM_VIEW = { 0.33, 0.44, 2.5 }
+            wmf:Hide()                       -- 关图：记下 0.33/0.44/2.5
+            local realView = WM_ZOOM_MOD.ViewNow
+            WM_ZOOM_MOD.ViewNow = function() return nil end
+            WM_ZOOM_SHOWS, WM_ZOOM_RESETS = 0, 0
+            wmf:Show()                       -- 开图：OpenMap 尚未 Attach
+            WM_ZOOM_MOD.ViewNow = realView
+            sc:ResetZoom()
+            return { u = WM_ZOOM_VIEW[1], z = WM_ZOOM_VIEW[3], shows = WM_ZOOM_SHOWS }
+        end)()''')
+        assert abs(res['z'] - 2.5) < 1e-6 and abs(res['u'] - 0.33) < 1e-6 and res['shows'] >= 1, \
+            f"OpenMap 未就绪时未回退到上次关图视角: {dict(res)}"
+
+        return '后置钩子同帧接管 ResetZoom（OpenMap 后挂仍最外层、零方法替换）+ 关图视角回退 + 用户滚轮/画布变化/超窗/停用全部放行'
 
     check('审计回归-43：大地图开图首帧缩放同帧接管', test_43_worldmap_open_zoom_guard)
 
