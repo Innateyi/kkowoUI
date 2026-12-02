@@ -78,7 +78,9 @@ local function EnsureHarvestUI()
     f:SetFrameStrata("DIALOG")
     f:SetFrameLevel(120)
     f:EnableMouse(false)
-    if F.Theme and F.Theme.StylePanel then
+    if F.Theme and F.Theme.StyleRoundedPanel then
+        F.Theme.StyleRoundedPanel(f, { alpha = 0.92, borderAlpha = 0.86, radius = 7 })
+    elseif F.Theme and F.Theme.StylePanel then
         F.Theme.StylePanel(f, 0.90, 0.85)
     end
     local txt = f:CreateFontString(nil, "OVERLAY")

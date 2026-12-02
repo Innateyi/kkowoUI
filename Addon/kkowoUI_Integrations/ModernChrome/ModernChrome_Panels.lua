@@ -2633,7 +2633,7 @@ do
                 conn:SetPoint("LEFT", ranged, "RIGHT", 3, 0)
                 conn:SetPoint("RIGHT", ammo, "LEFT", -3, 0)
                 local ln = conn:CreateTexture(nil, "OVERLAY")
-                ln:SetHeight(1)
+                if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(ln, false) else ln:SetHeight(1) end
                 ln:SetPoint("LEFT", conn, "LEFT", 0, 0)
                 ln:SetPoint("RIGHT", conn, "RIGHT", 0, 0)
                 ln:SetColorTexture(0.78, 0.84, 0.92, 0.32)

@@ -64,7 +64,7 @@ F.OPTION_GROUPS = {
             ["提示框"]       = { "tooltipStyle" },
             ["系统栏与统计"] = { "systemBar", "damageMeterSkin" },
             ["人物与拍卖"]   = { "modernChrome:character", "gearList", "auctionSkin" },
-            ["窗口与沉浸"]   = { "immersiveHUD", "perfAutoTier", "extraFrameMover", "keybindBoard" },
+            ["窗口与沉浸"]   = { "immersiveHUD", "companionSkin", "perfAutoTier", "extraFrameMover", "keybindBoard" },
         },
     },
     {

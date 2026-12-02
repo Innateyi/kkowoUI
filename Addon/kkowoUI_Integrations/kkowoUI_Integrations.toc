@@ -5,7 +5,7 @@
 ## Version: 2.0.0
 ## IconTexture: Interface\AddOns\kkowoUI_Media\Media\Icons\kkowoUI
 ## Dependencies: kkowoUI
-## OptionalDeps: EllesmereUIBlizzardSkin, EllesmereUIDamageMeters, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIResourceBars, EllesmereUIActionBars, EllesmereUICooldownManager, EllesmereUIForeverEssentials, EllesmereUIQoL, EllesmereUIChat, Polestar, Auctionator, Questie, BugSack, GTFO, BigWigs, OpenMap-kkowo, OpenMap, Leatrix_Maps
+## OptionalDeps: EllesmereUIBlizzardSkin, EllesmereUIDamageMeters, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIResourceBars, EllesmereUIActionBars, EllesmereUICooldownManager, EllesmereUIForeverEssentials, EllesmereUIQoL, EllesmereUIChat, Polestar, Auctionator, Questie, BugSack, GTFO, BigWigs, Scales-kkowo, Scales, OpenMap-kkowo, OpenMap, ForeverFishing-kkowo, ForeverFishing, Leatrix_Maps
 
 Data\PolestarNamesData.lua
 Data\PolestarGuideData.lua
@@ -23,3 +23,4 @@ ModernChrome\ModernChrome_World.lua
 ModernChrome\ModernChrome_Panels.lua
 ModernChrome\ModernChrome_Lifecycle.lua
 NameplateSmart.lua
+CompanionSkin.lua

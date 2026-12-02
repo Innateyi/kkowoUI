@@ -1535,12 +1535,12 @@ local function EnsureUnifiedPanel()
     end
 
     local vSep = p:CreateTexture(nil, "ARTWORK", nil, 2)
-    vSep:SetWidth(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(vSep, true) else vSep:SetWidth(1) end
     vSep:SetColorTexture(1, 1, 1, 0.08)
     vSep:Hide()
 
     local hSep = p:CreateTexture(nil, "ARTWORK", nil, 2)
-    hSep:SetHeight(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(hSep, false) else hSep:SetHeight(1) end
     hSep:SetColorTexture(1, 1, 1, 0.08)
     hSep:Hide()
 
@@ -2464,25 +2464,25 @@ local function CreateBar()
     barFrame._unifiedBg = unifiedBg
 
     local rightSep = barFrame:CreateTexture(nil, "OVERLAY", nil, 6)
-    rightSep:SetWidth(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(rightSep, true) else rightSep:SetWidth(1) end
     rightSep:SetPoint("TOPRIGHT", barFrame, "TOPRIGHT", 0, 0)
     rightSep:SetPoint("BOTTOMRIGHT", barFrame, "BOTTOMRIGHT", 0, 0)
     rightSep:Hide()
     barFrame._rightSep = rightSep
 
     local bottomSep = barFrame:CreateTexture(nil, "OVERLAY", nil, 6)
-    bottomSep:SetHeight(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(bottomSep, false) else bottomSep:SetHeight(1) end
     bottomSep:SetPoint("BOTTOMLEFT", barFrame, "BOTTOMLEFT", 0, 0)
     bottomSep:SetPoint("BOTTOMRIGHT", barFrame, "BOTTOMRIGHT", 0, 0)
     bottomSep:Hide()
     barFrame._bottomSep = bottomSep
 
     utilDivTop = barFrame:CreateTexture(nil, "OVERLAY", nil, 5)
-    utilDivTop:SetHeight(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(utilDivTop, false) else utilDivTop:SetHeight(1) end
     utilDivTop:Hide()
 
     utilDivBot = barFrame:CreateTexture(nil, "OVERLAY", nil, 5)
-    utilDivBot:SetHeight(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(utilDivBot, false) else utilDivBot:SetHeight(1) end
     utilDivBot:Hide()
 
     barFrame:SetScript("OnEnter", function()
@@ -2591,14 +2591,14 @@ local function CreateBar()
         btn._activeBg = activeBg
 
         local underline = btn:CreateTexture(nil, "OVERLAY", nil, 7)
-        underline:SetHeight(1)
+        if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(underline, false) else underline:SetHeight(1) end
         underline:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 0, 0)
         underline:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 0)
         underline:Hide()
         btn._underline = underline
 
         local sep = btn:CreateTexture(nil, "OVERLAY", nil, 6)
-        sep:SetWidth(1)
+        if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(sep, true) else sep:SetWidth(1) end
         sep:SetPoint("TOPRIGHT", btn, "TOPRIGHT", 0, -3)
         sep:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 0, 3)
         sep:Hide()

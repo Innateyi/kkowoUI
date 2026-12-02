@@ -472,6 +472,9 @@ local function EnsurePetFeedMenu()
     end
 
     m:Hide()
+    if M and M.AttachPanelFade then
+        M.AttachPanelFade(m, { dy = -4, duration = 0.14 })
+    end
     if type(_G.RegisterStateDriver) == "function" then
         pcall(_G.RegisterStateDriver, m, "visibility", "[combat] hide")
     end
@@ -640,18 +643,49 @@ end
 
 local function BuildPetHUD()
     if CH.petFrame then return end
+    local isHunter = (F.GetPlayerClass() == "HUNTER")
+    local pad = 3
+    local hpH = 18
+    local ppH = 4
+    local barGap = 2
+    local innerH = hpH + barGap + ppH -- 24px
+    local iconW = isHunter and innerH or 0
+    local iconGap = isHunter and 3 or 0
+    local barW = 136
+    local totalW = pad * 2 + iconW + iconGap + barW
+    local totalH = pad * 2 + innerH
+
     local f = CreateFrame("Frame", "kkowoUI_PetHUD", _G.UIParent)
-    f:SetSize(156, 42)
+    f:SetSize(totalW, totalH)
     f:SetFrameStrata("MEDIUM")
     f:SetFrameLevel(12)
     f:EnableMouse(false)
+    f._isHunter = isHunter
 
-    -- 左侧宠物快乐度/头像圆角徽章（猎人可点击打开喂食网格，层高于点击选中层）
-    local iconBox = CreateFrame("Frame", nil, f)
-    iconBox:SetSize(22, 22)
-    iconBox:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
-    iconBox:SetFrameLevel(f:GetFrameLevel() + 12)
-    local isHunter = (F.GetPlayerClass() == "HUNTER")
+    -- 同源一体圆角暗玻璃微舱底盘
+    local chassis = CreateFrame("Frame", nil, f)
+    chassis:SetSize(totalW, totalH)
+    chassis:SetAllPoints(f)
+    chassis:SetFrameLevel(f:GetFrameLevel())
+    chassis:EnableMouse(false)
+    local chBg = chassis:CreateTexture(nil, "BACKGROUND", nil, -7)
+    chBg:SetAllPoints(chassis)
+    chBg:SetTexture(ST.TEX.FLAT)
+    ST.ApplyGradient(chBg, "VERTICAL", 0.024, 0.028, 0.040, 0.92, 0.062, 0.068, 0.092, 0.88)
+    chassis._bg = chBg
+    local chSpec = chassis:CreateTexture(nil, "BORDER", nil, 1)
+    ST.Hairline(chSpec, false)
+    chSpec:SetPoint("TOPLEFT", chassis, "TOPLEFT", 2, -1)
+    chSpec:SetPoint("TOPRIGHT", chassis, "TOPRIGHT", -2, -1)
+    chSpec:SetColorTexture(1, 1, 1, 0.11)
+    chassis._topSpec = chSpec
+    f._chassis = chassis
+
+    -- 猎人专属左侧齐平内嵌快乐度/一键安全喂食方槽（非猎人隐藏，零空白）
+    local iconBox = CreateFrame("Frame", nil, chassis)
+    iconBox:SetSize(innerH, innerH)
+    iconBox:SetPoint("TOPLEFT", chassis, "TOPLEFT", pad, -pad)
+    iconBox:SetFrameLevel(chassis:GetFrameLevel() + 12)
     iconBox:EnableMouse(isHunter)
     local ibBg = iconBox:CreateTexture(nil, "BACKGROUND")
     ibBg:SetAllPoints()
@@ -660,11 +694,10 @@ local function BuildPetHUD()
     ibTex:SetPoint("TOPLEFT", iconBox, "TOPLEFT", 2, -2)
     ibTex:SetPoint("BOTTOMRIGHT", iconBox, "BOTTOMRIGHT", -2, 2)
     ST.SetHostIconMode(iconBox, true)
-    ST.ApplyRoundedBorder(iconBox, 5, 0.02, 0.022, 0.03, 0.95, 4)
-    ST.MaskTexture(iconBox, ibBg, 5)
-    ST.MaskIcon(iconBox, ibTex, 5, { keepIfLoaded = true })
+    ST.ApplyRoundedBorder(iconBox, 4, 0.16, 0.18, 0.24, 0.88, 4)
+    ST.MaskTexture(iconBox, ibBg, 4)
+    ST.MaskIcon(iconBox, ibTex, 4, { keepIfLoaded = true })
     iconBox._tex = ibTex
-    -- 猎人宠物不开心(1)温和琥珀呼吸光晕（解锁静默）
     local ibPulse = iconBox:CreateTexture(nil, "BACKGROUND", nil, -4)
     ibPulse:SetSize(34, 34)
     ibPulse:SetPoint("CENTER", iconBox, "CENTER", 0, 0)
@@ -674,7 +707,7 @@ local function BuildPetHUD()
     ibPulse._kkMoverIgnore = true
     ibPulse:Hide()
     iconBox._unhappyGlow = ibPulse
-    iconBox._unhappyAG = M.EnsurePulseAlpha(ibPulse, 0.14, 0.58, 1.35)
+    iconBox._unhappyAG = M.EnsurePulseAlpha(ibPulse, 0.14, 0.54, 1.35)
     M.RegisterLoopAnim(iconBox._unhappyAG, function()
         return mod._active == true and not M.IsUnlockQuiet() and ibPulse:IsVisible()
     end)
@@ -682,11 +715,11 @@ local function BuildPetHUD()
         iconBox:SetScript("OnEnter", function(self)
             local happy = GetPetHappinessInfoSafe()
             local r, g, b = PetHappinessAccent(happy)
-            ST.ApplyRoundedBorder(self, 5, r, g, b, 0.96, 4)
+            ST.ApplyRoundedBorder(self, 4, r, g, b, 0.96, 4)
             ShowPetIconTooltip(self)
         end)
         iconBox:SetScript("OnLeave", function(self)
-            ST.ApplyRoundedBorder(self, 5, 0.02, 0.022, 0.03, 0.95, 4)
+            ST.ApplyRoundedBorder(self, 4, 0.16, 0.18, 0.24, 0.88, 4)
             HidePetIconTooltip()
         end)
         iconBox:SetScript("OnMouseUp", function(self, button)
@@ -694,68 +727,70 @@ local function BuildPetHUD()
                 TogglePetFeedMenu(self)
             end
         end)
+    else
+        iconBox:Hide()
     end
     f._iconBox = iconBox
 
-    local hpBar = CreateWingBar(f, 130, 16, false)
-    hpBar:SetPoint("TOPLEFT", iconBox, "TOPRIGHT", 4, 0)
+    local hpBar = CreateWingBar(chassis, barW, hpH, false)
+    hpBar._noOwnBorder = true
+    if isHunter then
+        hpBar:SetPoint("TOPLEFT", iconBox, "TOPRIGHT", iconGap, 0)
+    else
+        hpBar:SetPoint("TOPLEFT", chassis, "TOPLEFT", pad, -pad)
+    end
+    hpBar:SetFrameLevel(chassis:GetFrameLevel() + 2)
     hpBar._trail = M.AttachHealthTrail(hpBar._bar, {
         delay = 0.16, reverse = false, color = ST.COLORS.trail, levelOffset = -1,
     })
     hpBar._flow = M.AttachBarLivingFlow(hpBar, hpBar._bar, {
-        reverse = false, widthHint = 130, heightHint = 16, period = 3.0, peakAlpha = 0.32, softAlpha = 0.18, depthAlpha = 0.26, depthSoftAlpha = 0.14,
+        reverse = false, widthHint = barW, heightHint = hpH, period = 3.0, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
     })
     f._hpBar = hpBar
 
-    local ppBar = CreateWingBar(f, 130, 4, false)
-    ppBar:SetPoint("TOPLEFT", hpBar, "BOTTOMLEFT", 0, -2)
+    local ppBar = CreateWingBar(chassis, barW, ppH, false)
+    ppBar._noOwnBorder = true
+    ppBar:SetPoint("TOPLEFT", hpBar, "BOTTOMLEFT", 0, -barGap)
+    ppBar:SetFrameLevel(chassis:GetFrameLevel() + 2)
     ppBar._flow = M.AttachBarLivingFlow(ppBar, ppBar._bar, {
-        reverse = false, widthHint = 130, heightHint = 4, period = 3.6, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
+        reverse = false, widthHint = barW, heightHint = ppH, period = 3.6, peakAlpha = 0.22, softAlpha = 0.12, depthAlpha = 0.16, depthSoftAlpha = 0.09,
     })
     f._ppBar = ppBar
 
+    -- 全内嵌宠物名字（左）与血量百分比（右），底盘上下零外飘文字
     local petTextLayer = CreateFrame("Frame", nil, f)
     petTextLayer:SetAllPoints(f)
     petTextLayer:SetFrameLevel(hpBar:GetFrameLevel() + 8)
     petTextLayer:EnableMouse(false)
     f._textLayer = petTextLayer
 
-    local petRangeBadge = petTextLayer:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(petRangeBadge, 9, 0.96, 0.72, 0.36, 0.92)
-    petRangeBadge:SetShadowOffset(1, -1)
-    petRangeBadge:SetPoint("TOPRIGHT", hpBar, "TOPRIGHT", -4, 12)
-    petRangeBadge:SetText("超距")
-    petRangeBadge:Hide()
-    f._rangeBadge = petRangeBadge
+    local hpFS = petTextLayer:CreateFontString(nil, "OVERLAY")
+    ST.ApplyText(hpFS, 10, 0.96, 0.98, 1.00, 1)
+    hpFS:SetShadowOffset(1, -1)
+    hpFS:SetPoint("RIGHT", hpBar, "RIGHT", -6, 0)
+    hpFS:SetWidth(38)
+    hpFS:SetJustifyH("RIGHT")
+    hpFS:SetWordWrap(false)
+    f._hpText = hpFS
 
     local nameFS = petTextLayer:CreateFontString(nil, "OVERLAY")
     ST.ApplyText(nameFS, 10, 0.96, 0.98, 1.00, 1)
     nameFS:SetShadowOffset(1, -1)
-    -- 名字居中放在血条上方，血量数字居中压在血条内（原「左名字/右血量」同排改为上下两层）
-    nameFS:SetPoint("BOTTOM", hpBar, "TOP", 0, 2)
-    nameFS:SetWidth(126)
-    nameFS:SetJustifyH("CENTER")
+    nameFS:SetPoint("LEFT", hpBar, "LEFT", 6, 0)
+    nameFS:SetPoint("RIGHT", hpFS, "LEFT", -4, 0)
+    nameFS:SetJustifyH("LEFT")
     nameFS:SetWordWrap(false)
     f._nameText = nameFS
 
-    local hpFS = petTextLayer:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(hpFS, 10, 0.96, 0.98, 1.00, 1)
-    hpFS:SetShadowOffset(1, -1)
-    hpFS:SetPoint("CENTER", hpBar, "CENTER", 0, 0)
-    hpFS:SetWidth(126)
-    hpFS:SetJustifyH("CENTER")
-    hpFS:SetWordWrap(false)
-    f._hpText = hpFS
-
     F.Mover.Register({
         key = "PetHUD",
-        label = "宠物独立圆角框体",
+        label = "宠物微舱框体",
         frame = f,
         order = 13,
         defaultPoint = "CENTER",
         defaultRelPoint = "CENTER",
-        defaultX = -270,
-        defaultY = -241,
+        defaultX = -65,
+        defaultY = -244,
         allowShiftDrag = false,
         getInsets = function() return F.Mover.ContentInsets(f, 2) end,
         isHidden = function() return not (mod._active and mod:GetDB().showPetFrame ~= false) end,
@@ -767,26 +802,115 @@ local function BuildPetHUD()
 end
 
 ----------------------------------------------------------------------
---  3) 可选顶部极简目标框体（TopTargetHUD：目标长条 + 圆形头像 + 目标的目标）
+--  3) 顶部居中动作式目标/首领长条（无外挂头像 · 全内嵌单块 · 右上顶沿 ToT 迷你胶囊）
 ----------------------------------------------------------------------
+local function GetTargetClassificationTag(unit)
+    local cls = nil
+    if _G.UnitClassification then
+        local ok, v = pcall(_G.UnitClassification, unit)
+        if ok then cls = F.PlainString(v, nil) end
+    end
+    local lvl = nil
+    if _G.UnitLevel then
+        local ok, v = pcall(_G.UnitLevel, unit)
+        if ok then lvl = F.PlainNumber(v, nil) end
+    end
+    if cls == "worldboss" or lvl == -1 then
+        return "boss", "??"
+    elseif cls == "rareelite" then
+        return "rare", (lvl and lvl > 0) and (tostring(lvl) .. "+") or "稀有"
+    elseif cls == "rare" then
+        return "rare", (lvl and lvl > 0) and (tostring(lvl) .. "★") or "稀有"
+    elseif cls == "elite" then
+        return "elite", (lvl and lvl > 0) and (tostring(lvl) .. "+") or "+"
+    end
+    return "normal", (lvl and lvl > 0) and tostring(lvl) or ""
+end
+CH.GetTargetClassificationTag = GetTargetClassificationTag
+
+local function UpdateTargetChassisBorder(unit)
+    local f = CH.topTargetFrame
+    if not (f and f._chassis) then return end
+    local chassis = f._chassis
+    local rad = chassis._kkRad or 7
+    local kind = GetTargetClassificationTag(unit or "target")
+    chassis._kkBorderKey = kind
+    local br, bg, bb, ba, sr, sg, sb, sa
+    if kind == "boss" then
+        local g = ST.COLORS.bossGold or { 0.90, 0.74, 0.36 }
+        br, bg, bb, ba = g[1], g[2], g[3], 0.96
+        sr, sg, sb, sa = 1.00, 0.86, 0.50, 0.30
+    elseif kind == "elite" then
+        br, bg, bb, ba = 0.76, 0.64, 0.36, 0.90
+        sr, sg, sb, sa = 0.96, 0.84, 0.54, 0.18
+    elseif kind == "rare" then
+        br, bg, bb, ba = 0.64, 0.74, 0.88, 0.92
+        sr, sg, sb, sa = 0.82, 0.90, 1.00, 0.22
+    else
+        br, bg, bb, ba = 0.22, 0.25, 0.32, 0.88
+        sr, sg, sb, sa = 1.00, 1.00, 1.00, 0.11
+    end
+    if rad > 0 then
+        ST.ApplyRoundedBorder(chassis, rad, br, bg, bb, ba, 8)
+        if chassis._fuiBorders then
+            for _, ln in ipairs(chassis._fuiBorders) do ln:Hide() end
+        end
+    else
+        F.Theme.StylePanel(chassis, 0, ba)
+        if chassis._fuiBorders then
+            for _, ln in ipairs(chassis._fuiBorders) do
+                ln:SetColorTexture(br, bg, bb, ba)
+                ln:Show()
+            end
+        end
+    end
+    if chassis._topSpec then
+        chassis._topSpec:SetColorTexture(sr, sg, sb, sa)
+    end
+end
+CH.UpdateTargetChassisBorder = UpdateTargetChassisBorder
+
 local function BuildTopTargetHUD()
     if CH.topTargetFrame then return end
-    -- 主血条严格居中；头像移到左侧外挂，名字在血条上方居中，血量数字压在血条内居中。
+    local pad = 3
+    local barW = 264
+    local hpH = 24
+    local ppH = 6
+    local barGap = 2
+    local totalW = barW + pad * 2
+    local totalH = hpH + barGap + ppH + pad * 2
+
     local f = CreateFrame("Frame", "kkowoUI_TopTargetHUD", _G.UIParent)
-    f:SetSize(256, 42)
+    f:SetSize(totalW, totalH)
     f:SetFrameStrata("MEDIUM")
     f:SetFrameLevel(12)
     f:EnableMouse(false)
 
-    local ppBar = CreateWingBar(f, 256, 5, false)
-    ppBar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 2)
-    ppBar._flow = M.AttachBarLivingFlow(ppBar, ppBar._bar, {
-        reverse = false, widthHint = 256, heightHint = 5, period = 3.4, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
-    })
-    f._ppBar = ppBar
+    -- 同源一体圆角暗玻璃长舱底盘（随无资源目标无缝收缩高度）
+    local chassis = CreateFrame("Frame", nil, f)
+    chassis:SetSize(totalW, totalH)
+    chassis:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    chassis:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+    chassis:SetFrameLevel(f:GetFrameLevel())
+    chassis:EnableMouse(false)
+    local chBg = chassis:CreateTexture(nil, "BACKGROUND", nil, -7)
+    chBg:SetAllPoints(chassis)
+    chBg:SetTexture(ST.TEX.FLAT)
+    ST.ApplyGradient(chBg, "VERTICAL", 0.024, 0.028, 0.040, 0.92, 0.062, 0.068, 0.092, 0.88)
+    chassis._bg = chBg
+    local chSpec = chassis:CreateTexture(nil, "BORDER", nil, 1)
+    ST.Hairline(chSpec, false)
+    chSpec:SetPoint("TOPLEFT", chassis, "TOPLEFT", 2, -1)
+    chSpec:SetPoint("TOPRIGHT", chassis, "TOPRIGHT", -2, -1)
+    chSpec:SetColorTexture(1, 1, 1, 0.11)
+    chassis._topSpec = chSpec
+    chassis._kkRad = 7
+    f._chassis = chassis
 
-    local hpBar = CreateWingBar(f, 256, 18, false)
-    hpBar:SetPoint("BOTTOMLEFT", ppBar, "TOPLEFT", 0, 2)
+    local hpBar = CreateWingBar(chassis, barW, hpH, false)
+    hpBar._noOwnBorder = true
+    hpBar:SetPoint("TOPLEFT", chassis, "TOPLEFT", pad, -pad)
+    hpBar:SetFrameLevel(chassis:GetFrameLevel() + 2)
     hpBar._trail = M.AttachHealthTrail(hpBar._bar, {
         delay = 0.16, reverse = false, color = ST.COLORS.trail, levelOffset = -1,
     })
@@ -795,77 +919,59 @@ local function BuildTopTargetHUD()
     })
     hpBar._spark:SetShown(false)
     hpBar._flow = M.AttachBarLivingFlow(hpBar, hpBar._bar, {
-        reverse = false, widthHint = 256, heightHint = 18, period = 3.0, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
+        reverse = false, widthHint = barW, heightHint = hpH, period = 3.0, peakAlpha = 0.30, softAlpha = 0.16, depthAlpha = 0.24, depthSoftAlpha = 0.13,
     })
     f._hpBar = hpBar
 
-    local targetTextLayer = CreateFrame("Frame", nil, f)
-    targetTextLayer:SetAllPoints(f)
+    local ppBar = CreateWingBar(chassis, barW, ppH, false)
+    ppBar._noOwnBorder = true
+    ppBar:SetPoint("TOPLEFT", hpBar, "BOTTOMLEFT", 0, -barGap)
+    ppBar:SetFrameLevel(chassis:GetFrameLevel() + 2)
+    ppBar._flow = M.AttachBarLivingFlow(ppBar, ppBar._bar, {
+        reverse = false, widthHint = barW, heightHint = ppH, period = 3.4, peakAlpha = 0.22, softAlpha = 0.12, depthAlpha = 0.16, depthSoftAlpha = 0.09,
+    })
+    f._ppBar = ppBar
+
+    -- 全内嵌单块排布：左端目标名+等级，右端独立血量数值 + 百分比（12.1 机密值双通道安全）
+    local targetTextLayer = CreateFrame("Frame", nil, chassis)
+    targetTextLayer:SetAllPoints(chassis)
     targetTextLayer:SetFrameLevel(hpBar:GetFrameLevel() + 7)
     targetTextLayer:EnableMouse(false)
     f._textLayer = targetTextLayer
 
-    local hpText = targetTextLayer:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(hpText, 11, 0.98, 0.99, 1.00, 1)
-    hpText:SetShadowOffset(1, -1)
-    hpText:SetPoint("CENTER", hpBar, "CENTER", 0, 0)
-    hpText:SetWidth(160)
-    hpText:SetJustifyH("CENTER")
-    hpText:SetWordWrap(false)
-    f._hpText = hpText
-
-    -- 最右侧独立百分比文字（中间数字 + 右侧百分比，12.1 机密值 C 端双通道全兼容）
     local hpPctText = targetTextLayer:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(hpPctText, 10, 0.94, 0.96, 1.00, 0.96)
+    ST.ApplyText(hpPctText, 11, 0.96, 0.98, 1.00, 0.98)
     hpPctText:SetShadowOffset(1, -1)
     hpPctText:SetPoint("RIGHT", hpBar, "RIGHT", -8, 0)
-    hpPctText:SetWidth(54)
+    hpPctText:SetWidth(42)
     hpPctText:SetJustifyH("RIGHT")
     hpPctText:SetWordWrap(false)
     f._hpPctText = hpPctText
 
+    local hpText = targetTextLayer:CreateFontString(nil, "OVERLAY")
+    ST.ApplyText(hpText, 11, 0.90, 0.93, 0.98, 0.94)
+    hpText:SetShadowOffset(1, -1)
+    hpText:SetPoint("RIGHT", hpPctText, "LEFT", -6, 0)
+    hpText:SetWidth(68)
+    hpText:SetJustifyH("RIGHT")
+    hpText:SetWordWrap(false)
+    f._hpText = hpText
+
     local nameText = targetTextLayer:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(nameText, 11, 0.98, 0.99, 1.00, 1)
+    ST.ApplyText(nameText, 12, 0.98, 0.99, 1.00, 1)
     nameText:SetShadowOffset(1, -1)
-    nameText:SetPoint("BOTTOM", hpBar, "TOP", 0, 2)
-    nameText:SetWidth(240)
-    nameText:SetJustifyH("CENTER")
+    nameText:SetPoint("LEFT", hpBar, "LEFT", 8, 0)
+    nameText:SetPoint("RIGHT", hpText, "LEFT", -6, 0)
+    nameText:SetJustifyH("LEFT")
     nameText:SetWordWrap(false)
     f._nameText = nameText
 
-    -- 左侧圆形目标头像：挂在血条左缘外，主体血条仍严格居中
-    local port = CreateFrame("Frame", nil, f)
-    port:SetSize(34, 34)
-    port:SetPoint("RIGHT", hpBar, "LEFT", 4, 0)
-    port:SetFrameLevel(hpBar:GetFrameLevel() + 8)
-    local pBg = port:CreateTexture(nil, "BACKGROUND")
-    pBg:SetAllPoints()
-    pBg:SetTexture(ST.TEX.CIRCLE_MASK)
-    pBg:SetVertexColor(0.04, 0.045, 0.06, 0.96)
-    local pMask = port:CreateMaskTexture()
-    if pMask.SetBlockingLoadsRequested then pcall(pMask.SetBlockingLoadsRequested, pMask, true) end
-    pMask:SetPoint("TOPLEFT", port, "TOPLEFT", 2, -2)
-    pMask:SetPoint("BOTTOMRIGHT", port, "BOTTOMRIGHT", -2, 2)
-    pMask:SetTexture(ST.TEX.CIRCLE_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-    local pTex = port:CreateTexture(nil, "ARTWORK")
-    pTex:SetPoint("TOPLEFT", port, "TOPLEFT", 2, -2)
-    pTex:SetPoint("BOTTOMRIGHT", port, "BOTTOMRIGHT", -2, 2)
-    ST.AttachCustomMask(port, pTex, pMask, { isIcon = true, keepIfLoaded = true })
-    local pRing = port:CreateTexture(nil, "OVERLAY", nil, 4)
-    pRing:SetAllPoints()
-    pRing:SetTexture(ST.TEX.CIRCLE_RING)
-    pRing:SetVertexColor(0.10, 0.12, 0.16, 0.96)
-    port._tex = pTex
-    f._portrait = port
-
-    -- 目标的目标（方案 A · 现代 MMO 尾部下方略偏右悬垂胶囊）：
-    -- 锚定在目标蓝条右尾端下方略偏右，与左侧外挂圆形头像形成斜对角平衡；
-    -- 左侧用原生矢量箭头贴图（彻底避免中文字体缺 ▸ 字形出豆腐块），下方目标光环自动避让。
-    local totBar = CreateWingBar(f, 98, 14, false)
-    totBar:SetPoint("TOPRIGHT", ppBar, "BOTTOMRIGHT", 14, -5)
+    -- 目标的目标（右上顶沿紧贴同源迷你胶囊：完全不挤占下方目标光环，OT 锁我亮红边）
+    local totBar = CreateWingBar(f, 108, 16, false)
+    totBar:SetPoint("BOTTOMRIGHT", chassis, "TOPRIGHT", 0, 4)
     totBar:SetFrameLevel(hpBar:GetFrameLevel() + 5)
     totBar._flow = M.AttachBarLivingFlow(totBar, totBar._bar, {
-        reverse = false, widthHint = 98, heightHint = 14, period = 3.2, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
+        reverse = false, widthHint = 108, heightHint = 16, period = 3.2, peakAlpha = 0.24, softAlpha = 0.13, depthAlpha = 0.18, depthSoftAlpha = 0.10,
     })
     local totTextLayer = CreateFrame("Frame", nil, totBar)
     totTextLayer:SetAllPoints(totBar)
@@ -893,24 +999,14 @@ local function BuildTopTargetHUD()
         end
     end)
 
-    local tgtRangeBadge = targetTextLayer:CreateFontString(nil, "OVERLAY")
-    ST.ApplyText(tgtRangeBadge, 9, 0.96, 0.72, 0.36, 0.92)
-    tgtRangeBadge:SetShadowOffset(1, -1)
-    tgtRangeBadge:SetPoint("BOTTOMRIGHT", hpBar, "TOPRIGHT", -2, 2)
-    tgtRangeBadge:SetText("超距")
-    tgtRangeBadge:Hide()
-    f._rangeBadge = tgtRangeBadge
-
-    -- 目标增益/减益容器（挂在蓝条正下方，宽度与血蓝条 256px 对齐，绝不与右侧头像或目标的目标重叠）
+    -- 目标增益/减益容器（挂在底盘正下方，始终与目标长条全幅等宽，绝不被 ToT 挤占或跳动）
     local auraHost = CreateFrame("Frame", nil, f)
-    auraHost:SetPoint("TOPLEFT", ppBar, "BOTTOMLEFT", 0, -6)
-    auraHost:SetSize(256, 52)
+    auraHost:SetPoint("TOPLEFT", chassis, "BOTTOMLEFT", 0, -6)
+    auraHost:SetSize(totalW, 52)
     auraHost:SetFrameLevel(hpBar:GetFrameLevel() + 2)
     auraHost:EnableMouse(false)
     f._auraHost = auraHost
 
-    -- 目标条每次重新出现只重绑裁剪层，不重建流光瓦片/不重置动画，
-    -- 否则会「出现时闪一下、随后流光消失」。
     f:HookScript("OnShow", function()
         for _, holder in ipairs({ f._hpBar, f._ppBar, f._totBar }) do
             if holder and holder._flow then
@@ -925,7 +1021,7 @@ local function BuildTopTargetHUD()
 
     F.Mover.Register({
         key = "TopTargetHUD",
-        label = "顶部极简目标条",
+        label = "顶部动作目标条",
         frame = f,
         order = 14,
         defaultPoint = "TOP",
@@ -933,7 +1029,6 @@ local function BuildTopTargetHUD()
         defaultX = 0,
         defaultY = -88,
         allowShiftDrag = false,
-        -- 目标条的头像在左、目标的目标在右、BUFF 在下方，全部属于同一个可拖动整体。
         getInsets = function() return F.Mover.ContentInsets(f, 2) end,
         isHidden = function() return not (mod._active and CH.HasAnyTargetBarEnabled()) end,
     })
@@ -949,7 +1044,7 @@ end
 --        自动呈现冷却扇形、倒计时文字、层数、驱散类型彩色描边与悬停提示，且点击穿透）；
 --      • 无 AuraKit 环境自动退回安全扫描池，保持一致圆角风格与完整提示。
 ----------------------------------------------------------------------
-local TARGET_AURA_ROW_W = 256
+local TARGET_AURA_ROW_W = 270
 local TARGET_AURA_GAP = 4
 local TARGET_AURA_ROW_GAP = 5
 local TARGET_AURA_DIV_GAP = 7 -- 减益与增益之间：7px + 1px「|」分隔线 + 7px = 15px 留白
@@ -1013,15 +1108,13 @@ local function TargetAuraMetrics()
     return sz, rad, wantBuffs, wantDebuffs, rowW
 end
 
-function CH.UpdateTargetAuraWidth(totShown)
+-- ToT 已改挂在目标底盘右上顶沿，下方目标光环始终享有全幅目标条宽度，绝不跳动收缩
+function CH.UpdateTargetAuraWidth(_totShown)
     local f = CH.topTargetFrame
     if not (f and f._auraHost) then return end
-    local barW = (f._hpBar and F.PlainNumber(f._hpBar:GetWidth(), nil)) or 256
-    local totW = (f._totBar and F.PlainNumber(f._totBar:GetWidth(), nil)) or 98
-    local ts = F.PlainNumber(f._kkTargetScale, 1) or 1
-    local overhang = math_floor(14 * ts + 0.5)
-    local reserve = totShown and math_max(48, (totW - overhang) + math_floor(8 * ts + 0.5)) or 0
-    local wantW = math_max(110, math_floor(barW - reserve + 0.5))
+    local wantW = (f._chassis and F.PlainNumber(f._chassis:GetWidth(), nil))
+        or (f._hpBar and F.PlainNumber(f._hpBar:GetWidth(), nil)) or 270
+    wantW = math_max(120, math_floor(wantW + 0.5))
     local curW = F.PlainNumber(f._auraHost:GetWidth(), 0) or 0
     if math_abs(curW - wantW) >= 2 then
         f._auraHost:SetWidth(wantW)

@@ -31,8 +31,10 @@ local mod = F.RegisterModule("castbarMotion", {
     masterKey = "motionFX",
     defaults = {
         enabled = true,
-        hideIconWhenOrb = true,       -- 中央技能球开启时自动隐藏施法条左侧重复图标
-        compactWithOrb = false,       -- 默认独立显示完整横条（含进度与引导分段刻度）；开启后收拢为极简胶囊
+        anchorMode = "host",          -- "host"（跟随宿主/自由拖位） | "above"（双翼上方） | "below"（双翼下方）
+        showLeftIcon = true,          -- 左侧圆角技能图标
+        hideIconWhenOrb = true,       -- 兼容旧档保留
+        compactWithOrb = false,
         v2FullCastbarMigrated = false,
         textOutside = true,           -- 技能名与时间清爽排布在条外下方（左下/右下）
         showLatency = true,
@@ -339,6 +341,18 @@ local function SyncOverlayAnchor()
     castHostKind = kind
 
     overlay:ClearAllPoints()
+    local anchorMode = db.anchorMode or "host"
+    if (anchorMode == "above" or anchorMode == "below") and coreAnchor then
+        local w = F.PlainNumber(coreAnchor:GetWidth(), 264) or 264
+        w = math_max(180, math_min(300, w))
+        overlay:SetSize(w, h)
+        if anchorMode == "above" then
+            overlay:SetPoint("BOTTOM", coreAnchor, "TOP", 0, 14)
+        else
+            overlay:SetPoint("TOP", coreAnchor, "BOTTOM", 0, -14)
+        end
+        return
+    end
     if (kind == "erb" or kind == "uf") and host then
         local w = F.PlainNumber(host:GetWidth(), 249) or 249
         if w < 120 then w = 249 end
@@ -352,7 +366,7 @@ local function SyncOverlayAnchor()
         overlay._applyMoverPos()
     elseif coreAnchor then
         overlay:SetSize(256, h)
-        overlay:SetPoint("TOP", coreAnchor, "BOTTOM", 0, -34)
+        overlay:SetPoint("TOP", coreAnchor, "BOTTOM", 0, -14)
     else
         overlay:SetSize(250, h)
         overlay:SetPoint("CENTER", _G.UIParent, "CENTER", 0, -295)
@@ -372,6 +386,7 @@ end
 local function ShouldShowLeftIcon()
     if ShouldUseCompactOrbPill() then return false end
     local db = mod:GetDB()
+    if db.showLeftIcon == false then return false end
     if db.hideIconWhenOrb == false then return true end
     local core = F.Modules.Get("coreHUD")
     if core and core.IsOrbActive and core:IsOrbActive() then
@@ -1649,21 +1664,26 @@ function mod:BuildOptions(W, parent, y, enableSlot)
     local _, h
 
     _, h = W:DualRow(parent, y, enableSlot, {
-        type = "toggle",
-        text = "中球精简条",
-        tooltip = "开启后横条收拢为小胶囊；关闭则独立显示完整施法条。",
-        getValue = function() return db.compactWithOrb == true end,
-        setValue = function(v) db.compactWithOrb = v == true; if mod._active then RefreshOverlayChrome() end end,
+        type = "dropdown",
+        text = "施法条位置",
+        tooltip = "跟随 EUI 或解锁拖位，也可直接贴合在双翼上方或下方。",
+        values = {
+            host  = "跟随宿主 / 自由拖位",
+            above = "贴合双翼上方",
+            below = "贴合双翼下方",
+        },
+        order = { "host", "above", "below" },
+        getValue = function() return db.anchorMode or "host" end,
+        setValue = function(v) db.anchorMode = v; if mod._active then RefreshOverlayChrome() end end,
     })
     y = y - h
 
     _, h = W:DualRow(parent, y, {
         type = "toggle",
-        text = "去重施法图标",
-        tooltip = "完整横条模式下，开启中球时隐藏左侧重复技能图标。",
-        disabled = function() return db.compactWithOrb == true end,
-        getValue = function() return db.hideIconWhenOrb ~= false end,
-        setValue = function(v) db.hideIconWhenOrb = v == true; if mod._active then RefreshOverlayChrome() end end,
+        text = "左侧技能图标",
+        tooltip = "在施法条左侧显示当前法术的圆角技能图标。",
+        getValue = function() return db.showLeftIcon ~= false end,
+        setValue = function(v) db.showLeftIcon = v == true; if mod._active then RefreshOverlayChrome() end end,
     }, {
         type = "toggle",
         text = "打断高亮边框",

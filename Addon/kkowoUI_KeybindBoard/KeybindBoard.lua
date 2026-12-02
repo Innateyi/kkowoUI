@@ -673,6 +673,9 @@ local function BuildBoard()
     f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
     f:HookScript("OnHide", function(self) self:StopMovingOrSizing() end)
     F.Theme.RegisterEscapeClose(f)
+    if F.Motion and F.Motion.AttachPanelFade then
+        F.Motion.AttachPanelFade(f, { dy = -4, duration = 0.15 })
+    end
 
     F.Theme.PaintPrettyCardOverlay(f, 0.322, 0.839, 0.412, 36, {
         alpha = 0.95, haloAlpha = 0.22,
@@ -685,7 +688,7 @@ local function BuildBoard()
     logo:SetTexture(ST.TEX.LOGO_FLAT)
 
     local title = f:CreateFontString(nil, "OVERLAY")
-    F.Theme.ApplyFont(title, 14, "OUTLINE", 0.96, 0.98, 0.99, 1)
+    F.Theme.ApplyFont(title, 14, "", 0.96, 0.98, 0.99, 1)
     title:SetPoint("LEFT", logo, "RIGHT", 7, 0)
     title:SetText("kkowoUI 可视化键位图  |cff9aa3b2（拖放技能/宏至按键 · 右键解绑 · ESC 关闭）|r")
 
@@ -693,16 +696,22 @@ local function BuildBoard()
     closeBtn:SetSize(24, 24)
     closeBtn:SetFrameLevel(f:GetFrameLevel() + 10)
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -8)
-    local closeHl = closeBtn:CreateTexture(nil, "HIGHLIGHT")
-    closeHl:SetAllPoints()
-    closeHl:SetColorTexture(1, 1, 1, 0.14)
-    ST.MaskTexture(closeBtn, closeHl, 5)
+    if F.Motion and F.Motion.AttachButtonHover then
+        local d = F.Theme.COLORS.danger
+        F.Motion.AttachButtonHover(closeBtn, { radius = 5, r = d[1], g = d[2], b = d[3], peakAlpha = 0.22 })
+    end
     local closeIcon = closeBtn:CreateTexture(nil, "ARTWORK")
     closeIcon:SetSize(12, 12)
     closeIcon:SetPoint("CENTER")
     closeIcon:SetTexture(F.MEDIA .. "Icons\\Close.tga")
     closeIcon:SetVertexColor(0.86, 0.90, 0.94, 0.95)
-    closeBtn:SetScript("OnClick", function() f:Hide() end)
+    closeBtn:SetScript("OnClick", function()
+        if F.Motion and F.Motion.HidePanelSmooth then
+            F.Motion.HidePanelSmooth(f)
+        else
+            f:Hide()
+        end
+    end)
 
     -- 修饰键页签（左上）与键盘尺寸页签（右上，始终右对齐，切换全尺寸不飘移）
     local function MakeTab(anchorPoint, x, y, w, h, text)
@@ -755,7 +764,7 @@ local function BuildBoard()
     cbBg:SetAllPoints()
     cbBg:SetColorTexture(0.75, 0.14, 0.18, 0.88)
     local cbFS = combatBanner:CreateFontString(nil, "OVERLAY")
-    F.Theme.ApplyFont(cbFS, 11, "OUTLINE", 1, 0.95, 0.95, 1)
+    F.Theme.ApplyFont(cbFS, 11, "", 1, 0.95, 0.95, 1)
     cbFS:SetPoint("CENTER")
     cbFS:SetText("战斗中已锁定键位编辑（防止界面污染），脱战后自动恢复")
     combatBanner:Hide()

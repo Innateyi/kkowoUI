@@ -274,28 +274,61 @@ end
 
 local function EnsureSlot(i)
     if slots[i] then return slots[i] end
+    local ST = F.StyleTokens
+    local M = F.Motion
     local btn = CreateFrame("Frame", nil, barFrame)
     btn:SetSize(34, 34)
-    F.Theme.StylePanel(btn, 0.88, 0.8)
+    local rad = 6
+
+    local bg = btn:CreateTexture(nil, "BACKGROUND", nil, -6)
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.04, 0.045, 0.062, 0.90)
+    btn._bg = bg
+
     local tex = btn:CreateTexture(nil, "ARTWORK")
     tex:SetPoint("TOPLEFT", 2, -2)
     tex:SetPoint("BOTTOMRIGHT", -2, 2)
     tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     btn._tex = tex
 
-    -- 暖琥珀提示边
-    local edge = btn:CreateTexture(nil, "OVERLAY")
+    -- 暖琥珀轻脉冲提示边（脱战柔和呼吸，进战或解锁立即静默）
+    local edge = btn:CreateTexture(nil, "OVERLAY", nil, 3)
     edge:SetAllPoints()
-    edge:SetColorTexture(0.94, 0.75, 0.34, 0.16)
+    edge:SetColorTexture(0.94, 0.75, 0.34, 0.22)
+    edge:SetBlendMode("ADD")
     btn._edge = edge
 
+    if ST then
+        ST.SetHostIconMode(btn, true)
+        ST.MaskTexture(btn, bg, rad)
+        ST.MaskIcon(btn, tex, rad, { keepIfLoaded = true })
+        ST.MaskTexture(btn, edge, rad)
+        ST.ApplyRoundedBorder(btn, rad, 0.94, 0.75, 0.34, 0.92, 5)
+    else
+        F.Theme.StylePanel(btn, 0.88, 0.8)
+    end
+
+    if M and M.EnsurePulseAlpha then
+        local ag = M.EnsurePulseAlpha(edge, 0.06, 0.24, 1.8)
+        btn._pulseAG = ag
+        if M.RegisterLoopAnim then
+            M.RegisterLoopAnim(ag, function()
+                return mod._active == true and btn:IsVisible() and not M.IsUnlockQuiet()
+                    and not (_G.InCombatLockdown and _G.InCombatLockdown())
+                    and ST and ST.GetFXIntensity and ST.GetFXIntensity() ~= "off"
+            end)
+        end
+    end
+
     local lbl = btn:CreateFontString(nil, "OVERLAY")
-    if F.StyleTokens and F.StyleTokens.ApplyText then
-        F.StyleTokens.ApplyText(lbl, 10, 0.98, 0.86, 0.52, 1)
+    if ST and ST.ApplyText then
+        ST.ApplyText(lbl, 10, 0.98, 0.86, 0.52, 1)
     else
         F.Theme.ApplyFont(lbl, 10, "", 0.98, 0.86, 0.52, 1)
     end
-    lbl:SetPoint("TOP", btn, "BOTTOM", 0, -2)
+    lbl:SetPoint("TOP", btn, "BOTTOM", 0, -4)
+    lbl:SetJustifyH("CENTER")
+    lbl:SetWordWrap(false)
     btn._lbl = lbl
 
     slots[i] = btn
@@ -305,10 +338,13 @@ end
 local function EnsureBar()
     if barFrame then return barFrame end
     local f = CreateFrame("Frame", MOVER_KEY, _G.UIParent)
-    f:SetSize(120, 48)
+    f:SetSize(120, 52)
     f:SetFrameStrata("MEDIUM")
     f:EnableMouse(false)
     f:Hide()
+    if F.Motion and F.Motion.AttachPanelFade then
+        F.Motion.AttachPanelFade(f, { dy = -3, duration = 0.16 })
+    end
     barFrame = f
     if F.Mover and F.Mover.Register then
         F.Mover.Register({
@@ -331,19 +367,29 @@ end
 local function RenderMissing(list)
     local f = EnsureBar()
     local db = mod:GetDB()
+    local ST = F.StyleTokens
+    local M = F.Motion
     local sz = math_floor(F.PlainNumber(db.iconSize, 34) or 34)
     if sz < 24 then sz = 24 elseif sz > 48 then sz = 48 end
 
     local n = #list
     if n == 0 then
+        for i = 1, #slots do
+            if slots[i]._pulseAG and slots[i]._pulseAG:IsPlaying() then slots[i]._pulseAG:Stop() end
+        end
         f:Hide()
         return
     end
     if n > MAX_SLOTS then n = MAX_SLOTS end
     local totalW = n * sz + (n - 1) * ICON_GAP
-    f:SetSize(totalW, sz + 14)
+    f:SetSize(totalW, sz + 18)
+
+    local wantPulse = not (M and M.IsUnlockQuiet and M.IsUnlockQuiet())
+        and not (_G.InCombatLockdown and _G.InCombatLockdown())
+        and (not ST or not ST.GetFXIntensity or ST.GetFXIntensity() ~= "off")
 
     for i = 1, #slots do
+        if slots[i]._pulseAG and slots[i]._pulseAG:IsPlaying() then slots[i]._pulseAG:Stop() end
         slots[i]:Hide()
     end
     for i = 1, n do
@@ -355,6 +401,13 @@ local function RenderMissing(list)
         slot._tex:SetTexture(item.icon or 134400)
         slot._lbl:SetText(item.label or "缺增益")
         slot:Show()
+        if slot._pulseAG then
+            if wantPulse then
+                slot._pulseAG:Play()
+            else
+                slot._edge:SetAlpha(0.14)
+            end
+        end
     end
     f:Show()
 end

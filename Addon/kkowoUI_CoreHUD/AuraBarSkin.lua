@@ -51,17 +51,16 @@ local function SetSquareBorder(ov, show, r, g, b, a)
     if show and not ov.sqEdges then
         local edges = {}
         local specs = {
-            { "TOPLEFT", "TOPRIGHT", nil, 1 },
-            { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 1 },
-            { "TOPLEFT", "BOTTOMLEFT", 1, nil },
-            { "TOPRIGHT", "BOTTOMRIGHT", 1, nil },
+            { "TOPLEFT", "TOPRIGHT", false },
+            { "BOTTOMLEFT", "BOTTOMRIGHT", false },
+            { "TOPLEFT", "BOTTOMLEFT", true },
+            { "TOPRIGHT", "BOTTOMRIGHT", true },
         }
         for i, sp in ipairs(specs) do
             local ln = ov.wrap:CreateTexture(nil, "OVERLAY", nil, 4)
             ln:SetPoint(sp[1], ov.wrap, sp[1])
             ln:SetPoint(sp[2], ov.wrap, sp[2])
-            if sp[3] then ln:SetWidth(sp[3]) end
-            if sp[4] then ln:SetHeight(sp[4]) end
+            ST.Hairline(ln, sp[3])
             edges[i] = ln
         end
         ov.sqEdges = edges

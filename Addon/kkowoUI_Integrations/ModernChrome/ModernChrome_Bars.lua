@@ -150,7 +150,7 @@ local function EnsureFlatOverlay(host, rowChild)
         sb:SetValue(0)
 
         local sheen = sb:CreateTexture(nil, "OVERLAY")
-        sheen:SetHeight(1)
+        if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(sheen, false) else sheen:SetHeight(1) end
         sheen:SetPoint("TOPLEFT", sb, "TOPLEFT", 0, 0)
         sheen:SetPoint("TOPRIGHT", sb, "TOPRIGHT", 0, 0)
         sheen:SetColorTexture(1, 1, 1, 0.14)
@@ -206,8 +206,16 @@ local function SetFlatBar(host, val, maxVal, text, r, g, b, rightText, rowChild)
     local ST = F.StyleTokens
     local barTex = (ST and ST.GetBarFillTexture) and ST.GetBarFillTexture(false) or F.Theme.FLAT_TEX
     f.bar:SetStatusBarTexture(barTex)
-    f.bar:SetMinMaxValues(0, maxVal > 0 and maxVal or 1)
-    f.bar:SetValue(maxVal > 0 and math_min(val, maxVal) or 1)
+    local M = F.Motion
+    local hi = maxVal > 0 and maxVal or 1
+    local targetVal = maxVal > 0 and math_min(val, maxVal) or 1
+    if M and M.SetBarMinMax and M.SetBarValue then
+        local changed = M.SetBarMinMax(f.bar, 0, hi)
+        M.SetBarValue(f.bar, targetVal, { fxKey = "fx_xpSmooth", maxChanged = changed })
+    else
+        f.bar:SetMinMaxValues(0, hi)
+        f.bar:SetValue(targetVal)
+    end
     local ft = f.bar.GetStatusBarTexture and f.bar:GetStatusBarTexture() or nil
     if ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_barTexture") and ft and ST.ApplySoftFlatGradient then
         f.bar:SetStatusBarColor(1, 1, 1, 1)

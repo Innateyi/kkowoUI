@@ -122,6 +122,8 @@ ST.COLORS = {
     info        = { 0.440, 0.900, 0.920, 1.00 },
     positive    = { 0.360, 0.920, 0.560, 1.00 },
     hostile     = { 1.000, 0.300, 0.300, 1.00 },
+    rested      = { 0.460, 0.780, 1.000, 1.00 },
+    bossGold    = { 0.900, 0.740, 0.360, 1.00 },
     -- 全 UI 共用的「清透玻璃」底色：比全透明略深，能看清文字又不挡场景
     glass       = { 0.040, 0.046, 0.062, 0.24 },
 }
@@ -261,6 +263,9 @@ ST.FX_DEFAULTS = {
     fx_plateOutline = true,
     fx_barTexture   = true,
     fx_barFlow      = true,
+    fx_panelFade    = true,
+    fx_buttonHover  = true,
+    fx_procFeedback = true,
 }
 
 ST.FX_ITEMS = {
@@ -279,6 +284,9 @@ ST.FX_ITEMS = {
     { key = "fx_plateOutline", label = "目标板描边",   tip = "切目标时为当前目标姓名板顺滑画出细边框。" },
     { key = "fx_barTexture",   label = "条体立体感",   tip = "血蓝条使用立体明暗材质与边缘光晕（需重启游戏）。" },
     { key = "fx_barFlow",      label = "条内流光",     tip = "血蓝、目标、施法等进度条内持续流动光纹。" },
+    { key = "fx_panelFade",    label = "面板淡入",     tip = "打开或关闭工具面板与弹窗时平滑淡入淡出。" },
+    { key = "fx_buttonHover",  label = "按钮悬停",     tip = "鼠标移入按钮与关闭键时平滑浮现微光边框。" },
+    { key = "fx_procFeedback", label = "触发脉冲",     tip = "武器与技能特效触发或刷新时播放轻柔高亮反馈。" },
 }
 
 local SMOOTH_GATED_KEYS = {

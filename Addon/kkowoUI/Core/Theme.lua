@@ -146,48 +146,176 @@ function Theme.ApplyFont(fs, size, outline, r, g, b, a)
     end
 end
 
--- 为框体建立 1px 现代暗色底板与细腻边框（纯纹理，不改暴雪 NineSlice）
+-- 统一物理 1px 细线封装（2K / 非整数 UI 缩放下绝不发虚）
+local function ApplyHairline(tex, vertical)
+    if not tex then return end
+    local ST = F.StyleTokens
+    if ST and ST.Hairline then
+        ST.Hairline(tex, vertical)
+        return
+    end
+    if vertical then tex:SetWidth(1) else tex:SetHeight(1) end
+    if tex.SetSnapToPixelGrid then
+        pcall(tex.SetSnapToPixelGrid, tex, false)
+        if tex.SetTexelSnappingBias then pcall(tex.SetTexelSnappingBias, tex, 0) end
+    end
+end
+
+local roundedPanelMeta = setmetatable({}, { __mode = "k" })
+
+-- 为框体建立物理 1px 现代暗色底板与细腻边框（纯纹理，不改暴雪 NineSlice）
 function Theme.StylePanel(frame, alpha, borderAlpha)
     if not frame then
         return
     end
     local r, g, b, pa = Theme.GetPanelColor()
+    local a = (alpha ~= nil) and alpha or pa or 0.86
     local bg = frame._fuiBg
     if not bg then
         bg = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
         bg:SetAllPoints()
         frame._fuiBg = bg
     end
-    bg:SetColorTexture(r, g, b, alpha or pa or 0.86)
+    if a > 0.01 and _G.CreateColor and bg.SetGradient then
+        local cBot = _G.CreateColor(r * 0.72, g * 0.72, b * 0.76, math_min(0.96, a + 0.03))
+        local cTop = _G.CreateColor(r * 1.18, g * 1.18, b * 1.24, a)
+        bg:SetColorTexture(1, 1, 1, 1)
+        if not pcall(bg.SetGradient, bg, "VERTICAL", cBot, cTop) then
+            bg:SetColorTexture(r, g, b, a)
+        end
+    else
+        bg:SetColorTexture(r, g, b, a)
+    end
+
+    if a > 0.05 then
+        local spec = frame._fuiTopSpec
+        if not spec then
+            spec = frame:CreateTexture(nil, "BORDER", nil, 1)
+            spec:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
+            spec:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
+            frame._fuiTopSpec = spec
+        end
+        ApplyHairline(spec, false)
+        spec:SetColorTexture(1, 1, 1, 0.09)
+        spec:Show()
+    elseif frame._fuiTopSpec then
+        frame._fuiTopSpec:Hide()
+    end
 
     local borders = frame._fuiBorders
     if not borders then
         borders = {}
         local edges = {
-            { "TOPLEFT",     "TOPRIGHT",    0,  1, nil, 1 },
-            { "BOTTOMLEFT",  "BOTTOMRIGHT", 0, -1, nil, 1 },
-            { "TOPLEFT",     "BOTTOMLEFT", -1,  0, 1, nil },
-            { "TOPRIGHT",    "BOTTOMRIGHT", 1,  0, 1, nil },
+            { "TOPLEFT",     "TOPRIGHT",    0,  1, false },
+            { "BOTTOMLEFT",  "BOTTOMRIGHT", 0, -1, false },
+            { "TOPLEFT",     "BOTTOMLEFT", -1,  0, true  },
+            { "TOPRIGHT",    "BOTTOMRIGHT", 1,  0, true  },
         }
         for i, e in ipairs(edges) do
             local line = frame:CreateTexture(nil, "BORDER")
             line:SetPoint(e[1], frame, e[1], e[3], e[4])
             line:SetPoint(e[2], frame, e[2], e[3], e[4])
-            if e[5] then line:SetWidth(e[5]) end
-            if e[6] then line:SetHeight(e[6]) end
+            ApplyHairline(line, e[5])
             borders[i] = line
         end
         frame._fuiBorders = borders
+    else
+        ApplyHairline(borders[1], false)
+        ApplyHairline(borders[2], false)
+        ApplyHairline(borders[3], true)
+        ApplyHairline(borders[4], true)
     end
     local bc = Theme.COLORS.border
     local ba = borderAlpha or bc[4]
     for _, line in ipairs(borders) do
         line:SetColorTexture(bc[1], bc[2], bc[3], ba)
+        line:Show()
+    end
+end
+
+-- 统一现代圆角暗玻璃面板（全仓库工具窗口/弹层统一视觉规范：物理 1px 圆角边 + 顶高光 + 可选淡入）
+function Theme.StyleRoundedPanel(frame, opts)
+    if not frame then return end
+    opts = opts or {}
+    local ST = F.StyleTokens
+    local M = F.Motion
+    local rad = (opts.radius ~= nil) and opts.radius or (ST and ST.GetCornerRadius and math_min(8, ST.GetCornerRadius(7)) or 7)
+    local alpha = opts.alpha or 0.92
+    local borderAlpha = opts.borderAlpha or 0.88
+    local ar, ag, ab = Theme.GetAccent()
+
+    local bg = frame._fuiBg
+    if not bg then
+        bg = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
+        bg:SetAllPoints()
+        frame._fuiBg = bg
+    end
+    bg:SetColorTexture(1, 1, 1, 1)
+    if _G.CreateColor and bg.SetGradient then
+        local cBot = _G.CreateColor(0.032 + ar * 0.018, 0.036 + ag * 0.018, 0.050 + ab * 0.020, math_min(0.97, alpha + 0.03))
+        local cTop = _G.CreateColor(0.072 + ar * 0.028, 0.078 + ag * 0.028, 0.104 + ab * 0.032, alpha)
+        if not pcall(bg.SetGradient, bg, "VERTICAL", cBot, cTop) then
+            bg:SetColorTexture(0.048, 0.052, 0.068, alpha)
+        end
+    else
+        bg:SetColorTexture(0.048, 0.052, 0.068, alpha)
+    end
+
+    local spec = frame._fuiTopSpec
+    if not spec then
+        spec = frame:CreateTexture(nil, "BORDER", nil, 1)
+        spec:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -1)
+        spec:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -1)
+        frame._fuiTopSpec = spec
+    end
+    ApplyHairline(spec, false)
+    spec:SetColorTexture(1, 1, 1, opts.topSpecAlpha or 0.11)
+    spec:Show()
+
+    if ST and rad > 0 then
+        if frame._fuiBorders then
+            for _, ln in ipairs(frame._fuiBorders) do ln:Hide() end
+        end
+        ST.MaskTexture(frame, bg, rad)
+        ST.MaskTexture(frame, spec, rad)
+        local br, bgg, bb
+        if opts.accentBorder then
+            br, bgg, bb = ar * 0.78 + 0.10, ag * 0.78 + 0.10, ab * 0.78 + 0.10
+        else
+            br, bgg, bb = 0.18 + ar * 0.18, 0.20 + ag * 0.18, 0.26 + ab * 0.18
+        end
+        ST.ApplyRoundedBorder(frame, rad, br, bgg, bb, borderAlpha, opts.borderLevel or 5)
+        roundedPanelMeta[frame] = {
+            radius = rad,
+            borderAlpha = borderAlpha,
+            borderLevel = opts.borderLevel or 5,
+            accentBorder = opts.accentBorder == true,
+        }
+    else
+        Theme.StylePanel(frame, alpha, borderAlpha)
+        roundedPanelMeta[frame] = nil
+    end
+
+    if opts.fade ~= false and M and M.AttachPanelFade then
+        M.AttachPanelFade(frame, { dy = opts.fadeDy or -4, duration = opts.fadeDuration or 0.15 })
     end
 end
 
 function Theme.SetBorderAccent(frame, useAccent)
-    local borders = frame and frame._fuiBorders
+    if not frame then return end
+    local rm = roundedPanelMeta[frame]
+    local ST = F.StyleTokens
+    if rm and ST and rm.radius > 0 then
+        rm.accentBorder = useAccent == true
+        local ar, ag, ab = Theme.GetAccent()
+        if useAccent then
+            ST.ApplyRoundedBorder(frame, rm.radius, ar, ag, ab, 0.92, rm.borderLevel)
+        else
+            ST.ApplyRoundedBorder(frame, rm.radius, 0.18 + ar * 0.18, 0.20 + ag * 0.18, 0.26 + ab * 0.18, rm.borderAlpha, rm.borderLevel)
+        end
+        return
+    end
+    local borders = frame._fuiBorders
     if not borders then
         return
     end
@@ -204,19 +332,61 @@ function Theme.SetBorderAccent(frame, useAccent)
     end
 end
 
-function Theme.StyleButton(btn, fontSize)
+function Theme.StyleButton(btn, fontSize, opts)
     if not btn then
         return
     end
-    Theme.StylePanel(btn, 0.82, 0.7)
-    local hl = btn._fuiHover
-    if not hl then
-        hl = btn:CreateTexture(nil, "HIGHLIGHT")
-        hl:SetAllPoints()
-        btn._fuiHover = hl
+    opts = opts or {}
+    local ST = F.StyleTokens
+    local M = F.Motion
+    local rad = (opts.square == true) and 0 or (opts.radius or 5)
+    local ar, ag, ab = Theme.GetAccent()
+
+    if ST and rad > 0 then
+        Theme.StyleRoundedPanel(btn, {
+            radius = rad,
+            alpha = opts.alpha or 0.86,
+            borderAlpha = opts.borderAlpha or 0.78,
+            borderLevel = 4,
+            topSpecAlpha = 0.10,
+            fade = false,
+        })
+        if btn._fuiHover then btn._fuiHover:Hide() end
+    else
+        Theme.StylePanel(btn, opts.alpha or 0.84, opts.borderAlpha or 0.72)
+        local hl = btn._fuiHover
+        if not hl then
+            hl = btn:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints()
+            btn._fuiHover = hl
+        end
+        hl:SetColorTexture(ar, ag, ab, 0.16)
+        hl:Show()
     end
-    local r, g, b = Theme.GetAccent()
-    hl:SetColorTexture(r, g, b, 0.16)
+
+    if M and M.AttachButtonHover then
+        M.AttachButtonHover(btn, {
+            radius = rad,
+            r = opts.hoverR or ar,
+            g = opts.hoverG or ag,
+            b = opts.hoverB or ab,
+            peakAlpha = opts.hoverAlpha or 0.18,
+            onHover = function(hovered)
+                if ST and rad > 0 then
+                    local cr, cg, cb = opts.hoverR or ar, opts.hoverG or ag, opts.hoverB or ab
+                    if hovered then
+                        ST.ApplyRoundedBorder(btn, rad, cr, cg, cb, 0.94, 4)
+                    else
+                        local tr, tg, tb = Theme.GetAccent()
+                        ST.ApplyRoundedBorder(btn, rad, 0.18 + tr * 0.18, 0.20 + tg * 0.18, 0.26 + tb * 0.18, opts.borderAlpha or 0.78, 4)
+                    end
+                elseif btn._fuiBorders then
+                    Theme.SetBorderAccent(btn, hovered)
+                end
+            end,
+        })
+    end
+
     local fs = btn.GetFontString and btn:GetFontString()
     if not fs and btn.CreateFontString and btn.SetFontString then
         fs = btn:CreateFontString(nil, "OVERLAY")
@@ -230,6 +400,31 @@ function Theme.StyleButton(btn, fontSize)
     end
     if btn.SetPushedTextOffset then
         pcall(btn.SetPushedTextOffset, btn, 0, -1)
+    end
+end
+
+-- 统一现代圆角关闭按钮（暗玻璃底 + 物理 1px 细边 + 柔和珊瑚红悬停高亮）
+function Theme.StyleCloseButton(btn, size, opts)
+    if not btn then return end
+    opts = opts or {}
+    local sz = size or 22
+    if btn.SetSize then btn:SetSize(sz, sz) end
+    local d = Theme.COLORS.danger
+    Theme.StyleButton(btn, opts.fontSize or 12, {
+        radius = opts.radius or 5,
+        alpha = opts.alpha or 0.84,
+        borderAlpha = 0.75,
+        hoverR = d[1],
+        hoverG = d[2],
+        hoverB = d[3],
+        hoverAlpha = 0.24,
+    })
+    if btn.SetText and opts.keepText ~= true then
+        btn:SetText("×")
+    end
+    local fs = btn.GetFontString and btn:GetFontString()
+    if fs then
+        Theme.ApplyFont(fs, opts.fontSize or 13, "", 0.88, 0.90, 0.94, 1)
     end
 end
 
@@ -312,9 +507,39 @@ local function PaintGlassParts(g, hovered, active)
             g.aura:SetColorTexture(ar, ag, ab, auraA * 0.65)
         end
         g.aura:Show()
+        local ST = F.StyleTokens
+        local M = F.Motion
+        local wantSmooth = g._hasPainted and ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_buttonHover")
+            and not (M and M.IsUnlockQuiet and M.IsUnlockQuiet())
+            and (g._lastHot ~= isHot)
+        if wantSmooth and g.aura.CreateAnimationGroup then
+            local ag = g.auraAG
+            if not ag then
+                ag = g.aura:CreateAnimationGroup()
+                local al = ag:CreateAnimation("Alpha")
+                al:SetOrder(1)
+                ag._al = al
+                ag:SetScript("OnFinished", function() g.aura:SetAlpha(1) end)
+                ag:SetScript("OnStop", function() g.aura:SetAlpha(1) end)
+                g.auraAG = ag
+            end
+            ag:Stop()
+            ag._al:SetFromAlpha(isHot and 0.35 or 1.0)
+            ag._al:SetToAlpha(1.0)
+            ag._al:SetDuration(isHot and 0.11 or 0.14)
+            ag._al:SetSmoothing(isHot and "OUT" or "IN")
+            g.aura:SetAlpha(1)
+            ag:Play()
+        else
+            if g.auraAG and g.auraAG:IsPlaying() then g.auraAG:Stop() end
+            g.aura:SetAlpha(1)
+        end
     else
+        if g.auraAG and g.auraAG:IsPlaying() then g.auraAG:Stop() end
         g.aura:Hide()
     end
+    g._hasPainted = true
+    g._lastHot = isHot
 
     g.topSpec:SetColorTexture(1, 1, 1, isHot and 0.20 or 0.12)
 
@@ -358,23 +583,22 @@ function Theme.StyleGlassSurface(frame, opts)
         aura:SetColorTexture(1, 1, 1, 1)
 
         local topSpec = frame:CreateTexture(nil, "BORDER", nil, 1)
-        topSpec:SetHeight(1)
+        ApplyHairline(topSpec, false)
         topSpec:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
         topSpec:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
 
         local borders = {}
         local specs = {
-            { "TOPLEFT",     "TOPRIGHT",    nil, 1 },
-            { "BOTTOMLEFT",  "BOTTOMRIGHT", nil, 1 },
-            { "TOPLEFT",     "BOTTOMLEFT",  1, nil },
-            { "TOPRIGHT",    "BOTTOMRIGHT", 1, nil },
+            { "TOPLEFT",     "TOPRIGHT",    false },
+            { "BOTTOMLEFT",  "BOTTOMRIGHT", false },
+            { "TOPLEFT",     "BOTTOMLEFT",  true  },
+            { "TOPRIGHT",    "BOTTOMRIGHT", true  },
         }
         for i, sp in ipairs(specs) do
             local ln = frame:CreateTexture(nil, "OVERLAY", nil, 1)
             ln:SetPoint(sp[1], frame, sp[1])
             ln:SetPoint(sp[2], frame, sp[2])
-            if sp[3] then ln:SetWidth(sp[3]) end
-            if sp[4] then ln:SetHeight(sp[4]) end
+            ApplyHairline(ln, sp[3])
             borders[i] = ln
         end
 
@@ -573,7 +797,7 @@ function Theme.StyleLuminousCard(frame, opts)
         topRim:SetColorTexture(1, 1, 1, 1)
 
         local botRim = frame:CreateTexture(nil, "ARTWORK", nil, 2)
-        botRim:SetHeight(1)
+        ApplyHairline(botRim, false)
         botRim:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 2, 1)
         botRim:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 1)
         botRim:SetBlendMode("ADD")
@@ -661,7 +885,7 @@ function Theme.ApplyFrostedGlass(frame, opts)
         p.sheen = frame:CreateTexture(nil, "BACKGROUND", nil, 4)
         p.sheen:SetColorTexture(1, 1, 1, 1)
         p.topLine = frame:CreateTexture(nil, "BORDER", nil, 6)
-        p.topLine:SetHeight(1)
+        ApplyHairline(p.topLine, false)
         frostParts[frame] = p
     end
 
@@ -1035,21 +1259,26 @@ function Theme.EnsurePrettyCardOverlay(host, opts)
         makeShade("HORIZONTAL", "TOPRIGHT", "BOTTOMRIGHT", 0, 0.35, 8, nil)
     end
 
-    -- 5) 直角 2px 顶亮边 + 1px 三边描边（严格复刻 PrettyTooltip 平铺边框）
+    -- 5) 直角 2px 顶亮边 + 物理 1px 三边描边（严格复刻 PrettyTooltip 平铺边框）
     local edges = {}
     local specs = {
-        { "TOPLEFT", "TOPRIGHT", nil, 2 },
-        { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 1 },
-        { "TOPLEFT", "BOTTOMLEFT", 1, nil },
-        { "TOPRIGHT", "BOTTOMRIGHT", 1, nil },
+        { "TOPLEFT", "TOPRIGHT", nil, 2, false },
+        { "BOTTOMLEFT", "BOTTOMRIGHT", nil, nil, false },
+        { "TOPLEFT", "BOTTOMLEFT", nil, nil, true },
+        { "TOPRIGHT", "BOTTOMRIGHT", nil, nil, true },
     }
     for i, sp in ipairs(specs) do
         local ln = ov:CreateTexture(nil, "OVERLAY", nil, 1)
         ln:SetTexture(Theme.FLAT_TEX)
         ln:SetPoint(sp[1], ov, sp[1])
         ln:SetPoint(sp[2], ov, sp[2])
-        if sp[3] then ln:SetWidth(sp[3]) end
-        if sp[4] then ln:SetHeight(sp[4]) end
+        if sp[3] then
+            ln:SetWidth(sp[3])
+        elseif sp[4] then
+            ln:SetHeight(sp[4])
+        else
+            ApplyHairline(ln, sp[5])
+        end
         edges[i] = ln
     end
     ov._edges = edges

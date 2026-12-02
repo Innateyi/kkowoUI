@@ -143,23 +143,10 @@ function TH.Reset(silent)
     local ch = F._CoreHUD
     if ch then
         ch._kkTestForcePreview = nil
-        local orb = ch.coreFrame and ch.coreFrame._orb
-        if orb then
-            orb._stateKey = nil
-            if orb._shakeAG and orb._shakeAG.Stop then pcall(orb._shakeAG.Stop, orb._shakeAG) end
-            if orb._flash then
-                if F.Theme and F.Theme.StopFade then F.Theme.StopFade(orb._flash, 0) end
-                pcall(orb._flash.Hide, orb._flash)
-            end
-            if orb._burstRing then pcall(orb._burstRing.Hide, orb._burstRing) end
-            if orb._spinAG and orb._spinAG.Stop then pcall(orb._spinAG.Stop, orb._spinAG) end
-            if orb._spinArc then pcall(orb._spinArc.Hide, orb._spinArc) end
-            if orb._spinAG2 and orb._spinAG2.Stop then pcall(orb._spinAG2.Stop, orb._spinAG2) end
-            if orb._spinArc2 then pcall(orb._spinArc2.Hide, orb._spinArc2) end
-            if orb._haloAG and orb._haloAG.Stop then pcall(orb._haloAG.Stop, orb._haloAG) end
-            if orb._restRingAG and orb._restRingAG.Stop then pcall(orb._restRingAG.Stop, orb._restRingAG) end
-        end
         if ch.coreFrame then
+            if ch.coreFrame._prism and ch.coreFrame._prism._glowAG then
+                pcall(ch.coreFrame._prism._glowAG.Stop, ch.coreFrame._prism._glowAG)
+            end
             if ch.coreFrame._hpWing then
                 if ch.coreFrame._hpWing._otGlowAG then pcall(ch.coreFrame._hpWing._otGlowAG.Stop, ch.coreFrame._hpWing._otGlowAG) end
                 if ch.coreFrame._hpWing._otGlow then pcall(ch.coreFrame._hpWing._otGlow.Hide, ch.coreFrame._hpWing._otGlow) end
@@ -169,12 +156,10 @@ function TH.Reset(silent)
                 if ch.coreFrame._ppWing._lowManaGlow then pcall(ch.coreFrame._ppWing._lowManaGlow.Hide, ch.coreFrame._ppWing._lowManaGlow) end
             end
         end
-        if ch.SetOrbTimerArc then pcall(ch.SetOrbTimerArc, nil, nil) end
         if ch.UpdateTopTargetHUD then pcall(ch.UpdateTopTargetHUD, true, false) end
         if ch.UpdateTargetOfTarget then pcall(ch.UpdateTargetOfTarget) end
         if ch.UpdatePetHUD then pcall(ch.UpdatePetHUD, true) end
-        if ch.RefreshOrbVisual then pcall(ch.RefreshOrbVisual) end
-        if ch.UpdateRestedIndicator then pcall(ch.UpdateRestedIndicator, true) end
+        if ch.UpdatePrismState then pcall(ch.UpdatePrismState, false, true) end
         if ch.UpdateThreatAndManaGlow then pcall(ch.UpdateThreatAndManaGlow) end
         if ch.SyncRangeFadeTicker then pcall(ch.SyncRangeFadeTicker) end
     end
@@ -367,7 +352,7 @@ local function RunSceneCity()
         resting = okR and (not F.IsSecret(r)) and r == true
     end
     local ch = F._CoreHUD
-    local orbRestReady = ch and ch.coreFrame and ch.coreFrame._orb and ch.coreFrame._orb._restRing ~= nil or false
+    local orbRestReady = ch and ch.coreFrame and ch.coreFrame._prism ~= nil or false
     local xpReady = _G.kkowoUI_XPBar ~= nil
     local np = F.Modules and F.Modules.Get and F.Modules.Get("nameplateSmart")
     local npMode = np and np.GetDB and np:GetDB().friendlyMode or "auto"
@@ -710,43 +695,24 @@ function TH.RunEdge()
 end
 
 ----------------------------------------------------------------------
---  /kktest orb：演示双翼施法星环（延迟安全弧/打断抖动）、休息星光 Zzz、OT/低蓝与宠物警示
+--  /kktest orb：演示棱镜双翼边框色温、中央状态光棱、OT 与低蓝警示
 ----------------------------------------------------------------------
 function TH.RunOrb()
     if InCombatLockdown and InCombatLockdown() then
-        F.Print("|cffe0a24b[/kktest orb]|r 战斗中无法运行中球演示，脱战后再试。")
+        F.Print("|cffe0a24b[/kktest orb]|r 战斗中无法运行状态演示，脱战后再试。")
         return false
     end
     TH.Reset(true)
     state.activeMode = "orb"
     local ch = F._CoreHUD
     local tested = {}
-    if ch and ch.coreFrame and ch.coreFrame._orb then
-        local orb = ch.coreFrame._orb
+    if ch and ch.coreFrame and ch.coreFrame._prism then
         if ch.coreFrame.Show then pcall(ch.coreFrame.Show, ch.coreFrame) end
         if ch.coreFrame.SetAlpha then pcall(ch.coreFrame.SetAlpha, ch.coreFrame, 1) end
-        -- 1) 演示 2.5s 火焰施法光环 + 0.25s 珊瑚红延迟安全弧
-        if ch.SetOrbTimerArc then
-            pcall(ch.SetOrbTimerArc, GetTime(), 2.5, 1.00, 0.43, 0.11, {
-                isCast = true,
-                isChannel = false,
-                latency = 0.25,
-                spellID = 133,
-            })
-            tested[#tested + 1] = "施法星环+延迟弧"
+        if ch.UpdatePrismState then
+            pcall(ch.UpdatePrismState, true, true)
+            tested[#tested + 1] = "中央状态光棱+边框色温"
         end
-        -- 2) 演示休息星光外环 + Zzz 徽章（仅静态预览，不留无限闪烁）
-        if orb._restRing and orb._restRing.Show then
-            if orb._restRingAG and orb._restRingAG.Stop then pcall(orb._restRingAG.Stop, orb._restRingAG) end
-            if F.Theme and F.Theme.StopFade then F.Theme.StopFade(orb._restRing, 0.42) else pcall(orb._restRing.SetAlpha, orb._restRing, 0.42) end
-            pcall(orb._restRing.Show, orb._restRing)
-            if orb._restBadge and orb._restBadge.Show then
-                if F.Theme and F.Theme.StopFade then F.Theme.StopFade(orb._restBadge, 1) else pcall(orb._restBadge.SetAlpha, orb._restBadge, 1) end
-                pcall(orb._restBadge.Show, orb._restBadge)
-            end
-            tested[#tested + 1] = "休息星光Zzz"
-        end
-        -- 3) 演示左翼 OT 预警 + 右翼低蓝微脉冲
         if ch.coreFrame._hpWing and ch.coreFrame._hpWing._otGlow then
             pcall(ch.coreFrame._hpWing._otGlow.Show, ch.coreFrame._hpWing._otGlow)
             tested[#tested + 1] = "左翼OT警示"
@@ -755,24 +721,14 @@ function TH.RunOrb()
             pcall(ch.coreFrame._ppWing._lowManaGlow.Show, ch.coreFrame._ppWing._lowManaGlow)
             tested[#tested + 1] = "右翼低蓝脉冲"
         end
-        -- 4) 0.8s 后触发打退回弹，1.6s 后触发打断红闪+微抖并立刻清理施法弧，3.6s 自动收尾恢复正常态
-        AddTicker(0.8, function()
-            if state.activeMode ~= "orb" then return end
-            if ch.PlayOrbDelayPulse then pcall(ch.PlayOrbDelayPulse) end
-        end, 1)
-        AddTicker(1.6, function()
-            if state.activeMode ~= "orb" then return end
-            if ch.SetOrbTimerArc then pcall(ch.SetOrbTimerArc, nil, nil) end
-            if ch.PlayOrbCastFinish then pcall(ch.PlayOrbCastFinish, "interrupt") end
-        end, 1)
-        AddTicker(3.6, function()
+        AddTicker(2.4, function()
             if state.activeMode ~= "orb" then return end
             TH.Reset(true)
             F.Print("|cff5fd3a6[/kktest orb]|r 演示完成，已自动恢复正常状态。")
         end, 1)
     end
-    ShowBanner("|cff5fd3a6/kktest orb|r 双翼施法光环/休息星光/OT/低蓝演示中（3.6s 后自动恢复）")
-    F.Print("|cff5fd3a6[/kktest orb]|r 已演示：" .. table_concat(tested, " · ") .. "（0.8s 打退 → 1.6s 打断清弧 → 3.6s 自动恢复）。")
+    ShowBanner("|cff5fd3a6/kktest orb|r 棱镜双翼状态色温/OT/低蓝演示中（2.4s 后自动恢复）")
+    F.Print("|cff5fd3a6[/kktest orb]|r 已演示：" .. table_concat(tested, " · ") .. "（2.4s 自动恢复）。")
     state.lastReport = { mode = "orb", count = #tested }
     return #tested >= 1
 end

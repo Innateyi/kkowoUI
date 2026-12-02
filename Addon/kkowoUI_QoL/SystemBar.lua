@@ -1279,7 +1279,8 @@ local function CreateBar()
     end
 
     dividerTex = barFrame:CreateTexture(nil, "ARTWORK")
-    dividerTex:SetSize(1, 14)
+    dividerTex:SetHeight(14)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(dividerTex, true) else dividerTex:SetWidth(1) end
 
     -- 时钟区（支持 Shift+左键联动拖动整个系统栏）
     local function AttachBarDrag(sub)

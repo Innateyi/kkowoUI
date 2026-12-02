@@ -1422,29 +1422,27 @@ end
 
 local function EnsureMarkButton()
     if markButton then return markButton end
-    local btn = CreateFrame("Button", "kkowoUIRecMarkButton", _G.UIParent, "BackdropTemplate")
-    btn:SetSize(30, 30)
+    local btn = CreateFrame("Button", "kkowoUIRecMarkButton", _G.UIParent)
+    btn:SetSize(32, 32)
     btn:SetFrameStrata("MEDIUM")
     btn:SetClampedToScreen(true)
     btn:SetMovable(true)
     btn:RegisterForDrag("LeftButton")
-    btn:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Buttons\\WHITE8x8",
-        edgeSize = 1,
-    })
-    btn:SetBackdropColor(0.035, 0.045, 0.075, 0.92)
-    btn:SetBackdropBorderColor(0.76, 0.58, 1.00, 0.82)
+    if F.Theme and F.Theme.StyleButton then
+        F.Theme.StyleButton(btn, 10, { radius = 6, alpha = 0.90, borderAlpha = 0.86, hoverR = 0.76, hoverG = 0.58, hoverB = 1.00 })
+    end
 
     local dot = btn:CreateTexture(nil, "ARTWORK")
     dot:SetSize(7, 7)
     dot:SetPoint("CENTER", btn, "CENTER", 0, 5)
     dot:SetTexture("Interface\\Common\\Indicator-Yellow")
     dot:SetVertexColor(1.00, 0.74, 0.32, 0.96)
-    local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    local fs = btn:CreateFontString(nil, "OVERLAY")
+    if F.Theme and F.Theme.ApplyFont then
+        F.Theme.ApplyFont(fs, 10, "", 0.92, 0.94, 0.98, 0.95)
+    end
     fs:SetPoint("BOTTOM", btn, "BOTTOM", 0, 3)
     fs:SetText("记")
-    fs:SetTextColor(0.92, 0.94, 0.98, 0.95)
 
     btn:SetScript("OnClick", function()
         if REC.Mark then REC.Mark("") end

@@ -835,10 +835,12 @@ def run_all():
             assert(math.abs(barA - 0.25) < 0.02, "ChatBar 淡隐未与 EUI 聊天 1:1 锁步: " .. tostring(barA))
         ''')
 
-        # 7) CoreHUD_Wings uniform permSz == sz & buff timer inside icon bottom border (y=+2)
+        # 7) Phase 5 Prism Twin-Wings: player buffs unified to top-right (EnsureTopRightAurasRestored) & AuraBarSkin hairline
         wings_txt = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
-        assert 'local permSz = sz' in wings_txt, 'CoreHUD_Wings 常驻与限时图标尺寸未统一'
-        assert 'reg:SetPoint("BOTTOM", slot, "BOTTOM", 0, 2)' in wings_txt, 'CoreHUD 限时增益倒计时应留在图标底边内 (+2)'
+        abs_txt = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'AuraBarSkin.lua').read_text(encoding='utf-8')
+        assert 'EnsureTopRightAurasRestored' in wings_txt and 'UpdatePrismState' in wings_txt, \
+            'CoreHUD_Wings 缺少棱镜双翼状态或右上光环恢复链路'
+        assert 'ST.Hairline' in abs_txt, 'AuraBarSkin 缺少物理 1px 描边(ST.Hairline)'
 
         # 8) WaypointAutoTrack: map Shift+click priority 10000 > Polestar, Minimap pin hook, zero Scale/Translation drift, quest track sound
         wp_txt = (ADDON_BASE / 'kkowoUI_QoL' / 'WaypointAutoTrack.lua').read_text(encoding='utf-8')
@@ -2713,18 +2715,24 @@ def run_all():
                     return out
                 end)()''')
                 for fname, binfo in base_layout.items():
-                    if fname in ('kkowoUI_XPBar', 'kkowoUI_RepBar'):
+                    if fname in ('kkowoUI_XPBar', 'kkowoUI_RepBar', 'kkowoUI_TopRightAuraToggle'):
                         continue
                     if fname == 'kkowoUI_RollBars' or fname.startswith('kkowoUI_RollBars_'):
                         continue  # RollBars 已移除，旧基线项不再校验
                     cinfo = cur_layout[fname]
                     assert cinfo is not None, f'布局快照({mode_label})缺失框体: {fname}'
                     if fname == 'kkowoUI_HUDClick_targettarget':
-                        exp_w, exp_h = 98.0, 14.0
+                        exp_w, exp_h = 108.0, 16.0
                     elif fname == 'kkowoUI_SystemBar':
                         exp_w, exp_h = 241.0, 26.0
                     elif fname in ('kkowoUI_TopTargetHUD', 'kkowoUI_HUDClick_target'):
-                        exp_w, exp_h = 256.0, 43.0
+                        exp_w, exp_h = 270.0, 38.0
+                    elif fname in ('kkowoUI_CoreHUD', 'kkowoUI_HUDClick_player'):
+                        exp_w, exp_h = 298.0, 26.0
+                    elif fname == 'kkowoUI_PetHUD':
+                        exp_w, exp_h = 169.0, 30.0
+                    elif fname == 'kkowoUI_HUDClick_pet':
+                        exp_w, exp_h = 136.0, 18.0
                     else:
                         exp_w, exp_h = float(binfo['w']), float(binfo['h'])
                     assert abs(float(cinfo.w) - exp_w) < 0.01 and abs(float(cinfo.h) - exp_h) < 0.01, (
@@ -3218,16 +3226,22 @@ def run_all():
                     return out
                 end)()''')
                 for fname, binfo in base_layout.items():
-                    if fname == 'kkowoUI_RollBars' or fname.startswith('kkowoUI_RollBars_'):
-                        continue  # RollBars 已移除，旧基线项不再校验
+                    if fname == 'kkowoUI_TopRightAuraToggle' or fname == 'kkowoUI_RollBars' or fname.startswith('kkowoUI_RollBars_'):
+                        continue  # RollBars 与旧右上隐藏按钮 [B] 已退役
                     cinfo = cur_layout[fname]
                     assert cinfo is not None, f'Batch2 布局快照({mode_label})缺失框体: {fname}'
                     if fname == 'kkowoUI_HUDClick_targettarget':
-                        exp_w, exp_h = 98.0, 14.0
+                        exp_w, exp_h = 108.0, 16.0
                     elif fname == 'kkowoUI_SystemBar':
                         exp_w, exp_h = 241.0, 26.0
                     elif fname in ('kkowoUI_TopTargetHUD', 'kkowoUI_HUDClick_target'):
-                        exp_w, exp_h = 256.0, 43.0
+                        exp_w, exp_h = 270.0, 38.0
+                    elif fname in ('kkowoUI_CoreHUD', 'kkowoUI_HUDClick_player'):
+                        exp_w, exp_h = 298.0, 26.0
+                    elif fname == 'kkowoUI_PetHUD':
+                        exp_w, exp_h = 169.0, 30.0
+                    elif fname == 'kkowoUI_HUDClick_pet':
+                        exp_w, exp_h = 136.0, 18.0
                     else:
                         exp_w, exp_h = float(binfo['w']), float(binfo['h'])
                     assert abs(float(cinfo.w) - exp_w) < 0.01 and abs(float(cinfo.h) - exp_h) < 0.01, (
@@ -3540,38 +3554,20 @@ def run_all():
         assert aura_div.divShown and aura_div.sameRow and float(aura_div.gapBetween) >= 14.0, (
             f'目标BUFF/DEBUFF「|」分隔与距离校验失败: {aura_div}'
         )
-        # Toggle wingOwnAuras OFF -> BuffFrame/DebuffFrame restored & AuraBarSkin skins them
+        # Phase 5 统一策略：自身 Buff/Debuff 统一归位右上角小地图左侧（CoreHUD 绝不再隐藏 BuffFrame/DebuffFrame，且自动恢复旧版残留隐藏态）
         l_env.execute('''
+            _G.BuffFrame:SetAlpha(0); _G.BuffFrame:Hide()
+            _G.DebuffFrame:SetAlpha(0); _G.DebuffFrame:Hide()
             local chMod = kkowoUI.Modules.Get("coreHUD")
-            local db = chMod:GetDB()
-            db.wingOwnAuras = false
-            db.showPermanentBuffs = false
-            db.showCombatBuffs = false
-            db.showCombatDebuffs = false
-            db.hideTopRightBlizzAuras = false
             chMod:OnRefresh()
         ''')
         m_env.StepTime(0.2, 2)
-        off_ok = l_env.eval('''(function()
+        restored_ok = l_env.eval('''(function()
             return _G.BuffFrame:IsShown() and (_G.BuffFrame:GetAlpha() == 1)
                 and _G.DebuffFrame:IsShown() and (_G.DebuffFrame:GetAlpha() == 1)
+                and (_G.kkowoUI_TopRightAuraToggle == nil)
         end)()''')
-        # Toggle back ON -> BuffFrame/DebuffFrame hidden cleanly
-        l_env.execute('''
-            local chMod = kkowoUI.Modules.Get("coreHUD")
-            local db = chMod:GetDB()
-            db.wingOwnAuras = true
-            db.showPermanentBuffs = true
-            db.showCombatBuffs = true
-            db.showCombatDebuffs = true
-            db.hideTopRightBlizzAuras = true
-            chMod:OnRefresh()
-        ''')
-        m_env.StepTime(0.2, 2)
-        on_ok = l_env.eval('''(function()
-            return (not _G.BuffFrame:IsShown()) or (_G.BuffFrame:GetAlpha() == 0)
-        end)()''')
-        assert off_ok and on_ok, f'自身增益一键开关切换双翼/小地图左侧校验失败: off={off_ok}, on={on_ok}'
+        assert restored_ok, f'右上原生 BuffFrame/DebuffFrame 未自动恢复或旧 [B] 按钮残留: restored={restored_ok}'
 
         # (5) Built-in ManaRegenSpark attach / mode switch / off / EUI legacy detach
         spark_chk = l_env.eval('''(function()
@@ -5802,17 +5798,17 @@ def run_all():
 
     check('回归-22：全链路场景冒烟（#6）', t_full_scenario_smoke)
 
-    # 回归-23：#8/#9 目标条/宠物条头像左置、名字上置、血量居中、等比缩放有上限
+    # 回归-23：#8/#9 目标条/宠物条 Phase 5 一体暗玻璃底盘全内嵌排版（无圆头像、左名右血+%）
     def t_target_pet_layout_left_portrait():
         src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_PetAndTarget.lua').read_text(encoding='utf-8')
         assert 'GetAdaptiveScale' in src and 'GetHUDScale' in src, '目标/宠物框缺少等比缩放上限逻辑'
-        assert 'port:SetPoint("RIGHT", hpBar, "LEFT", 4, 0)' in src, '目标头像未移到血条左侧'
-        assert 'nameText:SetPoint("BOTTOM", hpBar, "TOP", 0, 2)' in src and \
-               'nameText:SetJustifyH("CENTER")' in src, '目标名字未居中置于血条上方'
-        assert 'hpText:SetPoint("CENTER", hpBar, "CENTER", 0, 0)' in src and \
-               'hpText:SetJustifyH("CENTER")' in src, '目标血量未居中压在血条内'
-        assert 'nameFS:SetPoint("BOTTOM", hpBar, "TOP", 0, 2)' in src and \
-               'hpFS:SetPoint("CENTER", hpBar, "CENTER", 0, 0)' in src, '宠物条未改为名字上/血量居中'
+        assert 'UpdateTargetChassisBorder' in src, '目标条缺少首领/精英/稀有边框色阶逻辑'
+        assert 'nameText:SetPoint("LEFT", hpBar, "LEFT", 8, 0)' in src and \
+               'nameText:SetJustifyH("LEFT")' in src, '目标名字未内嵌左对齐'
+        assert 'hpPctText:SetPoint("RIGHT", hpBar, "RIGHT", -8, 0)' in src and \
+               'hpText:SetPoint("RIGHT", hpPctText, "LEFT", -6, 0)' in src, '目标血量与百分比未右端独立内嵌'
+        assert 'nameFS:SetPoint("LEFT", hpBar, "LEFT", 6, 0)' in src and \
+               'hpFS:SetPoint("RIGHT", hpBar, "RIGHT", -6, 0)' in src, '宠物条未内嵌左名右血%'
 
         l_env, m_env, _ = _boot_fresh()
         res = l_env.execute(r'''
@@ -5823,24 +5819,25 @@ def run_all():
                 return tostring(a)
             end
             return {
-                tp = t and point(t._portrait) or "nil",
+                hasPortrait = (t and t._portrait ~= nil) == true,
+                hasChassis = (t and t._chassis ~= nil and p and p._chassis ~= nil) == true,
                 tn = t and point(t._nameText) or "nil",
                 th = t and point(t._hpText) or "nil",
-                pp = p and point(p._iconBox) or "nil",
+                tpct = t and point(t._hpPctText) or "nil",
                 pn = p and point(p._nameText) or "nil",
                 ph = p and point(p._hpText) or "nil",
                 ts = t and t:GetScale() or -1,
                 ps = p and p:GetScale() or -1,
             }
         ''')
-        assert res.tp == 'RIGHT', f'目标头像锚点异常: {res.tp}'
-        assert res.tn == 'BOTTOM' and res.th == 'CENTER', f'目标文字锚点异常: name={res.tn} hp={res.th}'
-        assert res.pn == 'BOTTOM' and res.ph == 'CENTER', f'宠物文字锚点异常: name={res.pn} hp={res.ph}'
+        assert res.hasPortrait is False and res.hasChassis is True, f'目标条应移除圆形头像并采用一体底盘: {dict(res)}'
+        assert res.tn == 'LEFT' and res.th == 'RIGHT' and res.tpct == 'RIGHT', f'目标文字内嵌锚点异常: {dict(res)}'
+        assert res.pn == 'LEFT' and res.ph == 'RIGHT', f'宠物文字内嵌锚点异常: {dict(res)}'
         assert 0.72 <= float(res.ts) <= 1.0, f'目标条缩放越界: {res.ts}'
         assert 0.72 <= float(res.ps) <= 1.0, f'宠物条缩放越界: {res.ps}'
-        return f'头像左置/名字上置/血量居中，目标缩放 {res.ts:.2f}、宠物缩放 {res.ps:.2f}'
+        return f'无圆头像一体底盘全内嵌(左名/右血+%)，目标缩放 {res.ts:.2f}、宠物缩放 {res.ps:.2f}'
 
-    check('回归-23：目标/宠物头像左置与居中排版（#8/#9）', t_target_pet_layout_left_portrait)
+    check('回归-23：目标/宠物一体暗玻璃底盘全内嵌排版（#8/#9）', t_target_pet_layout_left_portrait)
 
     # 回归-24：按目标类型（普通/精英/首领/NPC/其它/玩家）切换 姓名板/目标条/两者 + 目标条大小
     def t_target_rules_by_category():
@@ -5955,8 +5952,8 @@ def run_all():
             '姓名板/私有入口 GameTooltip 未强制套统一卡片'
         assert 'ApplyHorizBarColor(questBar' in xp_src and 'SetGradient' in xp_src, \
             '经验条未保留 Gemini 的任务段渐变材质'
-        assert 'TOPRIGHT", ppBar, "BOTTOMRIGHT", 14, -5' in pt_src and 'for key, plate in pairs(tbl)' in pt_src, \
-            '目标的目标右下悬挂胶囊位置或 EUI 姓名板反查缺失'
+        assert 'BOTTOMRIGHT", chassis, "TOPRIGHT", 0, 4' in pt_src and 'for key, plate in pairs(tbl)' in pt_src, \
+            '目标的目标右上顶沿紧贴胶囊位置或 EUI 姓名板反查缺失'
         assert 'unit:match("^nameplate")' in rt_src and 'C_Timer.After(0' in rt_src, \
             '姓名板 UNIT_ADDED/TARGET_CHANGED 延迟抑制缺失'
         assert 'math_max(7' in style_src and 'SkinWindowShell' in dm_src, \
@@ -5980,106 +5977,51 @@ def run_all():
 
     check('回归-25：第三轮实机反馈八项修复与现场日志（#1/#2/#3/#4/#5/#6/#7/#8）', t_live_feedback_round3)
 
-    # 回归-26：双翼中环纯净施法星环（去重复挥砍计时 / 施法学派色 / 重施法外环 / 待机职业色+受控彩光）
+    # 回归-26：Phase 5 棱镜双翼中央 4px 状态光棱与底盘纯色温（去圆球/去贴片/进战扫光/休息星蓝/OT红）
     def t_orb_state_ring():
         src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
         bridge = (ADDON_BASE / 'kkowoUI_Tooltip' / 'Bridge' / 'TooltipStyle.lua').read_text(encoding='utf-8')
-        assert 'ORB_STATE_STYLE' in src and 'orb._stateRing' in src and 'ResolveOrbState' in src, \
-            '技能球状态环未接入'
-        assert 'ResolveCastOrbStyle' in src and 'ORB_SCHOOL_FALLBACK' in src, '技能学派取色未接入'
+        assert 'UpdatePrismState' in src and 'f._prism = prism' in src and 'f._chassis = chassis' in src, \
+            '棱镜双翼中央状态光棱与一体底盘未接入'
         assert 'kkowoUI_TooltipAPI' in bridge, 'PrettyTooltip 学派 API 未暴露'
 
-        l_env, _, _ = _boot_fresh()
+        l_env, m_env, _ = _boot_fresh()
         res = l_env.execute(r'''
             local CH = kkowoUI._CoreHUD
-            local f = CreateFrame("Frame", nil, UIParent)
-            local orb = CreateFrame("Frame", nil, f)
-            orb._stateRing = orb:CreateTexture(nil, "OVERLAY")
-            orb._majorRing = orb:CreateTexture(nil, "OVERLAY")
-            orb._halo = orb:CreateTexture(nil, "BACKGROUND")
-            orb._spinArc = orb:CreateTexture(nil, "OVERLAY")
-            orb._spinArc2 = orb:CreateTexture(nil, "OVERLAY")
-            orb._burstRing = orb:CreateTexture(nil, "OVERLAY")
-            f._orb = orb
-            CH.coreFrame = f
-            local ss, os = CH.swingState, CH.orbState
-            local function clear()
-                ss.mhStart, ss.mhEnd, ss.ohStart, ss.ohEnd = 0, 0, 0, 0
-                ss.rStart, ss.rEnd = 0, 0
-                ss.activeKind, ss.autoRepeat = nil, false
-                os.castActive, os.lastSpellUntil = false, 0
+            local cf = CH.coreFrame
+            local origRest = _G.IsResting
+            local origCbt = _G.UnitAffectingCombat
+            local origThr = _G.UnitThreatSituation
+            local function stateOf(resting, combat, threat)
+                _G.IsResting = function() return resting end
+                _G.UnitAffectingCombat = function() return combat end
+                _G.UnitThreatSituation = function() return threat end
+                CH.UpdatePrismState(false, true)
+                return cf._prismStateKey, cf._prism._glow:IsShown(), (cf._prism._glowAG and cf._prism._glowAG:IsPlaying()) == true
             end
-            clear()
-            -- 纯净施法核心：近战/远程挥砍不再占用中央圆环，保持待机职业色（挥砍专职由上方挥砍条负责）
-            ss.rStart, ss.rEnd, ss.rDur, ss.activeKind = 0, 1e9, 3, "ranged"
-            local rangedState = CH.GetOrbVisualState(1)
-            clear()
-            ss.mhStart, ss.mhEnd, ss.mhDur, ss.activeKind = 0, 1e9, 3, "mh"
-            local meleeState = CH.GetOrbVisualState(1)
-            clear()
-            os.castActive = true
-            local castState = CH.GetOrbVisualState(1)
-            CH.RefreshOrbVisual()
-            local cast = orb._stateRing._vertexColor
-            clear()
-            CH.RefreshOrbVisual()
-            local idle = orb._stateRing._vertexColor
-
-            -- 学派色：Fireball 取 PrettyTooltip 的 Fire 卡片色；3s 读条显示重施法外环
-            _G.kkowoUI_TooltipAPI = {
-                SpellSchool = function(name, id)
-                    if name == "Fireball" or id == 133 then return "Fire" end
-                    if name == "Frostbolt" or id == 116 then return "Frost" end
-                end,
-                SchoolColor = function(school)
-                    if school == "Fire" then return 1.00, 0.43, 0.11 end
-                    if school == "Frost" then return 0.30, 0.78, 0.97 end
-                end,
-            }
-            os.castActive, os.castName, os.castSpellID, os.castDuration = true, "Fireball", 133, 3.0
-            CH.RefreshOrbVisual()
-            local fire = orb._stateRing._vertexColor
-            local fireMajor = orb._majorRing:IsShown()
-
-            -- 短读条保留学派色，但不显示重施法外环
-            os.castDuration = 1.0
-            CH.RefreshOrbVisual()
-            local shortMajor = orb._majorRing:IsShown()
-
-            -- 瞬发后的短暂停留也沿用学派色，而不是回退柔紫
-            clear()
-            os.lastSpellUntil = 1e9
-            os.lastSpellName, os.lastSpellSchool, os.lastSpellDuration = "Frostbolt", "Frost", 0
-            CH.RefreshOrbVisual()
-            local frost = orb._stateRing._vertexColor
-            local frostMajor = orb._majorRing:IsShown()
-            _G.kkowoUI_TooltipAPI = nil
-            os.lastSpellUntil = 0
-
+            local sNorm, gNorm, pNorm = stateOf(false, false, 0)
+            local sRest, gRest, pRest = stateOf(true, false, 0)
+            local sCbt, gCbt, pCbt = stateOf(false, true, 0)
+            local sOT, gOT, pOT = stateOf(false, true, 3)
+            _G.IsResting, _G.UnitAffectingCombat, _G.UnitThreatSituation = origRest, origCbt, origThr
+            CH.UpdatePrismState(false, true)
             return {
-                rangedState = rangedState, meleeState = meleeState, castState = castState,
-                cast = cast, idle = idle,
-                fire = fire, fireMajor = fireMajor, shortMajor = shortMajor,
-                frost = frost, frostMajor = frostMajor,
-                key = orb._stateKey,
+                hasOrb = cf._orb ~= nil,
+                hasPrism = cf._prism ~= nil and cf._chassis ~= nil,
+                sNorm = sNorm, gNorm = gNorm, pNorm = pNorm,
+                sRest = sRest, gRest = gRest, pRest = pRest,
+                sCbt = sCbt, gCbt = gCbt, pCbt = pCbt,
+                sOT = sOT, gOT = gOT, pOT = pOT,
             }
         ''')
-        assert res.rangedState == 'idle' and res.meleeState == 'idle', \
-            f'中央圆环不应重复接管近战/远程挥砍状态: ranged={res.rangedState}, melee={res.meleeState}'
-        assert res.castState == 'cast', f'施法状态识别错误: {res.castState}'
-        assert abs(float(res.cast[1]) - 0.76) < 0.02 and abs(float(res.cast[3]) - 1.00) < 0.02, \
-            f'施法回退色不是柔紫: {res.cast}'
-        assert abs(float(res.fire[1]) - 1.00) < 0.02 and abs(float(res.fire[2]) - 0.43) < 0.02, \
-            f'Fireball 未取 PrettyTooltip 学派色: {res.fire}'
-        assert bool(res.fireMajor) is True, '3s 读条未显示重施法外环'
-        assert bool(res.shortMajor) is False, '1s 短读条不应显示重施法外环'
-        assert abs(float(res.frost[3]) - 0.97) < 0.02, f'Frostbolt 瞬发停留未取冰霜色: {res.frost}'
-        assert bool(res.frostMajor) is False, '瞬发停留不应显示重施法外环'
-        assert not (float(res.idle[1]) > 0.99 and float(res.idle[2]) > 0.99 and float(res.idle[3]) > 0.99), \
-            f'待机环仍是纯白: {res.idle}'
-        return f'纯净施法核心(去重复挥砍: ranged/melee=idle, cast={res.castState}) + Fire/Frost 学派色与重施法外环正确'
+        assert res.hasOrb is False and res.hasPrism is True, f'棱镜双翼应移除中球并采用 4px 状态光棱: {dict(res)}'
+        assert res.sNorm == 'normal' and res.gNorm is False and res.pNorm is False, f'脱战正常态光棱应静态隐藏背光: {dict(res)}'
+        assert res.sRest == 'rested' and res.gRest is True and res.pRest is False, f'休息态光棱应静态星蓝零闪烁: {dict(res)}'
+        assert res.sCbt == 'combat' and res.gCbt is True and res.pCbt is True, f'进战态光棱应亮起柔和绯红脉动: {dict(res)}'
+        assert res.sOT == 'ot' and res.gOT is True and res.pOT is True, f'高仇恨态应升级为 OT 预警色阶: {dict(res)}'
+        return '棱镜双翼 4px 状态光棱(脱战静默/休息静态星蓝/进战脉动/OT升级) + Tooltip 学派 API 完好'
 
-    check('回归-26：双翼中环纯净施法星环与学派状态色（#12 / F2）', t_orb_state_ring)
+    check('回归-26：棱镜双翼中央状态光棱与底盘纯色温（#12 / Phase 5）', t_orb_state_ring)
 
     # 回归-27：实机环境矩阵（野外/主城/5人/团本/场景/竞技场 × 战斗/机密）
     # 目的：不是只测“能不能 Build”，而是在每种环境里真正跑模块 Refresh + 事件链。

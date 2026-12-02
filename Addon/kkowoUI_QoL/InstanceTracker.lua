@@ -542,7 +542,7 @@ local function RefreshPanel()
     for i = 1, #panelRows do
         panelRows[i]:Hide()
     end
-    local y = -58
+    local y = -62
     for i = 1, #lines do
         local row = panelRows[i]
         if not row then
@@ -607,8 +607,12 @@ local function EnsurePanel()
         end
     end)
     f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-    F.Theme.StylePanel(f, 0.94, 0.85)
-    F.Theme.RegisterEscapeClose(f, function(fr) fr:Hide() end)
+    F.Theme.StyleRoundedPanel(f, { alpha = 0.94, borderAlpha = 0.88, radius = 8, accentBorder = false })
+    local function ClosePanel()
+        if F.Theme and F.Theme.StopFade then F.Theme.StopFade(f, 1) end
+        f:Hide()
+    end
+    F.Theme.RegisterEscapeClose(f, ClosePanel)
 
     local title = f:CreateFontString(nil, "OVERLAY")
     F.Theme.ApplyFont(title, 13, "", 0.96, 0.96, 0.98, 1)
@@ -616,15 +620,22 @@ local function EnsurePanel()
     title:SetText("爆本计时与副本进度")
 
     local closeBtn = CreateFrame("Button", nil, f)
-    closeBtn:SetSize(22, 20)
-    closeBtn:SetPoint("TOPRIGHT", -10, -10)
-    F.Theme.StyleButton(closeBtn, 12)
-    closeBtn:SetText("×")
-    closeBtn:SetScript("OnClick", function() f:Hide() end)
+    closeBtn:SetPoint("TOPRIGHT", -10, -9)
+    F.Theme.StyleCloseButton(closeBtn, 22)
+    closeBtn:SetScript("OnClick", ClosePanel)
+
+    local hdrLine = f:CreateTexture(nil, "ARTWORK")
+    hdrLine:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -32)
+    hdrLine:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -32)
+    hdrLine:SetColorTexture(1, 1, 1, 0.10)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(hdrLine, false) end
 
     local summary = f:CreateFontString(nil, "OVERLAY")
     F.Theme.ApplyFont(summary, 11, "", 0.86, 0.88, 0.92, 1)
-    summary:SetPoint("TOPLEFT", 14, -34)
+    summary:SetPoint("TOPLEFT", 14, -40)
+    summary:SetPoint("TOPRIGHT", -14, -40)
+    summary:SetJustifyH("LEFT")
+    summary:SetWordWrap(false)
     f._summary = summary
 
     local resetBtn = CreateFrame("Button", nil, f)
@@ -670,6 +681,7 @@ local function TogglePanel()
     end
     local f = EnsurePanel()
     if f:IsShown() then
+        if F.Theme and F.Theme.StopFade then F.Theme.StopFade(f, 1) end
         f:Hide()
     else
         if _G.InCombatLockdown and _G.InCombatLockdown() then

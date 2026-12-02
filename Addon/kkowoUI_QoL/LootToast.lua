@@ -259,7 +259,7 @@ local function AcquireToast()
 
     local rightFS = t:CreateFontString(nil, "OVERLAY")
     rightFS:SetDrawLayer("OVERLAY", 5)
-    F.Theme.ApplyFont(rightFS, 11, "OUTLINE", 0.94, 0.96, 0.98, 1)
+    F.Theme.ApplyFont(rightFS, 11, "", 0.94, 0.96, 0.98, 1)
     rightFS:SetHeight(TOAST_H)
     rightFS:SetPoint("RIGHT", t, "RIGHT", -10, 0)
     rightFS:SetJustifyH("RIGHT")
@@ -268,7 +268,7 @@ local function AcquireToast()
 
     local nameFS = t:CreateFontString(nil, "OVERLAY")
     nameFS:SetDrawLayer("OVERLAY", 5)
-    F.Theme.ApplyFont(nameFS, 12, "OUTLINE", 0.96, 0.97, 0.99, 1)
+    F.Theme.ApplyFont(nameFS, 12, "", 0.96, 0.97, 0.99, 1)
     nameFS:SetHeight(TOAST_H)
     nameFS:SetPoint("LEFT", iconBg, "RIGHT", 6, 0)
     nameFS:SetPoint("RIGHT", rightFS, "LEFT", -6, 0)
@@ -552,6 +552,7 @@ local function FormatRepRight(n) return "+" .. n .. " 声望" end
 
 local function PushToastNow(spec)
     if not (mod._active or spec.isPreview) then return end
+    if not spec.isPreview and F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet() then return end
     if not spec.isPreview and ShouldYieldToEUILootFeed() then return end
     EnsureContainer()
     if container and not container:IsShown() then container:Show() end
@@ -568,7 +569,8 @@ local function PushToastNow(spec)
                 if spec.formatRight then
                     existing._right:SetText(spec.formatRight(existing._amount))
                 end
-                if not spec.isPreview and F.Motion and F.Motion.PlayScalePop then
+                local fxOff = F.StyleTokens and F.StyleTokens.GetFXIntensity and F.StyleTokens.GetFXIntensity() == "off"
+                if not spec.isPreview and not fxOff and F.Motion and F.Motion.PlayScalePop then
                     F.Motion.PlayScalePop(existing._iconWrap or existing._icon, 1.18, 0.18)
                 end
                 ArmToastFade(existing)
@@ -937,8 +939,8 @@ function mod:OnThemeChanged()
             if t._lastColor then
                 PaintToastVisual(t, t._lastColor.r, t._lastColor.g, t._lastColor.b, t._lastColor.cls)
             end
-            F.Theme.ApplyFont(t._name, 12, "OUTLINE")
-            F.Theme.ApplyFont(t._right, 11, "OUTLINE")
+            F.Theme.ApplyFont(t._name, 12, "")
+            F.Theme.ApplyFont(t._right, 11, "")
         end
     end
     restyle(activeToasts)

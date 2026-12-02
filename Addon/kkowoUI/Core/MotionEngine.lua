@@ -2351,3 +2351,298 @@ function M.SyncAuraSlotExpireGlow(slot, expiring, radius, override)
         if not st.pulseAG:IsPlaying() then st.pulseAG:Play() end
     end
 end
+
+----------------------------------------------------------------------
+--  10) Phase 5 现代轻动效原语（全原生 AnimationGroup，零 OnUpdate，严格受控）
+--      • PlayPanelOpen / HidePanelSmooth / AttachPanelFade（fx_panelFade）
+--      • AttachButtonHover（fx_buttonHover，弱表零污染）
+--      • PlayProcPulse（fx_procFeedback，内置 0.45s 限流防战斗闪烁）
+----------------------------------------------------------------------
+local function CanToggleProtected(frame)
+    if not frame then return false end
+    if frame.IsProtected and frame:IsProtected() and _G.InCombatLockdown and _G.InCombatLockdown() then
+        return false
+    end
+    return true
+end
+
+local panelFadeOpts = setmetatable({}, { __mode = "k" })
+local panelFadeHooked = setmetatable({}, { __mode = "k" })
+
+function M.PlayPanelOpen(frame, opts)
+    if not frame then return false end
+    opts = opts or panelFadeOpts[frame] or {}
+    local targetA = opts.targetAlpha or 1
+    if not F.SafeIsShown(frame) then
+        if CanToggleProtected(frame) and frame.Show then
+            pcall(frame.Show, frame)
+        else
+            return false
+        end
+    end
+    if M.IsUnlockQuiet() or not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_panelFade", opts.override))
+        or not frame.CreateAnimationGroup then
+        if F.Theme and F.Theme.StopFade then F.Theme.StopFade(frame, targetA) end
+        if frame.SetAlpha then pcall(frame.SetAlpha, frame, targetA) end
+        return false
+    end
+    if F.Theme and F.Theme.StopFade then
+        F.Theme.StopFade(frame)
+    end
+    local isSoft = ST.GetFXIntensity(opts.override) == "soft"
+    local dy = opts.dy
+    if dy == nil then dy = isSoft and -2 or -4 end
+    local dur = opts.duration or (isSoft and 0.12 or 0.15)
+
+    local ag, cache = GetSlot(frame, "panelFadeIn")
+    if not ag then
+        ag = frame:CreateAnimationGroup()
+        local jump = ag:CreateAnimation("Translation")
+        jump:SetOrder(1); jump:SetDuration(0)
+        local slide = ag:CreateAnimation("Translation")
+        slide:SetOrder(2); slide:SetSmoothing("OUT")
+        local fade = ag:CreateAnimation("Alpha")
+        fade:SetOrder(2); fade:SetSmoothing("OUT")
+        ag._jump, ag._slide, ag._fade = jump, slide, fade
+        ag:SetScript("OnFinished", function(self)
+            if frame.SetAlpha then pcall(frame.SetAlpha, frame, self._targetA or 1) end
+        end)
+        ag:SetScript("OnStop", function(self)
+            if frame.SetAlpha then pcall(frame.SetAlpha, frame, self._targetA or 1) end
+        end)
+        cache.panelFadeIn = ag
+    end
+    ag:Stop()
+    ag._targetA = targetA
+    ag._jump:SetOffset(0, dy)
+    ag._slide:SetOffset(0, -dy)
+    ag._slide:SetDuration(dur)
+    ag._fade:SetFromAlpha(0)
+    ag._fade:SetToAlpha(targetA)
+    ag._fade:SetDuration(dur)
+    if frame.SetAlpha then pcall(frame.SetAlpha, frame, targetA) end
+    ag:Play()
+    return true
+end
+
+function M.HidePanelSmooth(frame, opts)
+    if not frame then return false end
+    opts = opts or panelFadeOpts[frame] or {}
+    if not F.SafeIsShown(frame) then return false end
+    local dur = opts.hideDuration or 0.11
+    if M.IsUnlockQuiet() or not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_panelFade", opts.override))
+        or not (F.Theme and F.Theme.FadeTo) then
+        local ag = GetSlot(frame, "panelFadeIn")
+        if ag and ag:IsPlaying() then ag:Stop() end
+        if CanToggleProtected(frame) and frame.Hide then
+            pcall(frame.Hide, frame)
+        end
+        return false
+    end
+    local ag = GetSlot(frame, "panelFadeIn")
+    if ag and ag:IsPlaying() then ag:Stop() end
+    F.Theme.FadeTo(frame, 0, dur, true)
+    return true
+end
+
+function M.AttachPanelFade(frame, opts)
+    if not (frame and frame.HookScript) then return end
+    if F.IsForbiddenFrame(frame) then return end
+    panelFadeOpts[frame] = opts or panelFadeOpts[frame] or {}
+    if panelFadeHooked[frame] then return end
+    panelFadeHooked[frame] = true
+    pcall(frame.HookScript, frame, "OnShow", function(self)
+        local o = panelFadeOpts[self]
+        if o and o.disabled then return end
+        M.PlayPanelOpen(self, o)
+    end)
+end
+
+-- 统一按钮平滑悬停微光（纯 AnimationGroup，弱表零污染，支持圆角遮罩与自定义悬停回调）
+local btnHoverState = setmetatable({}, { __mode = "k" })
+
+local function PlayHoverGlowAlpha(st, targetA, dur)
+    if not (st and st.glow) then return end
+    if M.IsUnlockQuiet() or not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_buttonHover"))
+        or not st.ag or dur <= 0.01 then
+        if st.ag and st.ag:IsPlaying() then st.ag:Stop() end
+        st.glow:SetAlpha(targetA)
+        st.glow:SetShown(targetA > 0.005)
+        return
+    end
+    local cur = F.PlainNumber(st.glow:GetAlpha(), 0) or 0
+    if st.ag:IsPlaying() then
+        local prog = (st.anim and st.anim.GetSmoothProgress and st.anim:GetSmoothProgress())
+            or (st.ag.GetProgress and st.ag:GetProgress()) or 0
+        if st._from and st._to then
+            cur = st._from + (st._to - st._from) * prog
+        end
+        st.ag:Stop()
+    end
+    if math_abs(cur - targetA) < 0.01 then
+        st.glow:SetAlpha(targetA)
+        st.glow:SetShown(targetA > 0.005)
+        return
+    end
+    st._from = cur
+    st._to = targetA
+    st.glow:Show()
+    st.glow:SetAlpha(cur)
+    st.anim:SetFromAlpha(cur)
+    st.anim:SetToAlpha(targetA)
+    st.anim:SetDuration(dur)
+    st.anim:SetSmoothing(targetA > cur and "OUT" or "IN")
+    st.ag:Play()
+end
+
+function M.AttachButtonHover(btn, opts)
+    if not (btn and btn.CreateTexture and btn.HookScript) then return nil end
+    if F.IsForbiddenFrame(btn) then return nil end
+    opts = opts or {}
+    local st = btnHoverState[btn]
+    if not st then
+        local glow = btn:CreateTexture(nil, "OVERLAY", nil, 3)
+        glow:SetAllPoints(btn)
+        glow:SetTexture(ST.TEX.FLAT)
+        glow:SetBlendMode("ADD")
+        glow:SetAlpha(0)
+        glow:Hide()
+
+        local ag = glow:CreateAnimationGroup()
+        local anim = ag:CreateAnimation("Alpha")
+        anim:SetOrder(1)
+        st = {
+            glow = glow,
+            ag = ag,
+            anim = anim,
+            maskedRad = -1,
+            hovered = false,
+        }
+        ag:SetScript("OnFinished", function()
+            local goal = st._to or 0
+            glow:SetAlpha(goal)
+            glow:SetShown(goal > 0.005)
+        end)
+        btnHoverState[btn] = st
+
+        pcall(btn.HookScript, btn, "OnEnter", function(self)
+            local s = btnHoverState[self]
+            if not s or s.disabled then return end
+            s.hovered = true
+            local r, g, b = s.r, s.g, s.b
+            if not (r and g and b) and F.Theme and F.Theme.GetAccent then
+                r, g, b = F.Theme.GetAccent()
+            end
+            s.glow:SetVertexColor(r or 0.86, g or 0.66, b or 0.50, 1)
+            local scale = (ST and ST.GetFXScale and ST.GetFXScale()) or 1
+            if scale <= 0 then scale = 1 end
+            PlayHoverGlowAlpha(s, (s.peakAlpha or 0.16) * (0.65 + 0.35 * scale), 0.11)
+            if type(s.onHover) == "function" then pcall(s.onHover, true, self) end
+        end)
+        pcall(btn.HookScript, btn, "OnLeave", function(self)
+            local s = btnHoverState[self]
+            if not s then return end
+            s.hovered = false
+            PlayHoverGlowAlpha(s, 0, 0.15)
+            if type(s.onHover) == "function" then pcall(s.onHover, false, self) end
+        end)
+        pcall(btn.HookScript, btn, "OnHide", function(self)
+            local s = btnHoverState[self]
+            if not s then return end
+            s.hovered = false
+            if s.ag and s.ag:IsPlaying() then s.ag:Stop() end
+            s.glow:SetAlpha(0)
+            s.glow:Hide()
+            if type(s.onHover) == "function" then pcall(s.onHover, false, self) end
+        end)
+    end
+
+    st.r, st.g, st.b = opts.r, opts.g, opts.b
+    st.peakAlpha = opts.peakAlpha or 0.16
+    st.onHover = opts.onHover
+    st.disabled = opts.disabled == true
+
+    local rad = opts.radius or 0
+    if st.maskedRad ~= rad then
+        if rad > 0 and ST and ST.MaskTexture then
+            ST.MaskTexture(btn, st.glow, rad)
+        elseif ST and ST.UnmaskTexture then
+            ST.UnmaskTexture(btn, st.glow)
+        end
+        st.maskedRad = rad
+    end
+    return st
+end
+
+-- 触发反馈柔和脉冲（fx_procFeedback：武器特效/技能触发/进战边缘扫光共用，0.45s 默认限流，0 OnUpdate）
+local procPulseState = setmetatable({}, { __mode = "k" })
+
+function M.PlayProcPulse(frame, opts)
+    if M.IsUnlockQuiet() then return false end
+    if not (frame and frame.CreateTexture) then return false end
+    if F.IsForbiddenFrame(frame) then return false end
+    opts = opts or {}
+    if not (ST and ST.IsFXEnabled and ST.IsFXEnabled("fx_procFeedback", opts.override)) then
+        return false
+    end
+
+    local now = GetTime()
+    local st = procPulseState[frame]
+    local throttle = (opts.throttle ~= nil) and opts.throttle or 0.45
+    if st and throttle > 0 and (now - (st.lastAt or -10)) < throttle then
+        return false
+    end
+
+    if not st then
+        local tex = frame:CreateTexture(nil, "OVERLAY", nil, 6)
+        tex:SetAllPoints(frame)
+        tex:SetTexture(ST.TEX.FLAT)
+        tex:SetBlendMode("ADD")
+        tex:SetAlpha(0)
+        tex:Hide()
+
+        local ag = tex:CreateAnimationGroup()
+        local rise = ag:CreateAnimation("Alpha")
+        rise:SetOrder(1); rise:SetFromAlpha(0); rise:SetDuration(0.06); rise:SetSmoothing("OUT")
+        local fall = ag:CreateAnimation("Alpha")
+        fall:SetOrder(2); fall:SetToAlpha(0); fall:SetDuration(0.28); fall:SetSmoothing("OUT")
+        ag:SetScript("OnFinished", function() tex:SetAlpha(0); tex:Hide() end)
+        ag:SetScript("OnStop", function() tex:SetAlpha(0); tex:Hide() end)
+
+        st = { tex = tex, ag = ag, rise = rise, fall = fall, maskedRad = -1, lastAt = -10 }
+        procPulseState[frame] = st
+    end
+
+    local rad = opts.radius or 0
+    if st.maskedRad ~= rad then
+        if rad > 0 and ST and ST.MaskTexture then
+            ST.MaskTexture(frame, st.tex, rad)
+        elseif ST and ST.UnmaskTexture then
+            ST.UnmaskTexture(frame, st.tex)
+        end
+        st.maskedRad = rad
+    end
+
+    local r, g, b = opts.r, opts.g, opts.b
+    if not (r and g and b) then
+        if F.Theme and F.Theme.GetAccent then
+            r, g, b = F.Theme.GetAccent()
+        else
+            r, g, b = 1, 0.92, 0.72
+        end
+    end
+    local scale = ST.GetFXScale(opts.override)
+    local peak = math_min(0.55, (opts.peakAlpha or 0.28) * scale)
+    if peak <= 0.01 then return false end
+
+    st.lastAt = now
+    st.ag:Stop()
+    st.tex:SetVertexColor(r, g, b, 1)
+    st.rise:SetToAlpha(peak)
+    st.fall:SetFromAlpha(peak)
+    st.fall:SetDuration(opts.duration or 0.28)
+    st.tex:SetAlpha(0)
+    st.tex:Show()
+    st.ag:Play()
+    return true
+end

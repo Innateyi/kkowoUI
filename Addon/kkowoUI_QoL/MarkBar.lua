@@ -602,7 +602,8 @@ local function LayoutAndStyle()
     -- 1px 垂直细分隔线（严格垂直居中于标记条）
     if sepTex then
         sepTex:ClearAllPoints()
-        sepTex:SetSize(1, math_max(10, cellSz - 8))
+        sepTex:SetHeight(math_max(10, cellSz - 8))
+        if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(sepTex, true) else sepTex:SetWidth(1) end
         sepTex:SetPoint("LEFT", barFrame, "LEFT", x + math_floor((sepSpace - gap) / 2), 0)
         sepTex:SetColorTexture(1, 1, 1, showBg and 0.16 or 0.24)
     end
@@ -693,7 +694,7 @@ local function CreateBar()
     barFrame:EnableMouse(true)
 
     topHairline = barFrame:CreateTexture(nil, "OVERLAY", nil, 7)
-    topHairline:SetHeight(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(topHairline, false) else topHairline:SetHeight(1) end
     topHairline:SetPoint("TOPLEFT", barFrame, "TOPLEFT", 0, 0)
     topHairline:SetPoint("TOPRIGHT", barFrame, "TOPRIGHT", 0, 0)
 

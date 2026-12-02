@@ -194,11 +194,14 @@ def run_all():
             local M = F.Motion
             local MV = F.Mover
 
-            -- Pre-condition: start WeaponProcs preview + CoreHUD swing ticker + hpWing LivingFlow
+            -- Pre-condition: start WeaponProcs preview + CoreHUD in-combat Prism glow + hpWing LivingFlow
             wp:SetPreview(true)
             local wpBefore = wp:IsPreviewActive() == true and wp._previewOn == true
-            if ch and ch.swingTicker then ch.swingTicker:Show() end
-            local swingBefore = ch and ch.swingTicker and ch.swingTicker:IsShown() == true
+            local origCbt = _G.UnitAffectingCombat
+            _G.UnitAffectingCombat = function() return true end
+            if ch and ch.UpdatePrismState then ch.UpdatePrismState(false, true) end
+            local prismBefore = ch and ch.coreFrame and ch.coreFrame._prism
+                and ch.coreFrame._prism._glow and ch.coreFrame._prism._glow:IsShown() == true
             if ch and ch.coreFrame and ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow then
                 ch.coreFrame._hpWing._flow:SetEnabled(true)
             end
@@ -213,7 +216,8 @@ def run_all():
             local u1 = MV.IsUnlocked()
             local q1 = M.IsUnlockQuiet()
             local wpDemoInUnlock = wp:IsPreviewActive() == true or wp._previewOn == true
-            local swingInUnlock = ch and ch.swingTicker and ch.swingTicker:IsShown() == true
+            local prismInUnlock = ch and ch.coreFrame and ch.coreFrame._prism
+                and ch.coreFrame._prism._glowAG and ch.coreFrame._prism._glowAG:IsPlaying() == true
             local flowInUnlock = ch and ch.coreFrame and ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow and ch.coreFrame._hpWing._flow._active == true
 
             -- 2) Drag XPBar then CANCEL -> must restore exact original position
@@ -239,6 +243,8 @@ def run_all():
                 EUI:EnterUnlockMode()
                 EUI:ExitUnlockMode("save")
             end
+            _G.UnitAffectingCombat = origCbt
+            if ch and ch.UpdatePrismState then ch.UpdatePrismState(false, true) end
             local u2 = MV.IsUnlocked()
             local q2 = M.IsUnlockQuiet()
             local flowAfter = ch and ch.coreFrame and ch.coreFrame._hpWing and ch.coreFrame._hpWing._flow and ch.coreFrame._hpWing._flow._active == true
@@ -246,12 +252,12 @@ def run_all():
             return {
                 hasXPEl = xpEl ~= nil,
                 wpBefore = wpBefore,
-                swingBefore = swingBefore,
+                prismBefore = prismBefore,
                 flowBefore = flowBefore,
                 entered = entered == true,
                 u1 = u1, q1 = q1,
                 wpDemoInUnlock = wpDemoInUnlock,
-                swingInUnlock = swingInUnlock,
+                prismInUnlock = prismInUnlock,
                 flowInUnlock = flowInUnlock,
                 dragApplied = draggedPos ~= nil and draggedPos.x == 321 and draggedPos.y == -123,
                 cancelRestored = cancelRestored,
@@ -269,10 +275,10 @@ def run_all():
         mock.SetInCombat(False)
 
         assert res.hasXPEl is True and res.entered is True, f'EUI 真实解锁元素未注册或进入失败: {dict(res)}'
-        assert res.wpBefore is True and res.swingBefore is True and res.flowBefore is True, f'进入解锁前前置状态未就绪: {dict(res)}'
+        assert res.wpBefore is True and res.prismBefore is True and res.flowBefore is True, f'进入解锁前前置状态未就绪: {dict(res)}'
         assert res.u1 is True and res.q1 is True, f'解锁模式未进入动效静默: {dict(res)}'
         assert res.wpDemoInUnlock is False, f'解锁模式未关闭武器特效预览: {dict(res)}'
-        assert res.swingInUnlock is False, f'解锁模式未停止 CoreHUD swingTicker OnUpdate: {dict(res)}'
+        assert res.prismInUnlock is False, f'解锁模式未停止棱镜双翼中央状态光棱脉动: {dict(res)}'
         assert res.flowInUnlock is False, f'解锁模式未停止双翼 LivingFlow 动效: {dict(res)}'
         assert res.dragApplied is True and res.cancelRestored is True, f'拖动后取消未无损回滚坐标: {dict(res)}'
         assert res.savePersisted is True, f'拖动保存+重载未持久化新坐标: {dict(res)}'
@@ -398,37 +404,53 @@ def run_all():
 
     check('审计回归-04：10 职业矢量 TGA 图标与 PixelPerfect 吸附', test_04_class_icons_and_pixel_perfect)
 
-    # 5. CoreHUD Orb, Upper Twin Bars, Target Center HP + Right %, ToT Plan A + Aura Width Avoidance
+    # 5. Phase 5 Prism Twin-Wings, Combo Above/Below Toggle, Target Inset Layout & Top-Right ToT Full-Width Auras
     def test_05_corehud_orb_upper_and_target_tot():
         lua, mock, _ = boot_full()
         res = lua.eval(r'''function(mock)
             local CH = kkowoUI._CoreHUD
             local mod = kkowoUI.Modules.Get("coreHUD")
+            local mf = kkowoUI.Modules.Get("motionFX")
             local cf = CH.coreFrame
             local tf = CH.topTargetFrame
-            -- Out of combat idle: spinArc MUST be hidden & stopped (zero idle spinning/blinking!)
+            -- Out of combat normal: prism glow MUST be hidden & stopped (zero idle blinking!)
             mock.SetInCombat(false)
-            mod:GetDB().orbGlow = true
-            CH.RefreshOrbVisual()
-            local idleSpinStopped = (not cf._orb._spinArc:IsShown())
-                and (not (cf._orb._spinAG and cf._orb._spinAG:IsPlaying()))
-                and (not (cf._orb._haloAG and cf._orb._haloAG:IsPlaying()))
-            -- In combat energized: spinArc shows & spins in BLEND with colored tint
+            mock.SetResting(false)
+            CH.UpdatePrismState(false, true)
+            local idlePrismQuiet = (cf._prismStateKey == "normal")
+                and (not cf._prism._glow:IsShown())
+                and (not (cf._prism._glowAG and cf._prism._glowAG:IsPlaying()))
+            -- Rested OOC: static star-blue prism (zero pulse flicker)
+            mock.SetResting(true)
+            CH.UpdatePrismState(false, true)
+            local restedStatic = (cf._prismStateKey == "rested")
+                and cf._prism._glow:IsShown()
+                and (not (cf._prism._glowAG and cf._prism._glowAG:IsPlaying()))
+            -- In combat: crimson prism glow activates and pulses
+            mock.SetResting(false)
             mock.SetInCombat(true)
-            CH.RefreshOrbVisual()
-            local spinBlend = cf._orb._spinArc._blendMode or "BLEND"
-            local spinCol = cf._orb._spinArc._vertexColor
-            local spinNotPureWhite = not (spinCol and spinCol[1] > 0.98 and spinCol[2] > 0.98 and spinCol[3] > 0.98 and (spinCol[4] or 1) > 0.85)
-            local shownWhenOn = cf._orb._halo:IsShown() and cf._orb._spinArc:IsShown()
-            -- Turning orbGlow off hides halo + spin arcs cleanly even in combat
-            mod:GetDB().orbGlow = false
-            CH.RefreshOrbVisual()
-            local hiddenWhenOff = (not cf._orb._halo:IsShown()) and (not cf._orb._spinArc:IsShown()) and (not cf._orb._spinArc2:IsShown())
-            mod:GetDB().orbGlow = true
+            CH.UpdatePrismState(false, true)
+            local combatPulsing = (cf._prismStateKey == "combat")
+                and cf._prism._glow:IsShown()
+                and (cf._prism._glowAG and cf._prism._glowAG:IsPlaying() == true)
+            -- Minimal mode (intensity == "off") suppresses prism pulse even in combat
+            mf:GetDB().intensity = "off"
+            CH.UpdatePrismState(false, true)
+            local hiddenWhenOff = (not cf._prism._glow:IsShown())
+                and (not (cf._prism._glowAG and cf._prism._glowAG:IsPlaying()))
+            mf:GetDB().intensity = "med"
             mock.SetInCombat(false)
-            CH.RefreshOrbVisual()
-            local rightGrooveHidden = (cf._rightTopGroove == nil) or (not cf._rightTopGroove:IsShown())
-            local hasManaTop = cf._manaTopWing ~= nil
+            CH.UpdatePrismState(false, true)
+
+            -- Combo bar flexible above/below anchoring
+            mod:GetDB().comboPosition = "above"
+            CH.AnchorComboBar()
+            local comboAbovePt, _, comboAboveRelPt = cf._classPips:GetPoint(1)
+            mod:GetDB().comboPosition = "below"
+            CH.AnchorComboBar()
+            local comboBelowPt, _, comboBelowRelPt = cf._classPips:GetPoint(1)
+
+            -- Target bar inset % + ToT docked flush above top-right + full-width auras (zero shrink/jump!)
             local hasPctText = tf._hpPctText ~= nil
             local totPt, totRel, totRelPt = tf._totBar:GetPoint(1)
             CH.UpdateTargetAuraWidth(true)
@@ -436,13 +458,14 @@ def run_all():
             CH.UpdateTargetAuraWidth(false)
             local wNoToT = tf._auraHost:GetWidth()
             return {
-                idleSpinStopped = idleSpinStopped,
-                spinBlend = spinBlend,
-                spinNotPureWhite = spinNotPureWhite,
+                idlePrismQuiet = idlePrismQuiet,
+                restedStatic = restedStatic,
+                combatPulsing = combatPulsing,
                 hiddenWhenOff = hiddenWhenOff,
-                shownWhenOn = shownWhenOn,
-                rightGrooveHidden = rightGrooveHidden,
-                hasManaTop = hasManaTop,
+                comboAbovePt = tostring(comboAbovePt),
+                comboAboveRelPt = tostring(comboAboveRelPt),
+                comboBelowPt = tostring(comboBelowPt),
+                comboBelowRelPt = tostring(comboBelowRelPt),
                 hasPctText = hasPctText,
                 totPt = tostring(totPt),
                 totRelPt = tostring(totRelPt),
@@ -450,16 +473,18 @@ def run_all():
                 wNoToT = wNoToT,
             }
         end''')(mock)
-        assert res.idleSpinStopped is True, f'脱战静止时中球流光弧仍在空转/呼吸闪烁: {dict(res)}'
-        assert res.spinBlend == 'BLEND' and res.spinNotPureWhite is True, f'双翼中球存在纯白 ADD 过爆风险: {res}'
-        assert res.shownWhenOn is True and res.hiddenWhenOff is True, f'双翼中球光效开关控制异常: {res}'
-        assert res.rightGrooveHidden is True and res.hasManaTop is True, f'双翼上沿蓝条回蓝条配置异常: {res}'
-        assert res.hasPctText is True, '目标条缺少右侧百分比独立文字'
-        assert res.totPt == 'TOPRIGHT' and res.totRelPt == 'BOTTOMRIGHT', f'ToT 未按方案 A 锚定在目标条右下悬挂: {res}'
-        assert float(res.wWithToT) < float(res.wNoToT), f'ToT 显示时目标光环区未自动收缩避让: {res.wWithToT} vs {res.wNoToT}'
-        return f'受控彩光(BLEND/关即隐) + 上沿双条 + 目标居中血量/右侧% + ToT右下胶囊 + 光环避让({res.wWithToT:.0f}<{res.wNoToT:.0f}) 全部通过'
+        assert res.idlePrismQuiet is True, f'脱战静止时光棱背光仍在闪烁: {dict(res)}'
+        assert res.restedStatic is True, f'休息态光棱未进入静态星蓝状态: {dict(res)}'
+        assert res.combatPulsing is True and res.hiddenWhenOff is True, f'进战态光棱脉动或精简档静默控制异常: {dict(res)}'
+        assert res.comboAbovePt == 'BOTTOM' and res.comboAboveRelPt == 'TOP', f'连击点上方切换锚点异常: {dict(res)}'
+        assert res.comboBelowPt == 'TOP' and res.comboBelowRelPt == 'BOTTOM', f'连击点下方切换锚点异常: {dict(res)}'
+        assert res.hasPctText is True, '目标条缺少右端独立百分比文字'
+        assert res.totPt == 'BOTTOMRIGHT' and res.totRelPt == 'TOPRIGHT', f'ToT 未紧贴目标条右上顶沿: {dict(res)}'
+        assert abs(float(res.wWithToT) - float(res.wNoToT)) < 0.01 and float(res.wWithToT) >= 260.0, \
+            f'ToT 置于右上后下方目标光环区应始终保持全幅等宽零收缩: {res.wWithToT} vs {res.wNoToT}'
+        return f'棱镜光棱(脱战静/休息星蓝/进战脉动/精简隐) + 连击上下切位 + ToT右上紧贴 + 全幅光环({res.wWithToT:.0f}px) 全部通过'
 
-    check('审计回归-05：双翼中球/上沿双条、目标条排版与 ToT 光环避让', test_05_corehud_orb_upper_and_target_tot)
+    check('审计回归-05：棱镜双翼状态光棱、连击上下位、目标排版与全幅光环', test_05_corehud_orb_upper_and_target_tot)
 
     # 6. 3 Independent Lossless Geometric Scales
     def test_06_three_independent_lossless_scales():
@@ -1211,15 +1236,14 @@ def run_all():
             assert hdr[2] == 2 and w == 128 and h == 128 and hdr[16] == 32, f'{fn} 规格不符: {w}x{h}x{hdr[16]}'
         mb_src = (ADDON_BASE / 'kkowoUI_QoL' / 'MarkBar.lua').read_text(encoding='utf-8')
         assert 'local actIconSz = iconSz' in mb_src, 'MarkBar 右侧 3 钮图标未与左侧标记 1:1 等大'
-        w_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CoreHUD' / 'CoreHUD_Wings.lua').read_text(encoding='utf-8')
         xp_src = (ADDON_BASE / 'kkowoUI_QoL' / 'XPBar.lua').read_text(encoding='utf-8')
-        assert 'SetVertexColor(1, 1, 1, 1)' in w_src and 'SetVertexColor(1, 1, 1, 1)' in xp_src, \
-            '重绘全彩职业图标未采用原色渲染(1,1,1,1)'
+        assert 'SetVertexColor(1, 1, 1, 1)' in xp_src, \
+            'XPBar 重绘全彩职业图标未采用原色渲染(1,1,1,1)'
         return 'Clear/Ready/Pull 256x256 + RestZzz/LockShield 128x128 + 标记条等大对齐 + 职业图标原色渲染全部通过'
 
     check('审计回归-18：F3 标记条图标等大对齐与全彩职业图标原色渲染', test_18_f3_markbar_assets_and_fullcolor_classes)
 
-    # 19. F2 Cast-Orb Hub + #1 Rested + #2 Range Fade + #3/#9 Threat/Mana/ToT + #8 Target Cast Interrupt
+    # 19. Phase 5 Prism State Language + #1 Rested Star-Blue + #2 Range Fade + #3/#9 Threat/Mana + #8 Target Cast Interrupt
     def test_19_cast_orb_and_micro_indicators():
         lua, mock, _ = boot_full()
         t19_sec_clip = mock.NewSecret('DoesClipChildren')
@@ -1233,51 +1257,25 @@ def run_all():
         res = lua.eval(r'''(function()
             local CH = kkowoUI._CoreHUD
             local cf = CH.coreFrame
-            local orb = cf._orb
+            local prism = cf._prism
             local mod = kkowoUI.Modules.Get("coreHUD")
 
-            -- F2: Luminous Cast-Orb ring + latency arc + radial channel ticks ABOVE cd (Wrack / Mind Flay / 15-tick Hellfire) + delay pulse + interrupt finish
-            local function countOrbTicks()
-                local n = 0
-                if orb._tickDots then
-                    for _, d in ipairs(orb._tickDots) do if d:IsShown() then n = n + 1 end end
-                end
-                return n
-            end
-            CH.SetOrbTimerArc(GetTime(), 2.5, 1.0, 0.43, 0.11, { isCast = true, isChannel = true, latency = 0.25, spellID = 5143 })
-            local castRingShown = orb._cd:IsShown() and orb._cdGlow:IsShown()
-            local latencyShown = orb._latencyCD and orb._latencyCD:IsShown()
-            local tickCount = countOrbTicks()
-            local tickHostAboveCD = orb._tickHost ~= nil and orb._tickHost:GetFrameLevel() > orb._cd:GetFrameLevel()
-            -- Warlock Wrack (折磨, 1316697 = 6 ticks -> 5 dividers)
-            CH.SetOrbTimerArc(GetTime(), 6.0, 0.62, 0.36, 0.96, { isCast = true, isChannel = true, spellID = 1316697, spellName = "折磨" })
-            local wrackOrbTicks = countOrbTicks()
-            -- Priest Mind Flay by name alias (精神鞭挞, nil spellID -> 3 ticks -> 2 dividers)
-            CH.SetOrbTimerArc(GetTime(), 3.0, 0.62, 0.36, 0.96, { isCast = true, isChannel = true, spellID = nil, spellName = "精神鞭挞" })
-            local flayOrbTicks = countOrbTicks()
-            -- 15-tick Hellfire / 15s Drain Life (403677 -> 14 dividers)
-            CH.SetOrbTimerArc(GetTime(), 15.0, 0.62, 0.36, 0.96, { isCast = true, isChannel = true, spellID = 403677, spellName = "吸取生命" })
-            local drain15OrbTicks = countOrbTicks()
-            local delayOK = pcall(CH.PlayOrbDelayPulse) == true
-            local finishOK = pcall(CH.PlayOrbCastFinish, "interrupt") == true
-            CH.SetOrbTimerArc(nil, nil)
-            local clearedClean = (not orb._cd:IsShown()) and (not orb._latencyCD:IsShown()) and countOrbTicks() == 0
-
-            -- #1 Rested Indicator: OOC resting -> shown & breathing; unlock quiet -> animation stopped; combat/outside -> hidden
+            -- #1 Rested Star-Blue State (zero glued Zzz sticker): OOC resting -> static star-blue; unlock quiet -> hidden; outside -> normal
             local origRest = _G.IsResting
             _G.IsResting = function() return true end
             CH.UpdateRestedIndicator(true)
-            local restShownOOC = orb._restRing:IsShown() and orb._restBadge:IsShown()
+            local restShownOOC = (cf._prismStateKey == "rested") and prism._glow:IsShown()
+                and (not (prism._glowAG and prism._glowAG:IsPlaying()))
             kkowoUI.Mover.SetUnlockOverride(true)
             CH.UpdateRestedIndicator(true)
-            local restQuietUnlock = (not (orb._restRingAG and orb._restRingAG:IsPlaying()))
+            local restQuietUnlock = (not prism._glow:IsShown()) and (not (prism._glowAG and prism._glowAG:IsPlaying()))
             kkowoUI.Mover.SetUnlockOverride(nil)
             _G.IsResting = function() return false end
             CH.UpdateRestedIndicator(true)
-            local restHiddenOutside = (not orb._restRing:IsShown()) and (not orb._restBadge:IsShown())
+            local restHiddenOutside = (cf._prismStateKey == "normal") and (not prism._glow:IsShown())
             _G.IsResting = origRest
 
-            -- #2 Range Fade: 0 active ticks when no target/pet; activates & fades when target out of range; stops cleanly on clear
+            -- #2 Range Fade: 0 active ticks when no target/pet; activates & fades cleanly (0.55, no floating badge) when target out of range; stops on clear
             local ticksNoUnit = kkowoUI.Motion.GetActiveTextTickCount()
             local origEx, origUIR = _G.UnitExists, _G.UnitInRange
             _G.UnitExists = function(u) return u == "player" or u == "target" end
@@ -1285,7 +1283,7 @@ def run_all():
             CH.topTargetFrame:Show()
             CH.SyncRangeFadeTicker()
             local ticksWithTarget = kkowoUI.Motion.GetActiveTextTickCount()
-            local outOfRangeDetected = CH.topTargetFrame._kkOutOfRange == true and CH.topTargetFrame._rangeBadge:IsShown()
+            local outOfRangeDetected = CH.topTargetFrame._kkOutOfRange == true and (CH.topTargetFrame._rangeBadge == nil)
             _G.UnitExists, _G.UnitInRange = origEx, origUIR
             CH.topTargetFrame:Hide()
             CH.SyncRangeFadeTicker()
@@ -1304,10 +1302,10 @@ def run_all():
             _G.UnitPower, _G.UnitPowerMax, _G.UnitPowerType, _G.UnitThreatSituation, _G.UnitAffectingCombat = origUP, origUM, origPT, origTS, origCbt
             CH.UpdateThreatAndManaGlow()
 
-            -- #8 CastbarMotion standalone full bar default + Mover secret DoesClipChildren guard
+            -- #8 CastbarMotion standalone full bar with restored left icon (IsOrbActive == false) + Mover secret DoesClipChildren guard
             local cm = kkowoUI.Modules.Get("castbarMotion")
             local cmDB = cm and cm:GetDB()
-            local orbCastActive = mod:IsOrbCastRingActive() == true
+            local orbInactive = (mod:IsOrbActive() == false) and (mod:IsOrbCastRingActive() == false)
             local ov = _G.kkowoUI_CastbarOverlay
             -- Test REAL secret sentinels on BOTH child frame (DoesClipChildren/IsShown) AND region (IsObjectType/IsShown)
             -- inside Mover.ContentInsets (BugSack #28) + ModernChrome_Panels GuardWindowTree!
@@ -1331,16 +1329,6 @@ def run_all():
             local panelSecretOK = pcall(kkowoUI._MC.windowPolish.ApplyFontClipGuard) == true
 
             return {
-                castRingShown = castRingShown,
-                latencyShown = latencyShown,
-                tickCount = tickCount,
-                tickHostAboveCD = tickHostAboveCD,
-                wrackOrbTicks = wrackOrbTicks,
-                flayOrbTicks = flayOrbTicks,
-                drain15OrbTicks = drain15OrbTicks,
-                delayOK = delayOK,
-                finishOK = finishOK,
-                clearedClean = clearedClean,
                 restShownOOC = restShownOOC,
                 restQuietUnlock = restQuietUnlock,
                 restHiddenOutside = restHiddenOutside,
@@ -1350,8 +1338,8 @@ def run_all():
                 ticksAfterClear = ticksAfterClear,
                 lowManaShown = lowManaShown,
                 otShown = otShown,
-                orbCastActive = orbCastActive,
-                cmFullBarDefault = cmDB and cmDB.compactWithOrb == false,
+                orbInactive = orbInactive,
+                cmShowLeftIcon = cmDB and cmDB.showLeftIcon ~= false,
                 cmInterrupt = cmDB and cmDB.targetInterruptVisual == true,
                 cmTickHostAboveBar = ov ~= nil and ov._tickHost ~= nil and ov._tickHost:GetFrameLevel() > ov._bar:GetFrameLevel(),
                 moverSecretOK = moverSecretOK,
@@ -1388,25 +1376,21 @@ def run_all():
         mover_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'Mover.lua').read_text(encoding='utf-8')
         assert 'not F.IsSecret(clips)' in mover_src and 'not F.IsSecret(m)' in mover_src, \
             'Mover.lua 缺少 DoesClipChildren / IsObjectType 的 12.1 机密布尔守卫'
-        assert res.castRingShown and res.latencyShown and int(res.tickCount) == 2 and res.tickHostAboveCD and res.delayOK and res.finishOK and res.clearedClean, \
-            f'F2 施法星环/延迟弧/引导刻度/打退/打断异常: {res}'
-        assert int(res.wrackOrbTicks) == 5 and int(res.flayOrbTicks) == 2 and int(res.drain15OrbTicks) == 14, \
-            f'施法圆环引导分段跳数异常(折磨=5/鞭挞=2/15s吸取=14): {res}'
-        assert res.restShownOOC and res.restQuietUnlock and res.restHiddenOutside, f'#1 休息星光 Zzz 状态切换异常: {res}'
+        assert res.restShownOOC and res.restQuietUnlock and res.restHiddenOutside, f'#1 休息星蓝光棱状态切换异常: {dict(res)}'
         assert int(res.ticksNoUnit) == 0 and int(res.ticksWithTarget) == 1 and res.outOfRangeDetected and int(res.ticksAfterClear) == 0, \
-            f'#2 超距淡隐或无目标零轮询异常: {res}'
-        assert res.lowManaShown and res.otShown, f'#3 低蓝/OT 边缘呼吸预警异常: {res}'
-        assert res.orbCastActive and res.cmFullBarDefault and res.cmInterrupt and res.cmTickHostAboveBar, \
-            f'施法条独立完整条默认项/刻度层/#8 目标可打断异常: {res}'
+            f'#2 超距淡隐或无目标零轮询异常: {dict(res)}'
+        assert res.lowManaShown and res.otShown, f'#3 低蓝/OT 边缘呼吸预警异常: {dict(res)}'
+        assert res.orbInactive and res.cmShowLeftIcon and res.cmInterrupt and res.cmTickHostAboveBar, \
+            f'施法条恢复左侧图标/刻度层/#8 目标可打断异常: {dict(res)}'
         assert res.moverSecretOK, 'Mover.ContentInsets 遇 12.1 机密 DoesClipChildren 布尔值不应抛错'
         assert cb_res.ovShown and float(cb_res.barA) >= 0.99 and int(cb_res.shownTicks) == 5, \
             f'独立施法条折磨(1316697)应显示完整横条与 5 条分段刻度: {cb_res}'
         cm_src = (ADDON_BASE / 'kkowoUI_CoreHUD' / 'CastbarMotion.lua').read_text(encoding='utf-8')
         assert 'targetCastEvFrame' in cm_src and 'SetAlphaFromBoolean' in cm_src, \
             'CastbarMotion 缺少独立 targetCastEvFrame 或 12.1 SetAlphaFromBoolean 机密适配'
-        return 'F2施法星环(延迟弧+径向分段刻度[折磨5/鞭挞2/15s14]+打退+打断) + 独立施法条(5段刻度) + Mover机密守卫 + #1/#2/#3/#8 全部通过'
+        return '棱镜休息星蓝(无贴片) + 超距静默淡出(无浮标) + 低蓝/OT预警 + 独立施法条(左侧图标+5段刻度) + Mover机密守卫 全部通过'
 
-    check('审计回归-19：F2 施法星环与 #1/#2/#3/#8/#9 状态微指示器', test_19_cast_orb_and_micro_indicators)
+    check('审计回归-19：棱镜状态语汇与 #1/#2/#3/#8/#9 微指示器', test_19_cast_orb_and_micro_indicators)
 
     # 20. Integrated Left-Rail Dark-Glass Chat Panel, Clipped Right-Edge Zero Void & Dynamic Tab Resize
     def test_20_modern_chat_card_and_tab_resize():
@@ -1708,8 +1692,8 @@ def run_all():
         mock.StepTime(1.2, 24)
         city = lua.eval(r'''(function()
             local ch = kkowoUI._CoreHUD
-            local orb = ch and ch.coreFrame and ch.coreFrame._orb
-            local restShown = orb and orb._restRing and orb._restRing:IsShown() == true
+            local cf = ch and ch.coreFrame
+            local restShown = cf and cf._prismStateKey == "rested" and cf._prism and cf._prism._glow:IsShown() == true
             local xpShown = _G.kkowoUI_XPBar and _G.kkowoUI_XPBar:IsShown() == true
             local ih = kkowoUI.Modules.Get("immersiveHUD")
             local diag = ih:InspectFadeState()
@@ -2023,7 +2007,7 @@ def run_all():
         mock.AdvanceTime(0.30)
         mid_tgt = lua.eval(r'''(function()
             local tf = kkowoUI._CoreHUD.topTargetFrame
-            return { shown = tf:IsShown(), oor = tf._kkOutOfRange == true, badge = tf._rangeBadge and tf._rangeBadge:IsShown() }
+            return { shown = tf:IsShown(), oor = tf._kkOutOfRange == true, hasBadge = tf._rangeBadge ~= nil }
         end)()''')
 
         # 2) Walk further away / press ESC -> WoW clears target -> PLAYER_TARGET_CHANGED fires
@@ -2034,7 +2018,7 @@ def run_all():
         mock.AdvanceTime(0.50)
         after_tgt = lua.eval(r'''(function()
             local tf = kkowoUI._CoreHUD.topTargetFrame
-            return { shown = tf:IsShown(), oor = tf._kkOutOfRange == true, badge = tf._rangeBadge and tf._rangeBadge:IsShown() }
+            return { shown = tf:IsShown(), oor = tf._kkOutOfRange == true, hasBadge = tf._rangeBadge ~= nil }
         end)()''')
 
         # 3) Same regression for Pet: out-of-range pet dismissed -> petFrame MUST stay hidden!
@@ -2060,8 +2044,8 @@ def run_all():
             _G.CheckInteractDistance = _G.__T26_ORIG_CID
         ''')
 
-        assert mid_tgt.shown is True and mid_tgt.oor is True, f'超距 NPC 未进入超距淡隐态: {dict(mid_tgt)}'
-        assert after_tgt.shown is False and after_tgt.oor is False and after_tgt.badge is False, \
+        assert mid_tgt.shown is True and mid_tgt.oor is True and mid_tgt.hasBadge is False, f'超距 NPC 未进入静默超距淡隐态: {dict(mid_tgt)}'
+        assert after_tgt.shown is False and after_tgt.oor is False and after_tgt.hasBadge is False, \
             f'NPC 离远脱目标后目标条被 Theme.FadeTo 复活残留（ESC 关不掉 Bug）: {dict(after_tgt)}'
         assert mid_pet.shown is True and mid_pet.oor is True, f'超距宠物未进入超距淡隐态: {dict(mid_pet)}'
         assert after_pet.shown is False and after_pet.oor is False, \
@@ -2313,7 +2297,7 @@ def run_all():
             local cm = kkowoUI.Modules.Get("castbarMotion")
             if not cm then return { ok = false, reason = "no_cm" } end
             cm:SetEnabled(true)
-            cm:GetDB().compactWithOrb = true
+            cm:GetDB().interruptSound = false
             local W = _G.EllesmereUI.Widgets
             local origDual = W.DualRow
             local captured = {}
@@ -2336,18 +2320,18 @@ def run_all():
                 end
             end
             W.DualRow = origDual
-            local slot = captured["去重施法图标"]
+            local slot = captured["含焦点打断音"]
             if not (slot and type(slot.disabled) == "function" and type(slot.disabledTooltip) == "function") then
-                cm:GetDB().compactWithOrb = false
+                cm:GetDB().interruptSound = true
                 return { ok = false, reason = "no_slot" }
             end
-            local disWhenOnCompact = slot.disabled()
+            local disWhenOnChildOff = slot.disabled()
             local tipWhenOn = slot.disabledTooltip()
             cm:SetEnabled(false)
             local tipWhenOff = slot.disabledTooltip()
             cm:SetEnabled(true)
-            cm:GetDB().compactWithOrb = false
-            return { ok = true, disWhenOnCompact = disWhenOnCompact, tipWhenOn = tipWhenOn, tipWhenOff = tipWhenOff }
+            cm:GetDB().interruptSound = true
+            return { ok = true, disWhenOnCompact = disWhenOnChildOff, tipWhenOn = tipWhenOn, tipWhenOff = tipWhenOff }
         end''')(mock)
         assert opt_tip.ok is True and opt_tip.disWhenOnCompact is True \
             and (opt_tip.tipWhenOn is None or '总开关' not in str(opt_tip.tipWhenOn)) \
@@ -3069,7 +3053,7 @@ process.stdout.write(JSON.stringify(res));
 
     check('审计回归-28：Tools/check.js 红线拦截反向自检（防门禁失效）', test_28_static_checker_negative_selftest)
 
-    # 29. /kktest orb MUST clear cast/latency arcs at 1.6s interrupt and auto-restore at 3.6s without lingering orb ring blink
+    # 29. /kktest orb MUST preview prism state + OT + low-mana glows and auto-restore at 2.4s without lingering glow
     def test_29_kktest_orb_no_lingering_blink():
         lua, mock, _ = boot_full()
         mock.SetResting(False)
@@ -3077,42 +3061,31 @@ process.stdout.write(JSON.stringify(res));
         res = lua.eval(r'''function(mock)
             local TH = kkowoUI.TestHarness
             local ch = kkowoUI._CoreHUD
-            local orb = ch.coreFrame._orb
+            local cf = ch.coreFrame
             assert(TH.HandleSlash("orb") == true, "/kktest orb 返回 false")
-            local cdOnStart = orb._cd:IsShown() and orb._latencyCD:IsShown()
-            local restShownStart = orb._restRing:IsShown()
-            local restPulsingStart = orb._restRingAG and orb._restRingAG:IsPlaying() == true
-            -- Advance past 0.8s delay pulse and 1.6s interrupt -> cast & latency arcs MUST be cleared!
-            mock.AdvanceTime(0.9)
-            mock.AdvanceTime(0.8)
-            local cdClearedAtInterrupt = (not orb._cd:IsShown()) and (not orb._cdGlow:IsShown()) and (not orb._latencyCD:IsShown())
-            -- Advance past 3.6s auto-restore -> ALL preview glows/rings MUST cleanly restore!
-            mock.AdvanceTime(2.2)
-            local afterClean = (not orb._restRing:IsShown())
-                and (not orb._restBadge:IsShown())
-                and (not (orb._restRingAG and orb._restRingAG:IsPlaying()))
-                and (not orb._spinArc:IsShown())
-                and (not (orb._spinAG and orb._spinAG:IsPlaying()))
-                and (not (orb._haloAG and orb._haloAG:IsPlaying()))
-                and (not ch.coreFrame._hpWing._otGlow:IsShown())
-                and (not ch.coreFrame._ppWing._lowManaGlow:IsShown())
-                and (not orb._cd:IsShown())
-                and (not orb._latencyCD:IsShown())
+            local otOnStart = cf._hpWing._otGlow:IsShown()
+            local manaOnStart = cf._ppWing._lowManaGlow:IsShown()
+            local prismReady = cf._prism ~= nil and cf._chassis ~= nil
+            -- Advance past 2.4s auto-restore -> ALL preview glows MUST cleanly restore!
+            mock.AdvanceTime(2.6)
+            local afterClean = (not cf._hpWing._otGlow:IsShown())
+                and (not cf._ppWing._lowManaGlow:IsShown())
+                and (not cf._prism._glow:IsShown())
+                and (not (cf._prism._glowAG and cf._prism._glowAG:IsPlaying()))
+                and cf._prismStateKey == "normal"
             return {
-                cdOnStart = cdOnStart,
-                restShownStart = restShownStart,
-                restPulsingStart = restPulsingStart,
-                cdClearedAtInterrupt = cdClearedAtInterrupt,
+                otOnStart = otOnStart,
+                manaOnStart = manaOnStart,
+                prismReady = prismReady,
                 afterClean = afterClean,
             }
         end''')(mock)
-        assert res.cdOnStart is True and res.restShownStart is True and res.restPulsingStart is False, \
-            f'/kktest orb 启动态异常（施法弧未亮或休息外环异常抖闪）: {dict(res)}'
-        assert res.cdClearedAtInterrupt is True, f'/kktest orb 1.6s 打断时未清理施法/延迟弧: {dict(res)}'
-        assert res.afterClean is True, f'/kktest orb 3.6s 演示结束后未自动还原，导致中间圆环与预警光晕残留: {dict(res)}'
-        return '/kktest orb 启动清晰 + 1.6s打断即清施法/延迟弧 + 3.6s自动还原无圆环残留闪烁'
+        assert res.prismReady is True and res.otOnStart is True and res.manaOnStart is True, \
+            f'/kktest orb 启动态异常（棱镜/OT/低蓝预警未亮起）: {dict(res)}'
+        assert res.afterClean is True, f'/kktest orb 2.4s 演示结束后未自动还原，导致预警光晕残留: {dict(res)}'
+        return '/kktest orb 棱镜双翼+OT/低蓝预警演示清晰 + 2.4s 自动还原无光晕残留'
 
-    check('审计回归-29：/kktest orb 打断清弧与 3.6s 自动还原防持续闪烁', test_29_kktest_orb_no_lingering_blink)
+    check('审计回归-29：/kktest orb 棱镜状态演示与 2.4s 自动还原防残留', test_29_kktest_orb_no_lingering_blink)
 
     # 30. Beast Training (Enum.TrainerType.Pet): ZERO taint calls to ClassTrainerFrame_Update / FilterDropdown / ScrollToBegin + guaranteed available/used/unavailable refresh on 1st open & UNIT_PET
     def test_30_beast_training_zero_taint_and_one_open_refresh():
@@ -5275,6 +5248,200 @@ OpenMap = { GetModule = function(_, name) if name == "worldmap" then return WM_Z
         return 'Tooltip 全量汉化/拆键/提前加载 + KeybindBoard/NodeReminder 中文补全 + 6 补丁 Title-zhCN 统一与幂等全部通过'
 
     check('审计回归-64：Phase 4 全量简体中文化与 Patches Title-zhCN 统一', test_64_phase4_full_zhcn_and_patches_titles)
+
+    # 65. Phase 5: Global visual unification + restrained motion primitives + Prism Twin-Wings/Target/Pet + CompanionSkin
+    def test_65_phase5_visual_motion_prism_and_companion_skin():
+        # A) Source invariants: StyleRoundedPanel / StyleCloseButton / LiveRecorder zero BackdropTemplate / BuffReminder / InstanceTracker / CompanionSkin
+        theme_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'Theme.lua').read_text(encoding='utf-8')
+        motion_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'MotionEngine.lua').read_text(encoding='utf-8')
+        st_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'StyleTokens.lua').read_text(encoding='utf-8')
+        rec_src = (ADDON_BASE / 'kkowoUI' / 'Core' / 'LiveRecorder.lua').read_text(encoding='utf-8')
+        it_src = (ADDON_BASE / 'kkowoUI_QoL' / 'InstanceTracker.lua').read_text(encoding='utf-8')
+        br_src = (ADDON_BASE / 'kkowoUI_ClassPack' / 'BuffReminder.lua').read_text(encoding='utf-8')
+        kb_src = (ADDON_BASE / 'kkowoUI_KeybindBoard' / 'KeybindBoard.lua').read_text(encoding='utf-8')
+        lt_src = (ADDON_BASE / 'kkowoUI_QoL' / 'LootToast.lua').read_text(encoding='utf-8')
+        auc_src = (ADDON_BASE / 'kkowoUI_Integrations' / 'AuctionSkin.lua').read_text(encoding='utf-8')
+
+        assert 'function Theme.StyleRoundedPanel' in theme_src and 'function Theme.StyleCloseButton' in theme_src, \
+            'Theme.lua 缺少 StyleRoundedPanel / StyleCloseButton 统一原语'
+        assert 'ST.Hairline' in theme_src, 'Theme.lua 缺少物理 1px ST.Hairline 对齐'
+        for fn in ('M.PlayPanelOpen', 'M.HidePanelSmooth', 'M.AttachPanelFade', 'M.AttachButtonHover', 'M.PlayProcPulse'):
+            assert fn in motion_src, f'MotionEngine.lua 缺少轻动效原语 {fn}'
+        for fxk in ('fx_panelFade', 'fx_buttonHover', 'fx_procFeedback'):
+            assert fxk in st_src, f'StyleTokens.lua 缺少 Phase 5 动效开关 {fxk}'
+        assert 'BackdropTemplate' not in rec_src and 'SetBackdrop(' not in rec_src, \
+            'LiveRecorder.lua 仍残留旧 BackdropTemplate / SetBackdrop'
+        assert 'StyleRoundedPanel' in it_src and 'StyleCloseButton' in it_src, \
+            'InstanceTracker.lua 未切换为统一暗玻璃圆角面板与关闭钮'
+        assert 'ST.MaskIcon' in br_src and 'AttachPanelFade' in br_src, \
+            'BuffReminder.lua 未升级为圆角暗玻璃卡与淡入'
+        assert 'AttachPanelFade' in kb_src and 'AttachButtonHover' in kb_src, \
+            'KeybindBoard.lua 缺少面板淡入与按钮悬停动效'
+        assert 'ApplyFont' in auc_src, 'AuctionSkin.lua 字体未统一路由至 F.Theme.ApplyFont'
+        assert '"OUTLINE"' not in lt_src, 'LootToast.lua 暗玻璃卡文字残留模糊 OUTLINE 描边'
+
+        # B) Runtime tests: Motion primitives (unlock quiet / off-mode / 0.45s proc throttle) + Prism/Target/Pet/Castbar + CompanionSkin zero-intrusion & lossless disable
+        lua, mock, _ = boot_full()
+        res = lua.eval(r'''function(mock)
+            local F = kkowoUI
+            local ST = F.StyleTokens
+            local M = F.Motion
+            local CH = F._CoreHUD
+            local mf = F.Modules.Get("motionFX")
+
+            -- 1) 3 new motionFX toggles + unlock quiet + off-mode suppression + PlayProcPulse 0.45s throttle
+            local togglesOK = ST.IsFXEnabled("fx_panelFade") and ST.IsFXEnabled("fx_buttonHover") and ST.IsFXEnabled("fx_procFeedback")
+            local pHost = CreateFrame("Frame", nil, UIParent)
+            pHost:SetSize(120, 40)
+            pHost:Show()
+            local pulse1 = M.PlayProcPulse(pHost, { r = 1, g = 0.5, b = 0.2, throttle = 0.45 })
+            local pulseThrottled = M.PlayProcPulse(pHost, { r = 1, g = 0.5, b = 0.2, throttle = 0.45 })
+            mock.AdvanceTime(0.50)
+            local pulse2 = M.PlayProcPulse(pHost, { r = 1, g = 0.5, b = 0.2, throttle = 0.45 })
+            -- Unlock quiet suppresses proc pulse
+            F.Mover.SetUnlockOverride(true)
+            mock.AdvanceTime(0.60)
+            local pulseInUnlock = M.PlayProcPulse(pHost, { r = 1, g = 0.5, b = 0.2, throttle = 0.45 })
+            F.Mover.SetUnlockOverride(nil)
+            -- Off intensity suppresses all 3 toggles
+            mf:GetDB().intensity = "off"
+            local offSuppressed = (not ST.IsFXEnabled("fx_panelFade"))
+                and (not ST.IsFXEnabled("fx_buttonHover"))
+                and (not ST.IsFXEnabled("fx_procFeedback"))
+            mf:GetDB().intensity = "med"
+
+            -- 2) CoreHUD Prism + Pet dock preset + Target Boss gold border & no-power chassis collapse + CastbarMotion above/below
+            local cf = CH.coreFrame
+            local tf = CH.topTargetFrame
+            local pf = CH.petFrame
+            local origClassif = _G.UnitClassification
+            _G.UnitClassification = function() return "worldboss" end
+            CH.UpdateTargetChassisBorder("target")
+            local bossBorderKey = tf._chassis and tf._chassis._kkBorderKey
+            _G.UnitClassification = function() return "elite" end
+            CH.UpdateTargetChassisBorder("target")
+            local eliteBorderKey = tf._chassis and tf._chassis._kkBorderKey
+            _G.UnitClassification = origClassif
+            CH.UpdateTargetChassisBorder("target")
+
+            -- Target no-power seamless chassis height collapse via real UpdateTopTargetHUD
+            local fullH = tf._kkFullH or 38
+            local noPpH = tf._kkNoPpH or 30
+            mock.SetUnit("target", {
+                exists = true, name = "无蓝木桩", guid = "Creature-0-1-0-1-9991-1",
+                hp = 1000, hpMax = 1000, power = 0, powerMax = 0, powerType = 0,
+                canAttack = true, isFriend = false,
+            })
+            CH.UpdateTopTargetHUD(true, true)
+            local hNoPp = tf:GetHeight()
+            mock.SetUnit("target", {
+                exists = true, name = "法师木桩", guid = "Creature-0-1-0-1-9992-1",
+                hp = 1000, hpMax = 1000, power = 200, powerMax = 200, powerType = 0,
+                canAttack = true, isFriend = false,
+            })
+            CH.UpdateTopTargetHUD(true, true)
+            local hFull = tf:GetHeight()
+            mock.SetUnit("target", nil)
+            CH.UpdateTopTargetHUD(true, true)
+
+            -- Pet dock presets ("above" vs "below")
+            CH.ApplyPetDockPreset("above")
+            local posAbove = F.DB.GetPosition("PetHUD")
+            CH.ApplyPetDockPreset("below")
+            local posBelow = F.DB.GetPosition("PetHUD")
+
+            -- CastbarMotion anchorMode above/below
+            local cm = F.Modules.Get("castbarMotion")
+            cm:GetDB().anchorMode = "above"
+            cm:OnRefresh()
+            local cbAbovePt, _, cbAboveRel = _G.kkowoUI_CastbarOverlay:GetPoint(1)
+            cm:GetDB().anchorMode = "below"
+            cm:OnRefresh()
+            local cbBelowPt, _, cbBelowRel = _G.kkowoUI_CastbarOverlay:GetPoint(1)
+            cm:GetDB().anchorMode = "host"
+            cm:OnRefresh()
+
+            -- 3) CompanionSkin: Scales/OpenMap/Fishing zero-intrusion skin + PROTECTED_SKIP + combat defer + lossless OnDisable restore
+            local cs = F.Modules.Get("companionSkin")
+            local scalesF = CreateFrame("Frame", "ScalesFrame", UIParent)
+            scalesF:SetSize(320, 260)
+            local scalesBg = scalesF:CreateTexture(nil, "BACKGROUND")
+            scalesBg:SetAlpha(0.95)
+            local scalesBtn = CreateFrame("Button", nil, scalesF)
+            scalesBtn:SetSize(80, 24)
+            local openMapMenu = CreateFrame("Frame", "OpenMapMenu", UIParent)
+            openMapMenu:SetSize(220, 180)
+            local omBg = openMapMenu:CreateTexture(nil, "BACKGROUND")
+            omBg:SetAlpha(0.90)
+            local fishSet = CreateFrame("Frame", "ForeverFishingSettings", UIParent)
+            fishSet:SetSize(300, 240)
+            local fishBg = fishSet:CreateTexture(nil, "BACKGROUND")
+            fishBg:SetAlpha(0.85)
+            local fishBar = CreateFrame("Frame", "ForeverFishingBar", UIParent)
+            fishBar:SetSize(180, 32)
+            local fishBarBg = fishBar:CreateTexture(nil, "BACKGROUND")
+            fishBarBg:SetAlpha(1.0)
+
+            -- Snapshot keys on third-party frame before skinning to guarantee ZERO key pollution
+            local preKeys = 0
+            for _ in pairs(scalesF) do preKeys = preKeys + 1 end
+
+            cs.RefreshAll()
+            cs.ApplyFrameSkin(fishBar, true) -- MUST be blocked by PROTECTED_SKIP!
+            local postKeys = 0
+            for _ in pairs(scalesF) do postKeys = postKeys + 1 end
+            local bgMutedOn = (scalesBg:GetAlpha() == 0) and (omBg:GetAlpha() == 0) and (fishBg:GetAlpha() == 0)
+            local protectedUntouched = (fishBarBg:GetAlpha() == 1.0)
+                and cs.IsProtectedSkipName("ForeverFishingBar")
+                and cs.IsProtectedSkipName("ForeverFishingCastActionButton")
+                and cs.IsProtectedSkipName("WorldMapFrame")
+
+            -- Lossless restore on disable
+            cs:SetEnabled(false)
+            local bgRestoredOff = (math.abs(scalesBg:GetAlpha() - 0.95) < 0.01)
+                and (math.abs(omBg:GetAlpha() - 0.90) < 0.01)
+                and (math.abs(fishBg:GetAlpha() - 0.85) < 0.01)
+            cs:SetEnabled(true)
+
+            -- Clean up mock globals
+            _G.ScalesFrame, _G.OpenMapMenu, _G.ForeverFishingSettings, _G.ForeverFishingBar = nil, nil, nil, nil
+
+            return {
+                togglesOK = togglesOK,
+                pulse1 = pulse1 == true,
+                pulseThrottled = pulseThrottled == true,
+                pulse2 = pulse2 == true,
+                pulseInUnlock = pulseInUnlock == true,
+                offSuppressed = offSuppressed,
+                bossBorderKey = bossBorderKey,
+                eliteBorderKey = eliteBorderKey,
+                hNoPp = hNoPp, noPpH = noPpH, hFull = hFull, fullH = fullH,
+                petAboveY = posAbove and posAbove.y or 0,
+                petBelowY = posBelow and posBelow.y or 0,
+                cbAbovePt = tostring(cbAbovePt), cbAboveRel = tostring(cbAboveRel),
+                cbBelowPt = tostring(cbBelowPt), cbBelowRel = tostring(cbBelowRel),
+                zeroKeyPollution = (postKeys == preKeys),
+                bgMutedOn = bgMutedOn,
+                protectedUntouched = protectedUntouched,
+                bgRestoredOff = bgRestoredOff,
+            }
+        end''')(mock)
+
+        assert res.togglesOK and res.offSuppressed, f'Phase 5 新增 3 项轻动效开关或精简档静默异常: {dict(res)}'
+        assert res.pulse1 is True and res.pulseThrottled is False and res.pulse2 is True and res.pulseInUnlock is False, \
+            f'PlayProcPulse 0.45s 节流或解锁静默异常: {dict(res)}'
+        assert res.bossBorderKey == 'boss' and res.eliteBorderKey == 'elite', \
+            f'目标底盘首领/精英边框色阶异常: {dict(res)}'
+        assert abs(float(res.hNoPp) - float(res.noPpH)) < 0.5 and abs(float(res.hFull) - float(res.fullH)) < 0.5 and float(res.hNoPp) < float(res.hFull), \
+            f'目标条无资源无缝收缩高度异常: {dict(res)}'
+        assert float(res.petAboveY) > float(res.petBelowY), f'宠物微舱上下快捷停靠坐标异常: {dict(res)}'
+        assert res.cbAbovePt == 'BOTTOM' and res.cbAboveRel == 'TOP' and res.cbBelowPt == 'TOP' and res.cbBelowRel == 'BOTTOM', \
+            f'施法条上下贴合双翼定位异常: {dict(res)}'
+        assert res.zeroKeyPollution and res.bgMutedOn and res.protectedUntouched and res.bgRestoredOff, \
+            f'CompanionSkin 零污染弱表/受保护跳过/停用无损还原异常: {dict(res)}'
+        return '全局圆角暗玻璃/1px/无OUTLINE + 3项轻动效开关与节流/静默 + 棱镜/目标/宠物/施法条重构 + CompanionSkin零污染与停用还原 全部通过'
+
+    check('审计回归-65：Phase 5 视觉统一、轻动效、棱镜双翼与重建插件美化', test_65_phase5_visual_motion_prism_and_companion_skin)
 
     print(f'\n审计专项回归汇总：通过 {len(passes)} / 失败 {len(failures)}')
     return 1 if failures else 0

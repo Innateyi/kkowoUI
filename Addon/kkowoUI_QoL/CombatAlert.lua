@@ -330,13 +330,15 @@ end
 
 PlayAlert = function(alertType, preview)
     if not mod._active then return end
+    if not preview and F.Motion and F.Motion.IsUnlockQuiet and F.Motion.IsUnlockQuiet() then return end
     if not alertFrame then
         BuildFrames()
         ApplySizes()
     end
     local db = mod:GetDB()
     local style = db.alertStyle or "modern"
-    local useAnim = (style ~= "modern") and (db.animation ~= false)
+    local fxOff = F.StyleTokens and F.StyleTokens.GetFXIntensity and F.StyleTokens.GetFXIntensity() == "off"
+    local useAnim = (not fxOff) and (style ~= "modern") and (db.animation ~= false)
     -- 「显示提示文字」在任何风格下都生效（关掉文字 + 开音效 = 只听声音不出字）
     local useText = db.text ~= false
     if not preview and not useAnim and not useText and not db.sound then

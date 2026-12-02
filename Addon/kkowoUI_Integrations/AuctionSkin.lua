@@ -75,11 +75,15 @@ end
 
 local function ApplyCleanFont(fs, size, r, g, b, a, flags)
     if not (Usable(fs) and fs.SetFont) then return end
-    pcall(fs.SetFont, fs, GetFontPath(), size or 12, flags or "")
+    if F.Theme and F.Theme.ApplyFont then
+        F.Theme.ApplyFont(fs, size or 12, flags or "", r, g, b, a)
+    else
+        pcall(fs.SetFont, fs, GetFontPath(), size or 12, flags or "")
+        if r then pcall(fs.SetTextColor, fs, r, g, b, a or 1) end
+    end
     if fs.SetShadowColor then pcall(fs.SetShadowColor, fs, 0, 0, 0, 0.90) end
     if fs.SetShadowOffset then pcall(fs.SetShadowOffset, fs, 1, -1) end
     if fs.SetJustifyV then pcall(fs.SetJustifyV, fs, "MIDDLE") end
-    if r then pcall(fs.SetTextColor, fs, r, g, b, a or 1) end
 end
 
 local function AuctionatorTabs()

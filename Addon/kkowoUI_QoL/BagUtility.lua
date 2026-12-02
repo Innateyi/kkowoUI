@@ -565,7 +565,7 @@ local function EnsureMacroHelperBar()
         macroHelperBar = CreateFrame("Frame", "kkowoUI_MacroHelperBar", mf)
         macroHelperBar:SetSize(480, 56)
         macroHelperBar:SetPoint("TOPLEFT", mf, "BOTTOMLEFT", 0, -4)
-        F.Theme.StylePanel(macroHelperBar, 0.92, 0.85)
+        F.Theme.StyleRoundedPanel(macroHelperBar, { alpha = 0.92, borderAlpha = 0.86, radius = 7 })
 
         local function makeBtn(text, w, x, y, tip, onClick)
             local b = CreateFrame("Button", nil, macroHelperBar)
@@ -823,7 +823,11 @@ local function EnsureLVILFrame()
     lvilFrame._emptyFS = emptyFS
 
     local hdrLine = lvilFrame:CreateTexture(nil, "BORDER")
-    hdrLine:SetHeight(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then
+        F.StyleTokens.Hairline(hdrLine, false)
+    else
+        hdrLine:SetHeight(1)
+    end
     hdrLine:SetPoint("TOPLEFT", lvilFrame, "TOPLEFT", 8, -26)
     hdrLine:SetPoint("TOPRIGHT", lvilFrame, "TOPRIGHT", -8, -26)
     hdrLine:SetColorTexture(1, 1, 1, 0.08)

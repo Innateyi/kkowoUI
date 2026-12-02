@@ -370,6 +370,9 @@ local function BuildPanel()
         leftBar = false,
     })
     p:Hide()
+    if F.Motion and F.Motion.AttachPanelFade then
+        F.Motion.AttachPanelFade(p, { dy = -3, duration = 0.14 })
+    end
     panel = p
     return p
 end

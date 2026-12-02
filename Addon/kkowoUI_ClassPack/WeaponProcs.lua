@@ -828,7 +828,9 @@ end
 
 -- 每帧都会调用：只在换了条目 / 颜色改过（rt.color 变化）时才重设文字与上色，不在每帧拼字符串
 local function SetupRow(row, it)
-    if row._item ~= it then
+    local isNew = (row._item ~= it)
+    local refreshed = (not isNew) and it.exp and row._lastPulseExp and (it.exp - row._lastPulseExp) > 0.35
+    if isNew then
         row._item = it
         row._sec = nil
         row._colorGen = nil
@@ -840,6 +842,19 @@ local function SetupRow(row, it)
     if row._colorGen ~= rt.color then
         row._colorGen = rt.color
         PaintRow(row, GetColor(it.colorKey))
+    end
+    if (isNew or refreshed) and not row._isEngine and not rt.preview
+        and F.Motion and F.Motion.PlayProcPulse and row.frame then
+        row._lastPulseExp = it.exp
+        local r, g, b = GetColor(it.colorKey)
+        F.Motion.PlayProcPulse(row.frame, {
+            r = r, g = g, b = b,
+            radius = row._innerRad or 4,
+            peakAlpha = 0.26,
+            throttle = 0.45,
+        })
+    elseif it.exp then
+        row._lastPulseExp = it.exp
     end
 end
 

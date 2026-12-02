@@ -1648,6 +1648,9 @@ local function SkinModernPopups()
                 sp:HookScript("OnShow", function(self)
                     local cur = mod._active == true and mod:GetDB().skinPopups ~= false
                     ApplyPopupGlass(self, cur, btns)
+                    if cur and F.Motion and F.Motion.PlayPanelOpen then
+                        F.Motion.PlayPanelOpen(self, { dy = -4, duration = 0.14 })
+                    end
                 end)
             end
             ApplyPopupGlass(sp, active, btns)
@@ -1661,6 +1664,9 @@ local function SkinModernPopups()
             rcf:HookScript("OnShow", function(self)
                 local cur = mod._active == true and mod:GetDB().skinPopups ~= false
                 ApplyPopupGlass(self, cur, rBtns)
+                if cur and F.Motion and F.Motion.PlayPanelOpen then
+                    F.Motion.PlayPanelOpen(self, { dy = -4, duration = 0.14 })
+                end
             end)
         end
         ApplyPopupGlass(rcf, active, rBtns)

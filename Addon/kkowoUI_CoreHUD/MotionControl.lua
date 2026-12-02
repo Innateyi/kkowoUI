@@ -27,6 +27,10 @@ local FX_CONSUMER_MODULES = {
     "immersiveHUD",
     "damageMeterSkin",
     "modernChrome",
+    "buffReminder",
+    "combatAlert",
+    "lootToast",
+    "companionSkin",
 }
 
 local mod = F.RegisterModule("motionFX", {
@@ -55,6 +59,9 @@ local mod = F.RegisterModule("motionFX", {
         fx_plateOutline = true,
         fx_barTexture   = true,
         fx_barFlow      = true,
+        fx_panelFade    = true,
+        fx_buttonHover  = true,
+        fx_procFeedback = true,
     },
 })
 

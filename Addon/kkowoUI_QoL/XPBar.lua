@@ -1343,9 +1343,9 @@ local function CreateFrames()
     -- 9 宫格轻透圆角玻璃细边
     xpFrame._glassRim = CreatePillRim(ov, xpFrame)
 
-    -- 经验进度与可交任务之间的 1px 柔和暗色分隔线
+    -- 经验进度与可交任务之间的物理 1px 柔和暗色分隔线
     fx.questSeam = ov:CreateTexture(nil, "ARTWORK", nil, 2)
-    fx.questSeam:SetWidth(1)
+    if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(fx.questSeam, true) else fx.questSeam:SetWidth(1) end
     fx.questSeam:SetColorTexture(0.04, 0.05, 0.08, 0.55)
     fx.questSeam:Hide()
 
@@ -1361,7 +1361,7 @@ local function CreateFrames()
     xpFrame._ticks = {}
     for idx = 1, 9 do
         local tk = ov:CreateTexture(nil, "ARTWORK", nil, 3)
-        tk:SetWidth(1)
+        if F.StyleTokens and F.StyleTokens.Hairline then F.StyleTokens.Hairline(tk, true) else tk:SetWidth(1) end
         tk:Hide()
         xpFrame._ticks[idx] = tk
     end
