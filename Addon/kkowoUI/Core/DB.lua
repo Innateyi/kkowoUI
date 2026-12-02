@@ -1,26 +1,19 @@
 ----------------------------------------------------------------------
 --  kkowoUI — Core/DB.lua
---  账号级 / 角色级存档管理 + 首次启动自动继承旧哈兰德关键偏好
+--  账号级 / 角色级存档管理与 Schema v3 迁移（清洗旧版废弃键，保留有效偏好）
 ----------------------------------------------------------------------
 local _, F = ...
 
 local _G = _G
-local type, pairs = type, pairs
+local type, pairs, ipairs, tonumber, tostring, pcall = type, pairs, ipairs, tonumber, tostring, pcall
 
 local DB = {}
 F.DB = DB
 
 local ACCOUNT_DEFAULTS = {
-    version = 1,
-    migratedFromHaaland = false,
-    autoDisableDeadAddons = true,
-    cdmReplacesArc = nil,
+    version = 3,
     modules = {},
     positions = {},
-    theme = {
-        accentMode = "class",      -- "class" = 职业主题色（默认）, "eui" = 跟随 EllesmereUI 主色
-        combatFadeAlpha = 0.18,
-    },
 }
 
 local CHAR_DEFAULTS = {
@@ -44,9 +37,7 @@ function DB.RegisterDefaults(key, defaults)
 end
 
 function DB.GetModule(key)
-    if not F.db then
-        DB.Init()
-    end
+    if not F.db then DB.Init() end
     if not F.db.modules[key] then
         F.db.modules[key] = F.DeepCopy(moduleDefaults[key] or {})
     end
@@ -54,9 +45,7 @@ function DB.GetModule(key)
 end
 
 function DB.GetCharModule(key, defaults)
-    if not F.charDB then
-        DB.Init()
-    end
+    if not F.charDB then DB.Init() end
     if defaults then
         charModuleDefaults[key] = defaults
     end
@@ -71,20 +60,8 @@ function DB.GetCharModule(key, defaults)
     return F.charDB.modules[key]
 end
 
-function DB.GetTheme()
-    if not F.db then
-        DB.Init()
-    end
-    if type(F.db.theme) ~= "table" then
-        F.db.theme = F.DeepCopy(ACCOUNT_DEFAULTS.theme)
-    end
-    return F.db.theme
-end
-
 function DB.ResetModule(key, keepKeys)
-    if not F.db then
-        DB.Init()
-    end
+    if not F.db then DB.Init() end
     local old = F.db.modules[key]
     local defs = moduleDefaults[key]
     if not defs then
@@ -107,13 +84,6 @@ function DB.ResetModule(key, keepKeys)
     return fresh
 end
 
-function DB.GetPosition(key)
-    if not F.db then
-        DB.Init()
-    end
-    return F.db.positions[key]
-end
-
 local VALID_ANCHOR_POINTS = {
     TOPLEFT = true, TOP = true, TOPRIGHT = true,
     LEFT = true, CENTER = true, RIGHT = true,
@@ -124,10 +94,13 @@ local function IsFiniteNum(v)
     return type(v) == "number" and v == v and v > -1e6 and v < 1e6
 end
 
+function DB.GetPosition(key)
+    if not F.db then DB.Init() end
+    return F.db.positions[key]
+end
+
 function DB.SavePosition(key, point, relPoint, x, y)
-    if not F.db then
-        DB.Init()
-    end
+    if not F.db then DB.Init() end
     local pt = F.PlainString(point, nil)
     local rpt = F.PlainString(relPoint, nil)
     local nx = F.PlainNumber(x, nil)
@@ -141,6 +114,12 @@ function DB.SavePosition(key, point, relPoint, x, y)
         x = nx,
         y = ny,
     }
+end
+
+function DB.ClearPosition(key)
+    if F.db and F.db.positions then
+        F.db.positions[key] = nil
+    end
 end
 
 local function SanitizePositions()
@@ -160,92 +139,99 @@ local function SanitizePositions()
     end
 end
 
-function DB.ClearPosition(key)
-    if F.db and F.db.positions then
-        F.db.positions[key] = nil
-    end
-end
+-- v2.0.0 退役模块键名清单（Schema v3 升级时先迁移有用偏好再清理）
+local RETIRED_MODULE_KEYS = {
+    "coreHUD",
+    "castbarMotion",
+    "swingTimerMotion",
+    "actionBarMotion",
+    "nameplateMotion",
+    "auraBarSkin",
+    "chatBar",
+    "chatBubbles",
+    "questBar",
+    "questXP",
+    "questAuto",
+    "euiRuntimeFixes",
+    "cdPresets",
+    "damageMeterSkin",
+    "modernChrome",
+    "immersiveHUD",
+    "systemBar",
+    "xpBar",
+    "lootToast",
+    "tooltipStyle",
+    "buffReminder",
+    "durability",
+    "gearList",
+    "extraFrameMover",
+    "combatAlert",
+    "motionFX",
+    "auctionSkin",
+    "companionSkin",
+    "bagUtility",
+    "socialTools",
+    "zoneLabels",
+    "waypointAutoTrack",
+    "nameplateSmart",
+    "perfAutoTier",
+}
 
--- 首次登录如果存在旧哈兰德存档，安全导入关键设置（不改写旧存档）
-local function ImportLegacyIfPresent()
-    if F.db.migratedFromHaaland then
-        return
-    end
-    local old = _G.EllesmereUIPlusAccountDB
-    if type(old) ~= "table" then
-        F.db.migratedFromHaaland = true
-        return
-    end
-
-    local gp = type(old.gameplay) == "table" and old.gameplay or {}
-
-    -- 1. 自动任务
-    if type(gp.automation) == "table" then
-        local q = DB.GetModule("questAuto")
-        if gp.automation.autoAcceptQuestEnabled ~= nil then
-            q.autoAccept = gp.automation.autoAcceptQuestEnabled == true
-        end
-        if gp.automation.autoTurnInQuestEnabled ~= nil then
-            q.autoTurnIn = gp.automation.autoTurnInQuestEnabled == true
-        end
-        if gp.automation.autoQuestSkipTrivial ~= nil then
-            q.skipTrivial = gp.automation.autoQuestSkipTrivial ~= false
-        end
-        if gp.automation.autoQuestPickBestReward ~= nil then
-            q.pickBestReward = gp.automation.autoQuestPickBestReward == true
-        end
-    end
-
-    -- 2. 技能音效
-    if type(gp.spellSounds) == "table" then
-        local ss = DB.GetModule("spellSounds")
-        if gp.spellSounds.enabled ~= nil then
-            ss.enabled = gp.spellSounds.enabled ~= false
-        end
-        if type(gp.spellSounds.channel) == "string" then
-            ss.channel = gp.spellSounds.channel
-        end
-        if type(gp.spellSounds.off) == "table" then
-            ss.off = F.DeepCopy(gp.spellSounds.off)
-        end
-    end
-
-    -- 3. 进/脱战警报文字与音效偏好
-    if type(gp.combatAlert) == "table" then
-        local ca = DB.GetModule("combatAlert")
-        if type(gp.combatAlert.enterText) == "string" then ca.enterText = gp.combatAlert.enterText end
-        if type(gp.combatAlert.leaveText) == "string" then ca.leaveText = gp.combatAlert.leaveText end
-        if gp.combatAlert.sound ~= nil then ca.sound = gp.combatAlert.sound == true end
-        if type(gp.combatAlert.soundEnter) == "string" then ca.soundEnter = gp.combatAlert.soundEnter end
-        if type(gp.combatAlert.soundLeave) == "string" then ca.soundLeave = gp.combatAlert.soundLeave end
-    end
-
-    -- 注意：不再从旧哈兰德存档导入 favorites（里面常混有原作者整合包自带的陌生联系人，避免污染玩家快捷收件人）
-
-    F.db.migratedFromHaaland = true
-end
-
-----------------------------------------------------------------------
---  存档结构版本迁移（F.db.version）：PLAYER_LOGIN 时、启用模块之前按版本号依次执行一次。
---  新增迁移：在 MIGRATIONS 末尾追加 [n] = function(db) ... end，n 必须连续递增。
-----------------------------------------------------------------------
 local MIGRATIONS = {
-    -- 2：「圆角与动效」不再是 7 个模块的总开关。旧版关闭它会连带停用这些模块；
-    --    已经关着它的玩家，把这 7 个模块各自设为关闭，进游戏看到的与迁移前一致。
     [2] = function(db)
-        local mf = db.modules and db.modules.motionFX
-        if not (type(mf) == "table" and mf.enabled == false) then return end
-        local keys = { "coreHUD", "lowHealthAlert", "castbarMotion", "swingTimerMotion",
-                       "actionBarMotion", "auraBarSkin", "nameplateMotion" }
-        for i = 1, #keys do
-            local m = DB.GetModule(keys[i])
-            m.enabled = false
+        -- 历史 v1 -> v2 占位（v3 会统一清洗旧模块键）
+        if type(db.modules) ~= "table" then db.modules = {} end
+    end,
+    [3] = function(db)
+        if type(db.modules) ~= "table" then db.modules = {} end
+        local m = db.modules
+        -- 1) 从旧 chatBar 保留频道条有效偏好
+        if type(m.chatBar) == "table" then
+            local cb = DB.GetModule("channelBar")
+            if type(m.chatBar.worldChannelName) == "string" and m.chatBar.worldChannelName ~= "" then
+                cb.worldChannelName = m.chatBar.worldChannelName
+            end
+            if m.chatBar.whisperSound ~= nil then cb.whisperSound = m.chatBar.whisperSound == true end
+            if m.chatBar.keywordAlert ~= nil then cb.keywordAlert = m.chatBar.keywordAlert == true end
+            if type(m.chatBar.keywords) == "string" then cb.keywords = m.chatBar.keywords end
+            if m.chatBar.loginQuiet ~= nil then cb.loginQuiet = m.chatBar.loginQuiet == true end
+        end
+        -- 2) 从旧 questAuto 保留自动选最贵奖励偏好
+        if type(m.questAuto) == "table" and m.questAuto.pickBestReward ~= nil then
+            local ms = DB.GetModule("macroAndSocial")
+            ms.autoPickBestReward = m.questAuto.pickBestReward == true
+        end
+        -- 3) 从旧 nameplateSmart / perfAutoTier 保留偏好
+        if type(m.nameplateSmart) == "table" then
+            local np = DB.GetModule("nameplateAndPerf")
+            if type(m.nameplateSmart.friendlyMode) == "string" then
+                np.friendlyMode = m.nameplateSmart.friendlyMode
+            end
+        end
+        if type(m.perfAutoTier) == "table" then
+            local np = DB.GetModule("nameplateAndPerf")
+            if m.perfAutoTier.enabled ~= nil then np.perfAutoTier = m.perfAutoTier.enabled == true end
+        end
+        -- 4) 从旧 modernChrome 保留音频/训练师/战伤字体偏好
+        if type(m.modernChrome) == "table" then
+            local pa = DB.GetModule("polishAndAudio")
+            if type(m.modernChrome.damageFont) == "string" then pa.damageFont = m.modernChrome.damageFont end
+            if m.modernChrome.muteHitGroan ~= nil then pa.muteHitGroan = m.modernChrome.muteHitGroan == true end
+            if m.modernChrome.muteBowPull ~= nil then pa.muteBowPull = m.modernChrome.muteBowPull == true end
+        end
+        -- 5) 清理旧版残留主题表与退役模块配置键
+        db.theme = nil
+        db.migratedFromHaaland = nil
+        db.cdmReplacesArc = nil
+        db.autoDisableDeadAddons = nil
+        for _, rk in ipairs(RETIRED_MODULE_KEYS) do
+            m[rk] = nil
         end
     end,
 }
+
 DB.MIGRATIONS = MIGRATIONS
--- 当前存档结构版本（= MIGRATIONS 最大下标；表从 [2] 开始，不能用 # 取长度）
-DB.SCHEMA_VERSION = 2
+DB.SCHEMA_VERSION = 3
 
 function DB.RunMigrations()
     if not F.db then DB.Init() end
@@ -257,7 +243,7 @@ function DB.RunMigrations()
         if fn then
             local ok, err = pcall(fn, db)
             if not ok then
-                F.Print("|cffff5555存档迁移 v" .. nextV .. " 失败：|r" .. tostring(err))
+                F.Print("|cffff5555存档迁移 v" .. tostring(nextV) .. " 失败：|r" .. tostring(err))
                 return
             end
         end
@@ -267,27 +253,23 @@ function DB.RunMigrations()
 end
 
 function DB.Init()
-    -- 插件改名为 kkowoUI（区分大小写）后存档变量也改了名：旧存档里是 KkowoUIDB / KkowoUICharDB
-    -- （.toc 同时声明了旧名，旧存档才读得进来）。搬到新名字后把旧变量清空，下次存盘就只剩新名字。
     if _G.kkowoUIDB == nil and type(_G.KkowoUIDB) == "table" then _G.kkowoUIDB = _G.KkowoUIDB end
     if _G.kkowoUICharDB == nil and type(_G.KkowoUICharDB) == "table" then _G.kkowoUICharDB = _G.KkowoUICharDB end
     _G.KkowoUIDB, _G.KkowoUICharDB = nil, nil
+
+    local rawVer = type(_G.kkowoUIDB) == "table" and tonumber(_G.kkowoUIDB.version) or nil
+    local isExisting = type(_G.kkowoUIDB) == "table" and (_G.kkowoUIDB.modules ~= nil or rawVer ~= nil)
     _G.kkowoUIDB = F.MergeDefaults(_G.kkowoUIDB, ACCOUNT_DEFAULTS)
+    if isExisting and rawVer == nil then
+        _G.kkowoUIDB.version = 1
+    elseif rawVer ~= nil then
+        _G.kkowoUIDB.version = rawVer
+    end
     _G.kkowoUICharDB = F.MergeDefaults(_G.kkowoUICharDB, CHAR_DEFAULTS)
     F.db = _G.kkowoUIDB
     F.charDB = _G.kkowoUICharDB
-    -- 清理旧测试主题残留并确保主题色回归职业色/跟随 EUI
-    if type(F.db.theme) == "table" then
-        F.db.theme.style = nil
-        F.db.theme.polestarSkinApplied = nil
-        F.db.theme.polestarStyleV2 = nil
-        if F.db.theme.accentMode ~= "class" and F.db.theme.accentMode ~= "eui" then
-            F.db.theme.accentMode = "class"
-        end
-    end
     for k, defs in pairs(moduleDefaults) do
         F.db.modules[k] = F.MergeDefaults(F.db.modules[k], defs)
     end
     SanitizePositions()
-    ImportLegacyIfPresent()
 end

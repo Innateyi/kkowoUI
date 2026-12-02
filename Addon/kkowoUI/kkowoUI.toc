@@ -1,22 +1,20 @@
 ## Interface: 16001
-## Title: |cffdca77fkkowoUI|r 核心框架
-## Notes: 面向《魔兽世界：无限》的零污染模块化现代 UI 核心框架（提供主题、圆角引擎、动效、存档、安全守卫与总控代理；依赖 EllesmereUI）
+## Title: kkowoUI (DaylightUI Plugin)
+## Notes: DaylightUI 扩展套件核心：运行时 zhCN 汉化补齐、独占 QoL 与精简战斗动效
 ## Author: Mei
-## Version: 2.0.0
+## Version: 3.0.0
 ## IconTexture: Interface\AddOns\kkowoUI_Media\Media\Icons\kkowoUI
-## Dependencies: EllesmereUI, kkowoUI_Media
-## OptionalDeps: EllesmereUIBlizzardSkin, EllesmereUIChat, EllesmereUIMinimap, EllesmereUINameplates, EllesmereUIUnitFrames, EllesmereUIResourceBars, EllesmereUIActionBars, EllesmereUICooldownManager, EllesmereUIDamageMeters, Polestar, BigWigs, BugSack, GTFO, Scales-kkowo, Scales_kkowo, Scales, OpenMap-kkowo, OpenMap, ForeverFishing-kkowo, ForeverFishing
+## Dependencies: DaylightUI, kkowoUI_Media
+## Category: DaylightUI Plugins
+## Group: kkowoUI
 ## SavedVariables: kkowoUIDB, KkowoUIDB, kkowoUIRecordDB
 ## SavedVariablesPerCharacter: kkowoUICharDB, KkowoUICharDB
 
+Core\LocaleFix.lua
+Core\Data\DaylightZh.lua
 Core\Init.lua
-Core\Theme.lua
-Core\StyleTokens.lua
-Core\MotionEngine.lua
 Core\DB.lua
-Core\Modules.lua
-Core\Mover.lua
-Core\Guard.lua
+Core\AnimKit.lua
+Core\Plugin.lua
 Core\LiveRecorder.lua
-Core\OptionsProxy.lua
 Modules\TestHarness.lua

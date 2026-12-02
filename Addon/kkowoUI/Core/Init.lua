@@ -1,16 +1,22 @@
 ----------------------------------------------------------------------
 --  kkowoUI — Core/Init.lua
---  基础命名空间、12.x 保密值防护、脱战队列、节流与通用工具
+--  基础命名空间、DaylightUI API 桥接、12.x 保密值守卫、脱战队列与通用工具
 ----------------------------------------------------------------------
 local ADDON_NAME, F = ...
 
 local _G = _G
 local type, tostring, tonumber = type, tostring, tonumber
-local pairs, ipairs, pcall, select = pairs, ipairs, pcall, select
+local pairs, ipairs, pcall, xpcall, select = pairs, ipairs, pcall, xpcall, select
+local math_floor, math_abs, math_huge = math.floor, math.abs, math.huge
+local string_format = string.format
+local CreateFrame = CreateFrame
+local InCombatLockdown = InCombatLockdown
+local GetTime = GetTime
+local C_Timer = C_Timer
 
 _G.kkowoUI = F
 F.NAME = ADDON_NAME
-F.VERSION = "2.0.0"
+F.VERSION = "3.0.0"
 do
     local ca = _G.C_AddOns
     local hasMedia = (ca and ca.DoesAddOnExist and select(2, pcall(ca.DoesAddOnExist, "kkowoUI_Media")) == true)
@@ -19,13 +25,201 @@ do
         or ("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\")
 end
 F.PREFIX = "|cffdca77fkkowoUI:|r "
-local math_floor, math_abs, math_huge = math.floor, math.abs, math.huge
-local string_format = string.format
-local CreateFrame = CreateFrame
-local InCombatLockdown = InCombatLockdown
-local GetTime = GetTime
-local C_Timer = C_Timer
 
+----------------------------------------------------------------------
+--  DaylightUI 公开 API 安全访问器（仅调用 API.md 公开契约）
+----------------------------------------------------------------------
+function F.DUI()
+    local d = _G.DaylightUI
+    return type(d) == "table" and d or nil
+end
+
+function F.API()
+    local d = F.DUI()
+    local a = d and d.API
+    if type(a) == "table" and a.major == 1 then
+        return a
+    end
+    return nil
+end
+
+function F.GetAccent()
+    local api = F.API()
+    if api and type(api.Accent) == "function" then
+        local ok, r, g, b = pcall(api.Accent)
+        if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            return r, g, b
+        end
+    end
+    return 0.86, 0.65, 0.50
+end
+
+function F.GetColors()
+    local api = F.API()
+    if api and type(api.Colors) == "function" then
+        local ok, c = pcall(api.Colors)
+        if ok and type(c) == "table" then
+            return c
+        end
+    end
+    return {
+        TITLE  = { 0.96, 0.96, 0.98 },
+        VALUE  = { 1.00, 1.00, 1.00 },
+        TEXT   = { 0.86, 0.88, 0.92 },
+        LABEL  = { 0.78, 0.70, 0.58 },
+        OFF    = { 0.50, 0.52, 0.56 },
+        GOOD   = { 0.36, 0.84, 0.52 },
+        WARN   = { 0.96, 0.78, 0.32 },
+        BAD    = { 0.92, 0.34, 0.36 },
+        DAMAGE = { 0.95, 0.42, 0.32 },
+        MONEY  = { 1.00, 0.82, 0.25 },
+    }
+end
+
+function F.GetCardColors()
+    local api = F.API()
+    if api and type(api.CardColors) == "function" then
+        local ok, c = pcall(api.CardColors)
+        if ok and type(c) == "table" then
+            return c
+        end
+    end
+    return {
+        window       = { 0.07, 0.08, 0.10, 0.94 },
+        sidebar      = { 0.05, 0.06, 0.08, 0.96 },
+        list         = { 0.06, 0.07, 0.09, 0.92 },
+        stage        = { 0.08, 0.09, 0.11, 0.94 },
+        card         = { 0.10, 0.11, 0.14, 0.90 },
+        cardEdge     = { 0.22, 0.24, 0.28, 0.85 },
+        cardLit      = { 0.16, 0.18, 0.22, 0.95 },
+        line         = { 0.25, 0.27, 0.32, 0.55 },
+        control      = { 0.12, 0.13, 0.16, 0.92 },
+        controlHover = { 0.18, 0.20, 0.24, 0.96 },
+        track        = { 0.05, 0.06, 0.08, 0.85 },
+    }
+end
+
+function F.GetFont()
+    local api = F.API()
+    if api and type(api.Font) == "function" then
+        local ok, f = pcall(api.Font)
+        if ok and type(f) == "string" and f ~= "" then
+            return f
+        end
+    end
+    return "Fonts\\ARKai_T.ttf"
+end
+
+function F.MotionOn()
+    local api = F.API()
+    if api and type(api.MotionOn) == "function" then
+        local ok, on = pcall(api.MotionOn)
+        if ok and type(on) == "boolean" then
+            return on
+        end
+    end
+    return true
+end
+
+function F.IsUnlocked()
+    local api = F.API()
+    if api and type(api.IsUnlocked) == "function" then
+        local ok, u = pcall(api.IsUnlocked)
+        if ok and type(u) == "boolean" then
+            return u
+        end
+    end
+    return false
+end
+
+function F.SkinFrame(frame, opts)
+    local api = F.API()
+    if api and type(api.Skin) == "function" then
+        pcall(api.Skin, frame, opts)
+        return true
+    end
+    return false
+end
+
+function F.CreateText(parent, size, justify)
+    local api = F.API()
+    if api and type(api.Text) == "function" then
+        local ok, fs = pcall(api.Text, parent, size or "body", justify)
+        if ok and fs then
+            return fs
+        end
+    end
+    local fs = parent:CreateFontString(nil, "OVERLAY")
+    local szMap = { tiny = 10, small = 12, body = 13, head = 15, title = 18 }
+    pcall(fs.SetFont, fs, F.GetFont(), szMap[size] or 13, "")
+    if justify and fs.SetJustifyH then
+        pcall(fs.SetJustifyH, fs, justify)
+    end
+    return fs
+end
+
+function F.CreateButton(parent, label, height)
+    local api = F.API()
+    if api and type(api.Button) == "function" then
+        local ok, btn = pcall(api.Button, parent, label or "", height or 24)
+        if ok and btn then
+            return btn
+        end
+    end
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(80, height or 24)
+    local bg = btn:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.12, 0.13, 0.16, 0.92)
+    local fs = F.CreateText(btn, "small", "CENTER")
+    fs:SetPoint("CENTER")
+    fs:SetText(label or "")
+    btn._fallbackText = fs
+    return btn
+end
+
+function F.CreateCloseButton(parent, onClick, size)
+    local api = F.API()
+    if api and type(api.Close) == "function" then
+        local ok, btn = pcall(api.Close, parent, onClick, size)
+        if ok and btn then
+            return btn
+        end
+    end
+    local btn = CreateFrame("Button", nil, parent)
+    btn:SetSize(size or 22, size or 22)
+    local fs = F.CreateText(btn, "body", "CENTER")
+    fs:SetPoint("CENTER")
+    fs:SetText("×")
+    if type(onClick) == "function" then
+        btn:SetScript("OnClick", onClick)
+    end
+    return btn
+end
+
+function F.RegisterEscapeClose(frame)
+    if not frame or type(frame.GetName) ~= "function" then
+        return
+    end
+    local name = frame:GetName()
+    if type(name) ~= "string" or name == "" then
+        return
+    end
+    local list = _G.UISpecialFrames
+    if type(list) ~= "table" then
+        return
+    end
+    for i = 1, #list do
+        if list[i] == name then
+            return
+        end
+    end
+    list[#list + 1] = name
+end
+
+----------------------------------------------------------------------
+--  12.x 保密值与禁读框体守卫
+----------------------------------------------------------------------
 local rawIsSecret = _G.issecretvalue
 local rawIsSecretTable = _G.issecrettable
 
@@ -78,9 +272,6 @@ function F.PlainString(v, fallback)
     return v
 end
 
--- UnitCastingInfo/UnitChannelInfo return NO values (not nil) when the unit is
--- idle, so type(UnitCastingInfo(u)) raises "bad argument #1 to 'type' (value
--- expected)". Read into a local first; type() is safe on secret values, == nil is not.
 function F.UnitIsCasting(unit, channel)
     local fn = channel and _G.UnitChannelInfo or _G.UnitCastingInfo
     if type(fn) ~= "function" then
@@ -103,7 +294,6 @@ function F.IsAddOnLoaded(name)
         return false
     end
     local ok, loaded = pcall(fn, name)
-    -- loaded 万一是机密值，直接 == true 比较会抛「attempt to compare a secret boolean value」
     if not ok or F.IsSecret(loaded) then
         return false
     end
@@ -123,12 +313,11 @@ function F.PrintOnce(key, msg)
     F.Print(msg or key)
 end
 
--- 脱战延迟执行队列（全套件唯一一条）：
---   · 按首次入队顺序执行（先建框体、后布局/显隐等有依赖的任务不会乱序）；
---   · 同 key 再次入队只替换函数、保留原位置，避免堆积；
---   · 出错交给游戏错误处理器（BugSack 可见），不再被 pcall 静默吞掉，也不中断后续任务。
-local oocOrder = {}   -- 有序 key 列表
-local oocFns = {}     -- key -> fn
+----------------------------------------------------------------------
+--  脱战延迟执行队列（全套件唯一一条，按入队顺序执行）
+----------------------------------------------------------------------
+local oocOrder = {}
+local oocFns = {}
 local oocFrame = CreateFrame("Frame")
 
 local function ReportDeferredError(err)
@@ -146,10 +335,9 @@ oocFrame:SetScript("OnEvent", function()
     end
     local n = #oocOrder
     if n == 0 then return end
-    local keys, fns = {}, {}
+    local fns = {}
     for i = 1, n do
         local k = oocOrder[i]
-        keys[i] = k
         fns[i] = oocFns[k]
         oocOrder[i] = nil
         oocFns[k] = nil
@@ -177,14 +365,34 @@ function F.RunOutOfCombat(key, fn)
     end
 end
 
--- 供测试与诊断：当前排队的 key（按执行顺序）
 function F.GetOutOfCombatQueue()
     local out = {}
     for i = 1, #oocOrder do out[i] = oocOrder[i] end
     return out
 end
 
--- 防抖：interval 秒内只执行最后一次（复用回调闭包，避免高频路径重复 GC）
+-- 受限态检测（Boss/PvP 间隙客户端光环仍可能锁定，超越 InCombatLockdown）
+function F.IsRestricted()
+    if InCombatLockdown and InCombatLockdown() then
+        return true
+    end
+    local cr = _G.C_RestrictedActions
+    if type(cr) == "table" and type(cr.IsAddOnRestrictionActive) == "function" then
+        local ok, r = pcall(cr.IsAddOnRestrictionActive)
+        if ok and not F.IsSecret(r) and r == true then
+            return true
+        end
+    end
+    local cs = _G.C_Secrets
+    if type(cs) == "table" and type(cs.ShouldAurasBeSecret) == "function" then
+        local ok, s = pcall(cs.ShouldAurasBeSecret)
+        if ok and not F.IsSecret(s) and s == true then
+            return true
+        end
+    end
+    return false
+end
+
 function F.Debounce(interval, fn)
     local pending = false
     local function run()
@@ -192,22 +400,17 @@ function F.Debounce(interval, fn)
         fn()
     end
     return function()
-        if pending then
-            return
-        end
+        if pending then return end
         pending = true
         C_Timer.After(interval, run)
     end
 end
 
--- 节流：至多每 interval 秒执行一次
 function F.Throttle(interval, fn)
     local last = 0
     return function(...)
         local now = GetTime()
-        if now - last < interval then
-            return
-        end
+        if now - last < interval then return end
         last = now
         fn(...)
     end
@@ -215,9 +418,10 @@ end
 
 function F.GetPlayerClass()
     local _, classToken = _G.UnitClass("player")
-    return classToken or "UNKNOWN"
+    return F.PlainString(classToken, "UNKNOWN") or "UNKNOWN"
 end
 
+-- 兼容无限服双段姓氏（UnitName 第二返回值可能为姓氏而非服务器）
 function F.GetCharKey()
     local name, realm = _G.UnitFullName("player")
     name = F.PlainString(name, nil)
@@ -257,31 +461,29 @@ function F.FormatMoney(copper)
     return string_format("|cffeda55f%d铜|r", c)
 end
 
--- 查询 Auctionator 拍卖行参考价（返回单价铜币或 nil）
+-- 通过 DaylightUI.AuctionPrices 公开 API（1.15）查询拍卖行参考价
 function F.GetAuctionPrice(itemLinkOrID)
-    local api = _G.Auctionator and _G.Auctionator.API and _G.Auctionator.API.v1
-    if not api then
+    local dui = F.DUI()
+    local ap = dui and dui.AuctionPrices
+    if type(ap) ~= "table" or type(ap.Item) ~= "function" then
         return nil
     end
-    if type(itemLinkOrID) == "string" and api.GetAuctionPriceByItemLink then
-        local ok, price = pcall(api.GetAuctionPriceByItemLink, ADDON_NAME, itemLinkOrID)
-        if ok and type(price) == "number" and price > 0 then
-            return price
-        end
+    local itemID = nil
+    if type(itemLinkOrID) == "number" then
+        itemID = itemLinkOrID
+    elseif type(itemLinkOrID) == "string" then
+        itemID = tonumber(itemLinkOrID:match("item:(%d+)"))
     end
-    if type(itemLinkOrID) == "number" and api.GetAuctionPriceByItemID then
-        local ok, price = pcall(api.GetAuctionPriceByItemID, ADDON_NAME, itemLinkOrID)
-        if ok and type(price) == "number" and price > 0 then
-            return price
-        end
+    if not itemID then return nil end
+    local ok, price = pcall(ap.Item, itemID)
+    if ok and type(price) == "number" and price > 0 then
+        return price
     end
     return nil
 end
 
 function F.DeepCopy(src)
-    if type(src) ~= "table" then
-        return src
-    end
+    if type(src) ~= "table" then return src end
     local out = {}
     for k, v in pairs(src) do
         out[k] = F.DeepCopy(v)
@@ -290,9 +492,7 @@ function F.DeepCopy(src)
 end
 
 function F.MergeDefaults(target, defaults)
-    if type(target) ~= "table" then
-        target = {}
-    end
+    if type(target) ~= "table" then target = {} end
     for k, v in pairs(defaults) do
         if target[k] == nil then
             target[k] = F.DeepCopy(v)
@@ -314,10 +514,7 @@ function F.RGBToHex(r, g, b)
 end
 
 ----------------------------------------------------------------------
---  仅修改战斗伤害/治疗浮动数字字体（零影响其他界面字体，支持完整中文防方框）
---  • 必须在文件顶层与 ADDON_LOADED 阶段尽早设置 DAMAGE_TEXT_FONT，
---    并同步写入 EllesmereUIDB.fctFont（EllesmereUI_Startup.lua 启动首帧即生效）
---  • 内置安全探测：若玩家仅 /reload 尚未重启客户端加载新 .ttf，自动保护原生字体不消失
+--  战斗伤害字体与 LSM 注册（由 DaylightUI 原生 DamageText + LSM 接管）
 ----------------------------------------------------------------------
 F.DAMAGE_FONTS = {
     youshe = {
@@ -332,8 +529,6 @@ F.DAMAGE_FONTS = {
 
 local function ResolveBlizzDefaultDamageFont()
     local cur = _G.DAMAGE_TEXT_FONT
-    -- 旧名 ForeverUI 时期写入的字体路径也不能当作暴雪默认字体
-    -- 插件文件夹先后叫过 ForeverUI / KkowoUI / kkowoUI，按不区分大小写判断
     local lc = type(cur) == "string" and cur:lower() or ""
     if lc ~= "" and not lc:find("kkowoui", 1, true) and not lc:find("foreverui", 1, true) then
         return cur
@@ -357,7 +552,6 @@ do
         for _, spec in pairs(F.DAMAGE_FONTS) do
             pcall(LSM.Register, LSM, "font", spec.smName, spec.path, 255)
         end
-        -- 吸收原 YaMedia 的 MerfinMain 状态条材质，EUI / BigWigs / kkowoUI 共用且无需再装独立 YaMedia
         pcall(LSM.Register, LSM, "statusbar", "MerfinMain", F.MEDIA .. "Textures\\MerfinMain.tga")
     end
 
@@ -373,9 +567,8 @@ do
         return ok and applied ~= false
     end
 
-    function F.ApplyDamageFont(presetKey, syncEUI)
+    function F.ApplyDamageFont(presetKey)
         local key = presetKey or "youshe"
-        local euiDB = _G.EllesmereUIDB
         if key == "default" or key == "off" then
             if F._DEFAULT_DAMAGE_FONT then
                 _G.DAMAGE_TEXT_FONT = F._DEFAULT_DAMAGE_FONT
@@ -383,158 +576,54 @@ do
                     pcall(_G.CombatTextFont.SetFont, _G.CombatTextFont, F._DEFAULT_DAMAGE_FONT, 64, "")
                 end
             end
-            if syncEUI and type(euiDB) == "table" and type(euiDB.fctFont) == "string"
-                and (euiDB.fctFont:lower():find("^smf:kkowoui 战伤·") or euiDB.fctFont:lower():find("^smf:foreverui 战伤·")) then
-                euiDB.fctFont = nil
-                euiDB.fctFontPath = nil
-                euiDB.fctFontPathFor = nil
-            end
             return true, true
         end
-
         local spec = F.DAMAGE_FONTS[key] or F.DAMAGE_FONTS.youshe
-        local smKey = "smf:" .. spec.smName
-
-        -- 先写入 EllesmereUIDB.fctFont，保证下次重登/重启游戏时由 EllesmereUI_Startup.lua 首帧生效
-        if syncEUI and type(euiDB) == "table" then
-            euiDB.fctFont = smKey
-            euiDB.fctFontPath = spec.path
-            euiDB.fctFontPathFor = smKey
-        end
-
-        -- 探测客户端是否已索引该新 .ttf（新增字体文件需重启游戏一次后才可见）
         if not IsFontAssetReady(spec.path) then
             return false, false
         end
-
         _G.DAMAGE_TEXT_FONT = spec.path
         if _G.CombatTextFont and _G.CombatTextFont.SetFont then
             pcall(_G.CombatTextFont.SetFont, _G.CombatTextFont, spec.path, 64, "")
         end
         return true, true
     end
-
-    local dmgBoot = CreateFrame("Frame")
-    dmgBoot:RegisterEvent("ADDON_LOADED")
-    dmgBoot:RegisterEvent("PLAYER_LOGIN")
-    dmgBoot:SetScript("OnEvent", function(self, event, name)
-        if event == "ADDON_LOADED" and name ~= ADDON_NAME and name ~= "Blizzard_CombatText" then
-            return
-        end
-        local sv = _G.kkowoUIDB or _G.KkowoUIDB   -- 改名前的旧存档在 DB.Init 之前还叫 KkowoUIDB
-        local mc = type(sv) == "table" and type(sv.modules) == "table" and sv.modules.modernChrome
-        local preset = (type(mc) == "table" and mc.damageFont) or "youshe"
-        local enabled = (type(mc) ~= "table") or (mc.enabled ~= false)
-        if enabled then
-            F.ApplyDamageFont(preset, event == "PLAYER_LOGIN" or name == ADDON_NAME)
-        end
-        if event == "PLAYER_LOGIN" then
-            self:UnregisterEvent("PLAYER_LOGIN")
-        end
-    end)
 end
 
 ----------------------------------------------------------------------
---  登录聊天窗口刷屏精简（零污染：只保留 kkowoUI 与 Bug/报错提醒）
---  • 遵循 12.1 零污染铁律：绝不替换 ChatFrame1.AddMessage 字段，仅使用
---    hooksecurefunc 后置监听 + 官方 RemoveMessagesByPredicate 同步清理
---    Blizzard ChatFrame1 与 EllesmereUIChat 的 ScrollingMessageFrame
---  • 仅在登录窗口期（进入世界后 12 秒内）生效，之后自动解除，绝不拦截
---    玩家正常聊天、系统提示、手动 /polestar /bw /df 等命令输出
---  • 被隐藏的第三方横幅按序保存在内存，随时可输入 /kk loginlog 回看
+--  登录聊天横幅静音（零框体 hooksecurefunc 污染；支持 /kk loginlog 回看）
 ----------------------------------------------------------------------
 do
     local suppressed = {}
     local suppressedSet = {}
     local MAX_LOG = 60
-    local WINDOW_SEC = 30
+    local WINDOW_SEC = 25
     local active = true
     local enteredAt = nil
-    local hookInstalled = false
     local sweeping = false
-    local sweepQueued = false
 
     local KEEP_LINK_PATTERNS = {
-        "|hplayer:",
-        "|hbnplayer:",
-        "|hchannel:",
-        "|hclubticket:",
-        "|hbuggrabber:",
-        "|hitem:",
-        "|hspell:",
-        "|hquest:",
-        "|hachievement:",
+        "|hplayer:", "|hbnplayer:", "|hchannel:", "|hclubticket:",
+        "|hbuggrabber:", "|hitem:", "|hspell:", "|hquest:", "|hachievement:",
     }
 
     local KEEP_KEYWORDS = {
-        "kkowoui",
-        "foreverui",
-        "buggrabber",
-        "bugsack",
-        "bug in your soup",
-        "there's a bug",
-        "lua error",
-        "error:",
-        "taint",
-        "stack",
-        "报错",
-        "错误",
-        "异常",
-        "失败",
-        "捕获",
-        "污染",
-        "警告",
+        "kkowoui", "daylight", "buggrabber", "bugsack",
+        "bug in your soup", "there's a bug", "lua error", "error:",
+        "taint", "stack", "报错", "错误", "异常", "失败", "捕获", "污染", "警告",
     }
 
     local ADDON_BANNER_KEYWORDS = {
-        "ellesmereui",
-        "ellesmere",
-        "polestar",
-        "极星",
-        "questie",
-        "bigwigs",
-        "littlewigs",
-        "dungeonsforever",
-        "无限副本手册",
-        "df_cnlocale",
-        "auctionator",
-        "prettytooltip",
-        "ptip",
-        "gtfo",
-        "spellactivationoverlay",
-        "leatrix",
-        "blizzmove",
-        "scales",
-        "waypoint",
-        "vamoose",
-        "slipstream",
-        "[vss]",
-        "极速导航",
-        "汉化已启用",
-        "已过期",
-        "out of date",
-        "out-of-date",
-        "tomtom",
-        "weakauras",
-        "details!",
-        "plater",
-        "elvui",
-        "163ui",
-        "大脚",
-        "网易",
-        "已加载",
-        "加载成功",
-        "加载完成",
-        " loaded",
-        "type /",
-        "for options",
-        "for help",
-        "输入 /",
+        "polestar", "极星", "questie", "bigwigs", "littlewigs",
+        "dungeonsforever", "无限副本手册", "gtfo", "scales", "openmap",
+        "foreverfishing", "汉化已启用", "已过期", "out of date", "out-of-date",
+        "已加载", "加载成功", "加载完成", " loaded", "type /", "for options",
+        "for help", "输入 /",
     }
 
     local function IsLoginQuietEnabled()
         local sv = _G.kkowoUIDB or _G.KkowoUIDB
-        local cb = type(sv) == "table" and type(sv.modules) == "table" and sv.modules.chatBar
+        local cb = type(sv) == "table" and type(sv.modules) == "table" and sv.modules.channelBar
         if type(cb) == "table" and cb.loginQuiet == false then
             return false
         end
@@ -552,45 +641,27 @@ do
     end
 
     local function RecordSuppressed(clean)
-        if clean == "" or suppressedSet[clean] or #suppressed >= MAX_LOG then
-            return
-        end
+        if clean == "" or suppressedSet[clean] or #suppressed >= MAX_LOG then return end
         suppressedSet[clean] = true
         suppressed[#suppressed + 1] = clean
     end
 
     local function ShouldSuppressLine(msg, _, _, _, lineID, _, _, event)
         local plain = F.PlainString(msg, nil)
-        if not plain or plain == "" then
-            return false
-        end
-        -- 服务器聊天事件（带数字 chatTypeID 或 CHAT_MSG_* 事件）一律保留
-        if (F.PlainNumber(lineID, 0) or 0) > 0 then
-            return false
-        end
+        if not plain or plain == "" then return false end
+        if (F.PlainNumber(lineID, 0) or 0) > 0 then return false end
         local evPlain = F.PlainString(event, nil)
-        if evPlain and evPlain:sub(1, 9) == "CHAT_MSG_" then
-            return false
-        end
-
+        if evPlain and evPlain:sub(1, 9) == "CHAT_MSG_" then return false end
         local rawLower = plain:lower()
         for i = 1, #KEEP_LINK_PATTERNS do
-            if rawLower:find(KEEP_LINK_PATTERNS[i], 1, true) then
-                return false
-            end
+            if rawLower:find(KEEP_LINK_PATTERNS[i], 1, true) then return false end
         end
-
         local clean = StripEscapes(plain)
-        if clean == "" then
-            return false
-        end
+        if clean == "" then return false end
         local low = clean:lower()
         for i = 1, #KEEP_KEYWORDS do
-            if low:find(KEEP_KEYWORDS[i], 1, true) then
-                return false
-            end
+            if low:find(KEEP_KEYWORDS[i], 1, true) then return false end
         end
-
         for i = 1, #ADDON_BANNER_KEYWORDS do
             if low:find(ADDON_BANNER_KEYWORDS[i], 1, true) then
                 RecordSuppressed(clean)
@@ -600,47 +671,20 @@ do
         return false
     end
 
-    local hookedSMF = setmetatable({}, { __mode = "k" })
-
-    local function FindEUIChatSMF(cf)
-        local EUI = _G.EllesmereUI
-        local cfd = EUI and EUI._chatCFD
-        if type(cfd) ~= "function" then
-            return nil
+    function F.ShouldSuppressLoginChatLine(text, info)
+        if not active or not IsLoginQuietEnabled() then return false end
+        if enteredAt and (GetTime() - enteredAt) > WINDOW_SEC then
+            active = false
+            return false
         end
-        local ok, d = pcall(cfd, cf)
-        local bg = ok and type(d) == "table" and d.bg
-        if not (bg and bg.GetChildren) then
-            return nil
+        if type(info) == "table" and type(info.event) == "string" and info.event:sub(1, 9) == "CHAT_MSG_" then
+            return false
         end
-        local children = { bg:GetChildren() }
-        for i = 1, #children do
-            local ch = children[i]
-            if ch and not F.IsForbiddenFrame(ch) and ch.GetObjectType then
-                local okT, objType = pcall(ch.GetObjectType, ch)
-                if okT and not F.IsSecret(objType) and objType == "ScrollingMessageFrame"
-                    and ch.RemoveMessagesByPredicate then
-                    return ch
-                end
-            end
-        end
-        return nil
-    end
-
-    local OnChatAddMessage
-
-    local function EnsureSMFHook(smf)
-        if smf and not hookedSMF[smf] and _G.hooksecurefunc then
-            hookedSMF[smf] = true
-            _G.hooksecurefunc(smf, "AddMessage", OnChatAddMessage)
-        end
+        return ShouldSuppressLine(text)
     end
 
     local function SweepNow()
-        sweepQueued = false
-        if sweeping or not active or not IsLoginQuietEnabled() then
-            return
-        end
+        if sweeping or not active or not IsLoginQuietEnabled() then return end
         if enteredAt and (GetTime() - enteredAt) > WINDOW_SEC then
             active = false
             return
@@ -649,42 +693,9 @@ do
         local cf = _G.ChatFrame1
         if cf and cf.RemoveMessagesByPredicate then
             pcall(cf.RemoveMessagesByPredicate, cf, ShouldSuppressLine)
-            local smf = FindEUIChatSMF(cf)
-            if smf then
-                EnsureSMFHook(smf)
-                pcall(smf.RemoveMessagesByPredicate, smf, ShouldSuppressLine)
-            end
         end
         sweeping = false
     end
-
-    OnChatAddMessage = function()
-        if sweeping or not active or not IsLoginQuietEnabled() then
-            return
-        end
-        -- 同步在当帧立即清理，避免第三方横幅先闪现一帧再消失；再补一次 0s 防 EUI 后置镜像慢半拍
-        SweepNow()
-        if not sweepQueued then
-            sweepQueued = true
-            C_Timer.After(0, SweepNow)
-        end
-    end
-
-    local function EnsureHook()
-        local cf = _G.ChatFrame1
-        if cf and not hookInstalled and _G.hooksecurefunc then
-            hookInstalled = true
-            _G.hooksecurefunc(cf, "AddMessage", OnChatAddMessage)
-        end
-        if cf then
-            local smf = FindEUIChatSMF(cf)
-            if smf then
-                EnsureSMFHook(smf)
-            end
-        end
-    end
-
-    EnsureHook()
 
     function F.SweepLoginChatBanners()
         SweepNow()
@@ -710,14 +721,13 @@ do
             self:UnregisterAllEvents()
             return
         end
-        EnsureHook()
         if event == "PLAYER_LOGIN" then
             SweepNow()
         elseif event == "PLAYER_ENTERING_WORLD" then
             self:UnregisterEvent("PLAYER_ENTERING_WORLD")
             self:UnregisterEvent("PLAYER_LOGIN")
             enteredAt = GetTime()
-            for _, delay in ipairs({ 0.05, 0.4, 1.2, 2.5, 5.0, 9.0, 16.0, 22.0 }) do
+            for _, delay in ipairs({ 0.2, 1.0, 3.0, 8.0, 16.0 }) do
                 C_Timer.After(delay, SweepNow)
             end
             C_Timer.After(WINDOW_SEC + 0.5, function()

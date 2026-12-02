@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-统一本地补丁管理脚本：
+统一本地补丁管理脚本（DaylightUI 版）：
   python Tools/apply_patches.py --check   # 只读检查全部补丁状态（玩游戏期间可安全运行）
   python Tools/apply_patches.py --apply   # 退出游戏后一键应用全部补丁（带自动备份）
+注意：严禁修改 DaylightUI 任何源文件；DaylightUI zhCN 补齐由 kkowoUI/Core/LocaleFix.lua 运行时完成。
 """
 import importlib.util
 import os
@@ -11,13 +12,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATCH_DIR = os.path.join(ROOT, 'Patches')
-# 仅保留 2 个无法通过纯外部 Hook 替代的极简补丁 + 1 个独立插件脱钩改名（Scales → Scales_kkowo）：
-#   • 原 eui_np_questtext_name / eui_friendly_player_names 已转为 Modules/EUIRuntimeFixes.lua 零补丁运行时钩子
-#   • 原 polestar_nav_optimize 中 350 行 DungeonToast.lua 地图副本提醒已迁入 Modules/PolestarNavPlus.lua
-#   • 原 polestar_zhcn_fill 已迁入 kkowoUI_Integrations\Data\PolestarZh.lua 零补丁运行时注入（v2.0 退役）
-#   • 原 vss_kkowo_rename / vss_corpse_toggle 已随极速导航被 Polestar Journey 替代而退役
 PATCH_LIST = [
-    'eui_chat_tab_fast.py',
     'polestar_nav_optimize.py',
     'openmap_kkowo_rename.py',
     'openmap_perf_optimize.py',
@@ -42,7 +37,6 @@ def wow_running():
             return True
         return 'Wow.exe' in r.stdout
     except Exception:
-        # fail-closed：无法确认游戏已退出时拒绝写盘（P45-05）
         return True
 
 
@@ -61,7 +55,6 @@ def main():
             mod = load_patch(os.path.join(PATCH_DIR, name))
             status, msg = mod.run(check_only=check_only)
         except Exception as e:
-            # 目标插件文件被改名/删除、编码异常或补丁脚本异常：报告并继续检查其余补丁，而不是整个脚本崩溃
             status, msg = 'ERROR', f'{type(e).__name__}: {e}'
         ok = status in ('APPLIED', 'PATCHED', 'SKIPPED')
         if ok:

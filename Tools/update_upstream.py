@@ -42,13 +42,6 @@ REPORTS_DIR = os.path.join(ROOT, 'Upstream', 'reports')
 DEAD_FOLDERS = {
     # 网易 DD 失效同步插件
     '163UI_Info',
-    # EllesmereUI 无用 / 正式服 / 已被 kkowoUI 替代的 6 个子目录
-    'EllesmereUIDataBars',
-    'EllesmereUIMythicTimer',
-    'EllesmereUIQuickdraw',
-    'EllesmereUIAuraBuffReminders',
-    'EllesmereUIFriends',
-    'EllesmereUIGroupFinder',
     # BigWigs 正式服 Midnight 团本 8 个死目录（TOC 不含 16001）
     'BigWigs_MarchOnQuelDanas',
     'BigWigs_MidnightLairs',
@@ -93,11 +86,11 @@ DEAD_FOLDERS = {
 # GitHub Releases 上游受控清单
 UPSTREAM_SPECS = [
     {
-        'key': 'EllesmereUI',
-        'repo': 'EllesmereGaming/EllesmereUI',
-        'asset_glob': 'EllesmereUI-*.zip',
+        'key': 'DaylightUI',
+        'repo': 'dayightt/DaylightUI',
+        'asset_glob': 'DaylightUI-*.zip',
         'exclude_glob': None,
-        'primary_folder': 'EllesmereUI',
+        'primary_folder': 'DaylightUI',
         'allow_folders': None,
         'mode': 'addon',
     },
@@ -173,15 +166,6 @@ UPSTREAM_SPECS = [
         'mode': 'addon',
     },
     {
-        'key': 'SpellActivationOverlay',
-        'repo': 'ennvina/spellactivationoverlay',
-        'asset_glob': 'SpellActivationOverlay-*-forever.zip',
-        'exclude_glob': None,
-        'primary_folder': 'SpellActivationOverlay',
-        'allow_folders': {'SpellActivationOverlay'},
-        'mode': 'addon',
-    },
-    {
         'key': 'BugSack',
         'repo': 'funkydude/BugSack',
         'asset_glob': 'BugSack-*.zip',
@@ -208,15 +192,6 @@ UPSTREAM_SPECS = [
         'allow_folders': {'OpenMap'},
         # 已标准化重建为 OpenMap-kkowo（带 v2 深层性能补丁与非 zhCN 精简），只拉取做 Diff 审核，不盲目覆盖
         'mode': 'vendor_diff',
-    },
-    {
-        'key': 'PrettyTooltip',
-        'repo': 'FallenShard/PrettyTooltip',
-        'asset_glob': 'PrettyTooltip-*.zip',
-        'exclude_glob': None,
-        'primary_folder': 'PrettyTooltip',
-        'allow_folders': {'PrettyTooltip'},
-        'mode': 'vendor_diff',  # 后续内嵌为 kkowoUI_Tooltip 时只拉取做 Diff，不盲目覆盖
     },
 ]
 

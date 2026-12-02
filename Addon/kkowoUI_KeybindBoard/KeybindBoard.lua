@@ -1,36 +1,37 @@
 ----------------------------------------------------------------------
---  kkowoUI — Modules/KeybindBoard.lua
---  kkowoUI 可视化实体键盘拖拽绑键器（/kk keys 或 EUI 设置入口打开）：
---    • 暗黑极简圆角界面，支持 60% / 75% / TKL / 全尺寸 键盘布局切换
---    • 顶部 常规 / SHIFT / CTRL / ALT / 组合 修饰键页签 + 常用鼠标滚轮与侧键
---    • 底部同步展示关联动作条槽位，支持直接从法术书、宏、背包或动作条拖拽至虚拟按键完成绑键
---    • 悬停显示原生技能/宏/绑定提示，右键一键解绑，战斗中自动锁定防 Taint
+--  kkowoUI_KeybindBoard — KeybindBoard.lua (LoD)
+--  可视化实体键盘拖拽绑键器（/kk keys 或 /dui keys 打开）
+--  基于 DaylightUI.API（Skin / Text / Tab / Close / Accent / CardColors）
+--    • 60% / 75% / 87键(TKL) / 全尺寸 4 套实体键盘布局
+--    • 常规 / Shift / Ctrl / Alt / S+C / S+A 6 组修饰键页签 + 鼠标滚轮/侧键
+--    • 底部 6 条动作条槽位参考条，支持法术书/宏/物品/宠物/动作槽直接拖拽绑键
+--    • 悬停原生提示，右键一键解绑，战斗中自动锁定并显示警示条（0 Taint）
 ----------------------------------------------------------------------
 local _G = _G
 local F = _G.kkowoUI
 if not F then return end
-local ipairs, math_floor, pairs, pcall, select, tostring, type =
-    ipairs, math.floor, pairs, pcall, select, tostring, type
+
+local ipairs, math_floor, pairs, pcall, select, tostring, tonumber, type =
+    ipairs, math.floor, pairs, pcall, select, tostring, tonumber, type
+local table_concat = table.concat
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
 local GameTooltip = _G.GameTooltip
 
-local ST = F.StyleTokens
-
 local mod = F.RegisterModule("keybindBoard", {
-    title = "键位图",
+    title = "可视化键位图",
     desc = "打开实体键盘布局拖拽绑定技能，右键解绑，战斗中自动锁定。",
-    group = "motion",
+    group = "qol",
     order = 45,
     defaults = {
         enabled = true,
-        layout = "75",  -- "60" | "75" | "tkl" | "full"
-        actionBar = 1,  -- 底部参考动作条编号（1~6）
+        layout = "75",
+        actionBar = 1,
     },
 })
 
 local boardFrame = nil
-local currentModPrefix = "" -- "" | "SHIFT-" | "CTRL-" | "ALT-" | "SHIFT-CTRL-" | "SHIFT-ALT-"
+local currentModPrefix = ""
 local keyButtons = {}
 local slotButtons = {}
 local modTabButtons = {}
@@ -38,6 +39,7 @@ local layoutTabButtons = {}
 local barTabButtons = {}
 local combatBanner = nil
 local inCombat = false
+local pendingSlotCmd = nil
 
 local function IsCombatLocked()
     return inCombat or ((InCombatLockdown and InCombatLockdown()) == true)
@@ -59,17 +61,15 @@ local LAYOUT_TABS = {
     { id = "full", label = "全尺寸" },
 }
 
--- 动作条命令与槽位区间映射（标准 WoW 动作条映射，兼容 EUI ActionBars）
 local BAR_SPECS = {
-    { id = 1, label = "主动作条",   startSlot = 1,  cmdPrefix = "ACTIONBUTTON" },
-    { id = 2, label = "左下动作条", startSlot = 61, cmdPrefix = "MULTIACTIONBAR1BUTTON" },
-    { id = 3, label = "右下动作条", startSlot = 49, cmdPrefix = "MULTIACTIONBAR2BUTTON" },
-    { id = 4, label = "右侧动作条1", startSlot = 25, cmdPrefix = "MULTIACTIONBAR3BUTTON" },
-    { id = 5, label = "右侧动作条2", startSlot = 37, cmdPrefix = "MULTIACTIONBAR4BUTTON" },
-    { id = 6, label = "动作条6",    startSlot = 145, cmdPrefix = "MULTIACTIONBAR5BUTTON" },
+    { id = 1, label = "主动作条",    startSlot = 1,   cmdPrefix = "ACTIONBUTTON" },
+    { id = 2, label = "左下动作条",  startSlot = 61,  cmdPrefix = "MULTIACTIONBAR1BUTTON" },
+    { id = 3, label = "右下动作条",  startSlot = 49,  cmdPrefix = "MULTIACTIONBAR2BUTTON" },
+    { id = 4, label = "右侧动作条1", startSlot = 25,  cmdPrefix = "MULTIACTIONBAR3BUTTON" },
+    { id = 5, label = "右侧动作条2", startSlot = 37,  cmdPrefix = "MULTIACTIONBAR4BUTTON" },
+    { id = 6, label = "动作条6",     startSlot = 145, cmdPrefix = "MULTIACTIONBAR5BUTTON" },
 }
 
--- 实体键盘行定义：{ key = WoW按键名, label = 显示字, w = 相对键宽 }
 local ROW_FUNC = {
     { key = "F1",  label = "F1",  w = 1 }, { key = "F2",  label = "F2",  w = 1 },
     { key = "F3",  label = "F3",  w = 1 }, { key = "F4",  label = "F4",  w = 1 },
@@ -167,24 +167,16 @@ local function FormatKeyZh(fullKey)
     if rest:find("ALT%-") then mods[#mods + 1] = "Alt"; rest = rest:gsub("ALT%-", "", 1) end
     local base = KEY_TOKEN_ZH[rest] or rest
     if #mods > 0 then
-        return table.concat(mods, "+") .. "+" .. base
+        return table_concat(mods, "+") .. "+" .. base
     end
     return base
 end
 
 local CMD_FRIENDLY_ZH = {}
-for _, b in ipairs(BAR_SPECS) do
-    for i = 1, 12 do
-        CMD_FRIENDLY_ZH[b.cmdPrefix .. i] = b.label .. " 第 " .. tostring(i) .. " 格"
-    end
-end
-
-----------------------------------------------------------------------
---  动作命令 <-> 槽位/图标解析
-----------------------------------------------------------------------
 local CMD_TO_SLOT = {}
 for _, b in ipairs(BAR_SPECS) do
     for i = 1, 12 do
+        CMD_FRIENDLY_ZH[b.cmdPrefix .. i] = b.label .. " 第 " .. tostring(i) .. " 格"
         CMD_TO_SLOT[b.cmdPrefix .. i] = b.startSlot + i - 1
     end
 end
@@ -269,7 +261,28 @@ local function GetKeyFriendlyLabel(cmd)
     return cmd
 end
 
-local RefreshAllKeys -- 前向声明
+local function CreateEdgeBorder(parent)
+    local edges = {}
+    local t = parent:CreateTexture(nil, "BORDER", nil, 1)
+    t:SetPoint("TOPLEFT", 0, 0); t:SetPoint("TOPRIGHT", 0, 0); t:SetHeight(1)
+    local b = parent:CreateTexture(nil, "BORDER", nil, 1)
+    b:SetPoint("BOTTOMLEFT", 0, 0); b:SetPoint("BOTTOMRIGHT", 0, 0); b:SetHeight(1)
+    local l = parent:CreateTexture(nil, "BORDER", nil, 1)
+    l:SetPoint("TOPLEFT", 0, 0); l:SetPoint("BOTTOMLEFT", 0, 0); l:SetWidth(1)
+    local r = parent:CreateTexture(nil, "BORDER", nil, 1)
+    r:SetPoint("TOPRIGHT", 0, 0); r:SetPoint("BOTTOMRIGHT", 0, 0); r:SetWidth(1)
+    edges[1], edges[2], edges[3], edges[4] = t, b, l, r
+    parent._edges = edges
+end
+
+local function PaintEdgeBorder(frame, r, g, b, a)
+    if not frame or not frame._edges then return end
+    for i = 1, 4 do
+        frame._edges[i]:SetColorTexture(r, g, b, a or 0.9)
+    end
+end
+
+local RefreshAllKeys
 
 local function HandleDropOnKey(btn)
     if IsCombatLocked() then
@@ -369,19 +382,48 @@ local function BindSlotToKey(slotCmd, btn)
     end
 end
 
-local pendingSlotCmd = nil
-
-local function StylePillBtn(b, active)
-    local r, g, bCol = F.Theme.GetAccent()
-    if active then
-        b._bg:SetColorTexture(r * 0.28 + 0.06, g * 0.28 + 0.06, bCol * 0.28 + 0.08, 0.96)
-        ST.ApplyRoundedBorder(b, 5, r, g, bCol, 0.95, 4)
-        b._label:SetTextColor(1, 1, 1, 1)
-    else
-        b._bg:SetColorTexture(0.08, 0.09, 0.11, 0.88)
-        ST.ApplyRoundedBorder(b, 5, 0.22, 0.24, 0.28, 0.85, 4)
-        b._label:SetTextColor(0.76, 0.80, 0.86, 1)
+local function PaintTabState(tab, active)
+    if type(tab.Pick) == "function" then
+        pcall(tab.Pick, active == true)
+        return
     end
+    local ar, ag, ab = F.GetAccent()
+    local cc = F.GetCardColors()
+    if active then
+        if tab._bg then tab._bg:SetColorTexture(ar * 0.28 + 0.06, ag * 0.28 + 0.06, ab * 0.28 + 0.08, 0.96) end
+        PaintEdgeBorder(tab, ar, ag, ab, 0.95)
+        if tab._label then tab._label:SetTextColor(1, 1, 1, 1) end
+    else
+        local ctl = cc.control or { 0.12, 0.13, 0.16, 0.92 }
+        local edge = cc.cardEdge or { 0.22, 0.24, 0.28, 0.85 }
+        if tab._bg then tab._bg:SetColorTexture(ctl[1], ctl[2], ctl[3], ctl[4] or 0.92) end
+        PaintEdgeBorder(tab, edge[1], edge[2], edge[3], edge[4] or 0.85)
+        if tab._label then tab._label:SetTextColor(0.76, 0.80, 0.86, 1) end
+    end
+end
+
+local function MakeSelectableTab(parent, anchorPoint, x, y, w, h, text)
+    local api = F.API()
+    if api and type(api.Tab) == "function" then
+        local ok, tb = pcall(api.Tab, parent, text)
+        if ok and tb then
+            tb:SetSize(w, h)
+            tb:SetPoint(anchorPoint, parent, anchorPoint, x, y)
+            return tb
+        end
+    end
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(w, h)
+    b:SetPoint(anchorPoint, parent, anchorPoint, x, y)
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    b._bg = bg
+    CreateEdgeBorder(b)
+    local lbl = F.CreateText(b, "small", "CENTER")
+    lbl:SetPoint("CENTER")
+    lbl:SetText(text)
+    b._label = lbl
+    return b
 end
 
 local function CreateKeyButton(parent, baseKey, label, w, h)
@@ -391,38 +433,34 @@ local function CreateKeyButton(parent, baseKey, label, w, h)
     b._shortLabel = label
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
+    local cc = F.GetCardColors()
+    local card = cc.card or { 0.10, 0.11, 0.14, 0.92 }
     local bg = b:CreateTexture(nil, "BACKGROUND", nil, -4)
     bg:SetAllPoints()
-    bg:SetColorTexture(0.075, 0.082, 0.105, 0.92)
-    ST.MaskTexture(b, bg, 5)
+    bg:SetColorTexture(card[1], card[2], card[3], card[4] or 0.92)
     b._bg = bg
+    CreateEdgeBorder(b)
 
     local icon = b:CreateTexture(nil, "ARTWORK", nil, 1)
     icon:SetPoint("TOPLEFT", b, "TOPLEFT", 2, -2)
     icon:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2, 2)
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    -- 复用池按键在不同布局下会变为长方形（SPACE/ENT/BS），不启用 wholeIcon 模式，统一走 9 宫格圆角遮罩防止切形错位
-    ST.MaskTexture(b, icon, 5, { isIcon = true, keepIfLoaded = true })
     icon:Hide()
     b._icon = icon
 
     local hl = b:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.12)
-    ST.MaskTexture(b, hl, 5)
+    hl:SetColorTexture(1, 1, 1, 0.10)
 
-    local lbl = b:CreateFontString(nil, "OVERLAY")
-    F.Theme.ApplyFont(lbl, 10, "OUTLINE", 0.92, 0.95, 0.98, 1)
+    local lbl = F.CreateText(b, "tiny", "LEFT")
     lbl:SetPoint("TOPLEFT", b, "TOPLEFT", 3, -2)
     lbl:SetText(label)
     b._label = lbl
 
-    local sub = b:CreateFontString(nil, "OVERLAY")
-    F.Theme.ApplyFont(sub, 9, "OUTLINE", 0.72, 0.78, 0.86, 0.90)
+    local sub = F.CreateText(b, "tiny", "RIGHT")
     sub:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2, 2)
-    sub:SetJustifyH("RIGHT")
     sub:SetWidth(w - 4)
-    sub:SetWordWrap(false)
+    if sub.SetWordWrap then sub:SetWordWrap(false) end
     if sub.SetMaxLines then sub:SetMaxLines(1) end
     b._sub = sub
 
@@ -482,13 +520,13 @@ local function CreateKeyButton(parent, baseKey, label, w, h)
             else
                 GameTooltip:SetText(GetKeyFriendlyLabel(cmd), 1, 1, 1)
             end
-            GameTooltip:AddDoubleLine("按键", fullKeyZh, 0.65, 0.70, 0.78, 0.32, 0.84, 0.41)
-            GameTooltip:AddDoubleLine("当前绑定", GetKeyFriendlyLabel(cmd), 0.65, 0.70, 0.78, 0.88, 0.90, 0.95)
-            GameTooltip:AddLine("拖入法术/宏/物品覆盖 · 右键一键解绑", 0.56, 0.62, 0.70)
+            GameTooltip:AddDoubleLine("按键", fullKeyZh, 0.78, 0.70, 0.58, 0.36, 0.84, 0.52)
+            GameTooltip:AddDoubleLine("当前绑定", GetKeyFriendlyLabel(cmd), 0.78, 0.70, 0.58, 0.92, 0.94, 0.98)
+            GameTooltip:AddLine("拖入法术/宏/物品覆盖 · 右键一键解绑", 0.65, 0.68, 0.75)
         else
             GameTooltip:SetText("按键：" .. fullKeyZh, 1, 1, 1)
-            GameTooltip:AddLine("当前未绑定", 0.62, 0.66, 0.72)
-            GameTooltip:AddLine("直接从法术书、宏或下方动作条拖放至此完成绑键", 0.32, 0.84, 0.41)
+            GameTooltip:AddLine("当前未绑定", 0.65, 0.68, 0.75)
+            GameTooltip:AddLine("直接从法术书、宏或下方动作条拖放至此完成绑键", 0.36, 0.84, 0.52)
         end
         GameTooltip:Show()
     end)
@@ -548,7 +586,6 @@ local function RebuildKeyboardGrid()
         y = y + unit + gap
     end
 
-    -- 鼠标侧键 / 滚轮 / 空格行
     y = y + 4
     local mx = 0
     for _, spec in ipairs(MOUSE_KEYS) do
@@ -559,7 +596,6 @@ local function RebuildKeyboardGrid()
         mx = mx + bw + gap
     end
 
-    -- 87键与全尺寸显示编辑/方向键区；全尺寸额外显示右侧小键盘
     local rightBaseX = 14.8 * (unit + gap) + 10
     if layout == "tkl" or layout == "full" then
         for _, spec in ipairs(NAV_KEYS) do
@@ -578,32 +614,35 @@ local function RebuildKeyboardGrid()
             b:ClearAllPoints()
             b:SetPoint("TOPLEFT", boardFrame._keyArea, "TOPLEFT", npX + col * (unit + gap), -(npY + row * (unit + gap)))
         end
-        boardFrame:SetSize(1034, 468)
+        boardFrame:SetSize(1034, 476)
     elseif layout == "tkl" then
-        boardFrame:SetSize(884, 468)
+        boardFrame:SetSize(884, 476)
     elseif layout == "60" then
-        boardFrame:SetSize(716, 430)
+        boardFrame:SetSize(716, 438)
     else
-        boardFrame:SetSize(716, 468)
+        boardFrame:SetSize(716, 476)
     end
+    F.SkinFrame(boardFrame, { window = true })
 end
 
 RefreshAllKeys = function()
     if not (boardFrame and boardFrame:IsShown()) then return end
-    local ar, ag, ab = F.Theme.GetAccent()
+    local ar, ag, ab = F.GetAccent()
+    local cc = F.GetCardColors()
+    local edge = cc.cardEdge or { 0.22, 0.24, 0.28, 0.85 }
     local locked = IsCombatLocked()
     if combatBanner then combatBanner:SetShown(locked) end
     if boardFrame._keyArea then
         boardFrame._keyArea:ClearAllPoints()
-        boardFrame._keyArea:SetPoint("TOPLEFT", boardFrame, "TOPLEFT", 18, locked and -90 or -72)
+        boardFrame._keyArea:SetPoint("TOPLEFT", boardFrame, "TOPLEFT", 18, locked and -94 or -76)
         boardFrame._keyArea:SetPoint("BOTTOMRIGHT", boardFrame, "BOTTOMRIGHT", -18, 92)
     end
 
-    for _, t in ipairs(modTabButtons) do StylePillBtn(t, t._prefix == currentModPrefix) end
+    for _, t in ipairs(modTabButtons) do PaintTabState(t, t._prefix == currentModPrefix) end
     local curLayout = mod:GetDB().layout or "75"
-    for _, t in ipairs(layoutTabButtons) do StylePillBtn(t, t._layout == curLayout) end
+    for _, t in ipairs(layoutTabButtons) do PaintTabState(t, t._layout == curLayout) end
     local curBar = mod:GetDB().actionBar or 1
-    for _, t in ipairs(barTabButtons) do StylePillBtn(t, t._barId == curBar) end
+    for _, t in ipairs(barTabButtons) do PaintTabState(t, t._barId == curBar) end
 
     for _, b in ipairs(keyButtons) do
         if b:IsShown() then
@@ -615,23 +654,21 @@ RefreshAllKeys = function()
                 if tex then
                     b._icon:SetTexture(tex)
                     b._icon:Show()
-                    ST.NotifyTextureChanged(b._icon)
                     b._sub:SetText("")
-                    ST.ApplyRoundedBorder(b, 5, ar * 0.85, ag * 0.85, ab * 0.85, 0.94, 4)
+                    PaintEdgeBorder(b, ar * 0.9, ag * 0.9, ab * 0.9, 0.95)
                 else
                     b._icon:Hide()
                     b._sub:SetText(GetKeyFriendlyLabel(cmd))
-                    ST.ApplyRoundedBorder(b, 5, 0.34, 0.38, 0.46, 0.88, 4)
+                    PaintEdgeBorder(b, 0.36, 0.40, 0.48, 0.88)
                 end
             else
                 b._icon:Hide()
                 b._sub:SetText("")
-                ST.ApplyRoundedBorder(b, 5, 0.16, 0.18, 0.22, 0.78, 4)
+                PaintEdgeBorder(b, edge[1], edge[2], edge[3], 0.72)
             end
         end
     end
 
-    -- 刷新底部动作条槽位参考条
     local spec = BAR_SPECS[curBar] or BAR_SPECS[1]
     for i = 1, 12 do
         local sb = slotButtons[i]
@@ -645,7 +682,6 @@ RefreshAllKeys = function()
             if tex then
                 sb._icon:SetTexture(tex)
                 sb._icon:Show()
-                ST.NotifyTextureChanged(sb._icon)
             else
                 sb._icon:Hide()
             end
@@ -653,7 +689,7 @@ RefreshAllKeys = function()
             local keyStr = okK and F.PlainString(rawKey, nil) or nil
             sb._keyFS:SetText(keyStr and keyStr:gsub("SHIFT%-", "S"):gsub("CTRL%-", "C"):gsub("ALT%-", "A") or "")
             local isSel = (pendingSlotCmd == cmd)
-            ST.ApplyRoundedBorder(sb, 5, isSel and ar or 0.20, isSel and ag or 0.22, isSel and ab or 0.28, isSel and 1 or 0.85, 4)
+            PaintEdgeBorder(sb, isSel and ar or edge[1], isSel and ag or edge[2], isSel and ab or edge[3], isSel and 1 or 0.85)
         end
     end
 end
@@ -661,7 +697,7 @@ end
 local function BuildBoard()
     if boardFrame then return end
     local f = CreateFrame("Frame", "kkowoUI_KeybindBoard", _G.UIParent)
-    f:SetSize(716, 450)
+    f:SetSize(716, 476)
     f:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 20)
     f:SetFrameStrata("DIALOG")
     f:SetFrameLevel(140)
@@ -672,66 +708,18 @@ local function BuildBoard()
     f:SetScript("OnDragStart", function(self) self:StartMoving() end)
     f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
     f:HookScript("OnHide", function(self) self:StopMovingOrSizing() end)
-    F.Theme.RegisterEscapeClose(f)
-    if F.Motion and F.Motion.AttachPanelFade then
-        F.Motion.AttachPanelFade(f, { dy = -4, duration = 0.15 })
-    end
+    F.RegisterEscapeClose(f)
+    F.SkinFrame(f, { window = true })
 
-    F.Theme.PaintPrettyCardOverlay(f, 0.322, 0.839, 0.412, 36, {
-        alpha = 0.95, haloAlpha = 0.22,
-    })
-
-    -- 标题栏
-    local logo = f:CreateTexture(nil, "OVERLAY")
-    logo:SetSize(18, 18)
-    logo:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -11)
-    logo:SetTexture(ST.TEX.LOGO_FLAT)
-
-    local title = f:CreateFontString(nil, "OVERLAY")
-    F.Theme.ApplyFont(title, 14, "", 0.96, 0.98, 0.99, 1)
-    title:SetPoint("LEFT", logo, "RIGHT", 7, 0)
+    local title = F.CreateText(f, "head", "LEFT")
+    title:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -14)
     title:SetText("kkowoUI 可视化键位图  |cff9aa3b2（拖放技能/宏至按键 · 右键解绑 · ESC 关闭）|r")
 
-    local closeBtn = CreateFrame("Button", nil, f)
-    closeBtn:SetSize(24, 24)
-    closeBtn:SetFrameLevel(f:GetFrameLevel() + 10)
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -8)
-    if F.Motion and F.Motion.AttachButtonHover then
-        local d = F.Theme.COLORS.danger
-        F.Motion.AttachButtonHover(closeBtn, { radius = 5, r = d[1], g = d[2], b = d[3], peakAlpha = 0.22 })
-    end
-    local closeIcon = closeBtn:CreateTexture(nil, "ARTWORK")
-    closeIcon:SetSize(12, 12)
-    closeIcon:SetPoint("CENTER")
-    closeIcon:SetTexture(F.MEDIA .. "Icons\\Close.tga")
-    closeIcon:SetVertexColor(0.86, 0.90, 0.94, 0.95)
-    closeBtn:SetScript("OnClick", function()
-        if F.Motion and F.Motion.HidePanelSmooth then
-            F.Motion.HidePanelSmooth(f)
-        else
-            f:Hide()
-        end
-    end)
-
-    -- 修饰键页签（左上）与键盘尺寸页签（右上，始终右对齐，切换全尺寸不飘移）
-    local function MakeTab(anchorPoint, x, y, w, h, text)
-        local b = CreateFrame("Button", nil, f)
-        b:SetSize(w, h)
-        b:SetPoint(anchorPoint, f, anchorPoint, x, y)
-        local bg = b:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        ST.MaskTexture(b, bg, 5)
-        b._bg = bg
-        local lbl = b:CreateFontString(nil, "OVERLAY")
-        F.Theme.ApplyFont(lbl, 11, "", 0.9, 0.92, 0.95, 1)
-        lbl:SetPoint("CENTER")
-        lbl:SetText(text)
-        b._label = lbl
-        return b
-    end
+    local closeBtn = F.CreateCloseButton(f, function() f:Hide() end, 22)
+    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -10)
 
     for i, mt in ipairs(MOD_TABS) do
-        local tb = MakeTab("TOPLEFT", 18 + (i - 1) * 62, -40, 58, 22, mt.label)
+        local tb = MakeSelectableTab(f, "TOPLEFT", 18 + (i - 1) * 62, -44, 58, 22, mt.label)
         tb._prefix = mt.prefix
         tb:SetScript("OnClick", function()
             currentModPrefix = mt.prefix
@@ -740,11 +728,10 @@ local function BuildBoard()
         modTabButtons[i] = tb
     end
 
-    -- 键盘尺寸页签（紧贴右上角）
     local numLayouts = #LAYOUT_TABS
     for i, lt in ipairs(LAYOUT_TABS) do
         local rightOffset = -18 - (numLayouts - i) * 60
-        local tb = MakeTab("TOPRIGHT", rightOffset, -40, 56, 22, lt.label)
+        local tb = MakeSelectableTab(f, "TOPRIGHT", rightOffset, -44, 56, 22, lt.label)
         tb._layout = lt.id
         tb:SetScript("OnClick", function()
             mod:GetDB().layout = lt.id
@@ -754,51 +741,35 @@ local function BuildBoard()
         layoutTabButtons[i] = tb
     end
 
-    -- 战斗锁定提示条（置于键位按钮之上）
     combatBanner = CreateFrame("Frame", nil, f)
     combatBanner:SetFrameLevel(f:GetFrameLevel() + 20)
     combatBanner:SetHeight(20)
-    combatBanner:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -66)
-    combatBanner:SetPoint("TOPRIGHT", f, "TOPRIGHT", -18, -66)
+    combatBanner:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -70)
+    combatBanner:SetPoint("TOPRIGHT", f, "TOPRIGHT", -18, -70)
     local cbBg = combatBanner:CreateTexture(nil, "BACKGROUND")
     cbBg:SetAllPoints()
-    cbBg:SetColorTexture(0.75, 0.14, 0.18, 0.88)
-    local cbFS = combatBanner:CreateFontString(nil, "OVERLAY")
-    F.Theme.ApplyFont(cbFS, 11, "", 1, 0.95, 0.95, 1)
+    cbBg:SetColorTexture(0.75, 0.14, 0.18, 0.90)
+    local cbFS = F.CreateText(combatBanner, "small", "CENTER")
     cbFS:SetPoint("CENTER")
     cbFS:SetText("战斗中已锁定键位编辑（防止界面污染），脱战后自动恢复")
     combatBanner:Hide()
 
-    -- 主键盘网格容器
     local keyArea = CreateFrame("Frame", nil, f)
-    keyArea:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -72)
+    keyArea:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -76)
     keyArea:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, 92)
     f._keyArea = keyArea
 
-    -- 底部动作条映射条（点击动作槽再点上方按键，也可一键关联动作条槽位）
     local barStrip = CreateFrame("Frame", nil, f)
     barStrip:SetHeight(70)
     barStrip:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, 12)
     barStrip:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -18, 12)
 
-    local barHint = barStrip:CreateFontString(nil, "OVERLAY")
-    F.Theme.ApplyFont(barHint, 10, "", 0.62, 0.68, 0.76, 0.9)
+    local barHint = F.CreateText(barStrip, "tiny", "RIGHT")
     barHint:SetPoint("TOPRIGHT", barStrip, "TOPRIGHT", 0, -4)
     barHint:SetText("点选动作槽后再点键盘按键即可关联")
 
     for i, spec in ipairs(BAR_SPECS) do
-        local bt = CreateFrame("Button", nil, barStrip)
-        bt:SetSize(74, 18)
-        bt:SetPoint("TOPLEFT", barStrip, "TOPLEFT", (i - 1) * 78, 0)
-        local bbg = bt:CreateTexture(nil, "BACKGROUND")
-        bbg:SetAllPoints()
-        ST.MaskTexture(bt, bbg, 4)
-        bt._bg = bbg
-        local bl = bt:CreateFontString(nil, "OVERLAY")
-        F.Theme.ApplyFont(bl, 10, "", 0.85, 0.88, 0.94, 1)
-        bl:SetPoint("CENTER")
-        bl:SetText(spec.label)
-        bt._label = bl
+        local bt = MakeSelectableTab(barStrip, "TOPLEFT", (i - 1) * 78, 0, 74, 20, spec.label)
         bt._barId = spec.id
         bt:SetScript("OnClick", function()
             mod:GetDB().actionBar = spec.id
@@ -807,29 +778,28 @@ local function BuildBoard()
         barTabButtons[i] = bt
     end
 
+    local cc = F.GetCardColors()
+    local card = cc.card or { 0.08, 0.09, 0.12, 0.92 }
     for i = 1, 12 do
         local sb = CreateFrame("Button", nil, barStrip)
         sb:SetSize(38, 38)
         sb:SetPoint("BOTTOMLEFT", barStrip, "BOTTOMLEFT", (i - 1) * 42, 2)
         local bg = sb:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
-        bg:SetColorTexture(0.06, 0.065, 0.085, 0.90)
-        ST.SetHostIconMode(sb, true)
-        ST.MaskTexture(sb, bg, 5)
+        bg:SetColorTexture(card[1], card[2], card[3], card[4] or 0.92)
+        CreateEdgeBorder(sb)
+
         local ic = sb:CreateTexture(nil, "ARTWORK")
         ic:SetPoint("TOPLEFT", sb, "TOPLEFT", 2, -2)
         ic:SetPoint("BOTTOMRIGHT", sb, "BOTTOMRIGHT", -2, 2)
         ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        ST.MaskIcon(sb, ic, 5)
         sb._icon = ic
 
-        local kfs = sb:CreateFontString(nil, "OVERLAY")
-        F.Theme.ApplyFont(kfs, 10, "OUTLINE", 0.96, 0.98, 1, 1)
+        local kfs = F.CreateText(sb, "tiny", "RIGHT")
         kfs:SetPoint("TOPRIGHT", sb, "TOPRIGHT", -2, -2)
         sb._keyFS = kfs
 
-        local idxFS = sb:CreateFontString(nil, "OVERLAY")
-        F.Theme.ApplyFont(idxFS, 9, "OUTLINE", 0.62, 0.68, 0.76, 0.9)
+        local idxFS = F.CreateText(sb, "tiny", "LEFT")
         idxFS:SetPoint("BOTTOMLEFT", sb, "BOTTOMLEFT", 3, 2)
         idxFS:SetText(tostring(i))
 
@@ -872,7 +842,7 @@ local function BuildBoard()
             else
                 GameTooltip:SetText(GetKeyFriendlyLabel(self._cmd), 1, 1, 1)
             end
-            GameTooltip:AddLine("左键选中后点上方键盘绑键 · 也可直接拖入技能", 0.32, 0.84, 0.41)
+            GameTooltip:AddLine("左键选中后点上方键盘绑键 · 也可直接拖入技能", 0.36, 0.84, 0.52)
             GameTooltip:Show()
         end)
         sb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -885,7 +855,7 @@ end
 
 function mod:ToggleBoard()
     if not self._active then
-        F.Print("键位图已关闭，请在「日常 QoL → 窗口与键位」中启用。")
+        F.Print("键位图已关闭，请在 /dui > 插件 > kkowoUI 中启用。")
         return
     end
     BuildBoard()
@@ -925,62 +895,11 @@ end
 
 function mod:OnThemeChanged()
     if boardFrame then
-        F.Theme.PaintPrettyCardOverlay(boardFrame, 0.322, 0.839, 0.412, 36, {
-            alpha = 0.95, haloAlpha = 0.22,
-        })
+        F.SkinFrame(boardFrame, { window = true })
         RefreshAllKeys()
     end
 end
 
--- 按需加载（LoadOnDemand）后若主框架已完成登录引导，立即激活事件监听
-if F.Modules.IsBooted and F.Modules.IsBooted() and mod:IsEnabled() then
+if F.Modules and F.Modules.IsBooted and F.Modules.IsBooted() and mod:IsEnabled() then
     mod:Enable()
-end
-
-function mod:BuildOptions(W, parent, y, enableSlot)
-    local db = self:GetDB()
-    local _, h
-
-    _, h = W:DualRow(parent, y, enableSlot, {
-        type = "labeledButton",
-        text = "实体键盘绑键器",
-        buttonText = "打开",
-        width = 110,
-        tooltip = "弹出实体键盘绑键面板，支持拖放技能/宏/动作槽与右键一键解绑。",
-        onClick = function()
-            if type(F.LaunchFromEUI) == "function" then
-                F.LaunchFromEUI(function() mod:ToggleBoard() end, function() return boardFrame end)
-            else
-                mod:ToggleBoard()
-            end
-        end,
-    })
-    y = y - h
-
-    _, h = W:DualRow(parent, y, {
-        type = "dropdown",
-        text = "键盘尺寸",
-        values = {
-            ["60"]   = "60% 紧凑布局",
-            ["75"]   = "75% 含功能区（推荐）",
-            ["tkl"]  = "87键标准无小键盘",
-            ["full"] = "全尺寸含数字小键盘",
-        },
-        order = { "60", "75", "tkl", "full" },
-        getValue = function() return db.layout or "75" end,
-        setValue = function(v)
-            db.layout = v
-            if boardFrame then RebuildKeyboardGrid(); RefreshAllKeys() end
-        end,
-    }, {
-        type = "dropdown",
-        text = "映射动作条",
-        values = { [1] = "主动作条", [2] = "左下动作条", [3] = "右下动作条", [4] = "右侧1", [5] = "右侧2", [6] = "动作条6" },
-        order = { 1, 2, 3, 4, 5, 6 },
-        getValue = function() return db.actionBar or 1 end,
-        setValue = function(v) db.actionBar = v; RefreshAllKeys() end,
-    })
-    y = y - h
-
-    return y
 end

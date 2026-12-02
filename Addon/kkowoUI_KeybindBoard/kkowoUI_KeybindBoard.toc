@@ -1,10 +1,12 @@
 ## Interface: 16001
-## Title: |cffdca77fkkowoUI|r 可视化实体键盘绑键器
-## Notes: 按需加载可视化键盘拖拽绑键器（输入 /kkkeys 或在总控台点击打开时自动载入，平时零内存占用）
+## Title: kkowoUI KeybindBoard (DaylightUI Plugin)
+## Notes: 按需加载可视化实体键盘拖拽绑键器（/kk keys 或 /dui keys 打开）
 ## Author: Mei
-## Version: 2.0.0
+## Version: 3.0.0
 ## IconTexture: Interface\AddOns\kkowoUI_Media\Media\Icons\kkowoUI
-## Dependencies: kkowoUI
+## Dependencies: DaylightUI, kkowoUI
+## Category: DaylightUI Plugins
+## Group: kkowoUI_KeybindBoard
 ## LoadOnDemand: 1
 
 KeybindBoard.lua

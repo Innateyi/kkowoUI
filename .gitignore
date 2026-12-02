@@ -2,11 +2,14 @@ node_modules/
 Upstream/reports/
 Upstream/downloads/
 Tools/_preview/
+dist/
+share/
+build/
 *.zip
 *.bak
 __pycache__/
 
-# 本地网易DD 分享上传与整合包打包工具（仅本机使用，不上传 GitHub）
+# 本地分享上传与朋友整合包打包脚本/模板（仅本机使用，不上传 GitHub）
 Tools/网易DD分享上传.bat
 Tools/DD更新后重打补丁.bat
 Tools/make_friend_pack.py

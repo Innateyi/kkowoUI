@@ -1428,19 +1428,14 @@ local function EnsureMarkButton()
     btn:SetClampedToScreen(true)
     btn:SetMovable(true)
     btn:RegisterForDrag("LeftButton")
-    if F.Theme and F.Theme.StyleButton then
-        F.Theme.StyleButton(btn, 10, { radius = 6, alpha = 0.90, borderAlpha = 0.86, hoverR = 0.76, hoverG = 0.58, hoverB = 1.00 })
-    end
+    F.SkinFrame(btn, { window = false })
 
     local dot = btn:CreateTexture(nil, "ARTWORK")
     dot:SetSize(7, 7)
     dot:SetPoint("CENTER", btn, "CENTER", 0, 5)
     dot:SetTexture("Interface\\Common\\Indicator-Yellow")
     dot:SetVertexColor(1.00, 0.74, 0.32, 0.96)
-    local fs = btn:CreateFontString(nil, "OVERLAY")
-    if F.Theme and F.Theme.ApplyFont then
-        F.Theme.ApplyFont(fs, 10, "", 0.92, 0.94, 0.98, 0.95)
-    end
+    local fs = F.CreateText(btn, "tiny", "CENTER")
     fs:SetPoint("BOTTOM", btn, "BOTTOM", 0, 3)
     fs:SetText("记")
 
@@ -1448,7 +1443,7 @@ local function EnsureMarkButton()
         if REC.Mark then REC.Mark("") end
     end)
     btn:SetScript("OnDragStart", function(self)
-        if F.Mover and F.Mover.IsUnlocked and F.Mover.IsUnlocked() then return end
+        if F.IsUnlocked and F.IsUnlocked() then return end
         self:StartMoving()
     end)
     btn:SetScript("OnDragStop", function(self)

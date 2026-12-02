@@ -47,30 +47,30 @@ local _cvars = {
     WorldTextScale = "1",
 }
 local _loadedAddons = {
-    EllesmereUI = true,
-    EllesmereUIBlizzardSkin = true,
-    EllesmereUIChat = true,
-    EllesmereUIMinimap = true,
-    EllesmereUINameplates = true,
-    EllesmereUIUnitFrames = true,
-    EllesmereUIResourceBars = true,
-    EllesmereUIActionBars = true,
-    EllesmereUICooldownManager = true,
-    EllesmereUIDamageMeters = true,
-    EllesmereUIBags = true,
-    EllesmereUIQoL = true,
-    EllesmereUIQuestTracker = true,
-    EllesmereUIForeverEssentials = true,
+    DaylightUI = true,
+    DaylightUI_UnitFrames = true,
+    DaylightUI_ActionBars = true,
+    DaylightUI_Nameplates = true,
+    DaylightUI_Buffs = true,
+    DaylightUI_InfoPanel = true,
+    DaylightUI_Quests = true,
+    DaylightUI_Chat = true,
+    DaylightUI_Bags = true,
+    DaylightUI_Tooltip = true,
+    DaylightUI_Skins = true,
+    DaylightUI_QoL = true,
+    DaylightUI_Procs = true,
+    DaylightUI_AuctionHouse = true,
     Polestar = true,
     Polestar_zhCN = true,
     Questie = true,
     BigWigs = true,
     BugSack = true,
     GTFO = true,
-    Scales = true,
-    Auctionator = true,
+    ["Scales-kkowo"] = true,
+    ["OpenMap-kkowo"] = true,
+    ["ForeverFishing-kkowo"] = true,
     DungeonsForever = true,
-    SpellActivationOverlay = true,
 }
 local _addonEnabled = {}
 for k in pairs(_loadedAddons) do _addonEnabled[k] = 2 end
@@ -868,6 +868,40 @@ function CreateFrame(frameType, name, parent, template)
     local f = newRegion(frameType or "Frame", name, parent or UIParent)
     if type(template) == "string" and template:find("Secure") then
         f._protected = true
+    end
+    if frameType == "AuraContainer" then
+        f._auraUnit = nil
+        f._auraSlots = {}
+        function f:SetUnit(u) self._auraUnit = u end
+        function f:AddAuraSlot(skey, filter, spec)
+            local btn = CreateFrame("Frame", nil, self)
+            btn._auraAnims = {}
+            btn._auraLocked = false
+            function btn:ClearAuraShownAnimations()
+                if self._auraLocked then error("bad self: aura button locked during restrictions") end
+                self._auraAnims = {}
+            end
+            function btn:AddAuraShownAnimation(g)
+                if self._auraLocked then error("bad self: aura button locked during restrictions") end
+                self._auraAnims[#self._auraAnims + 1] = g
+            end
+            function btn:SetApplicationBar(bar, opts)
+                self._appBar = bar
+                self._appOpts = opts
+            end
+            self._auraSlots[skey] = { filter = filter, spec = spec, button = btn, enabled = true }
+            if spec and type(spec.initializeFrame) == "function" then
+                spec.initializeFrame(btn)
+            end
+            if _inCombat or _aurasSecret then
+                btn._auraLocked = true
+            end
+            return true
+        end
+        function f:SetAuraSlotEnabled(skey, on)
+            local s = self._auraSlots[skey]
+            if s then s.enabled = (on == true) end
+        end
     end
     _allFrames[#_allFrames + 1] = f
     return f
@@ -1880,6 +1914,342 @@ EllesmereUI = {
     },
     _InGameNavigation = { Apply = function() end },
 }
+-- DaylightUI v2.5.6 (API v1.22) 模拟层（供 kkowoUI 离线测试；真实测试同时按路径核验 D:\code\wow\DaylightUI）
+do
+    local _duiMotionOn = true
+    local _duiUnlocked = false
+    local _duiTestParts = {}
+    local _duiTestActive = false
+    local _duiPlugins = {}
+    local _duiModules = {}
+    local _duiMovers = {}
+    local _duiCommands = {}
+    local _duiEvents = {}
+    local _duiPaints = {}
+    local _duiDataTexts = {}
+    local _duiTooltipLines = {}
+    local _duiGlowStyles = {}
+    local _duiProcAlerts = {}
+    local _duiActiveProcs = {}
+    local _duiSkins = {}
+    local _duiOverrides = {}
+    local _duiChatFormatters = {}
+    local _duiAttachMap = setmetatable({}, { __mode = "k" })
+
+    local function makeUnitFrame(unit)
+        local f = CreateFrame("Button", "DaylightUIUnit_" .. unit, UIParent)
+        f:SetSize(220, 42)
+        local hp = CreateFrame("StatusBar", nil, f)
+        hp:SetAllPoints(f)
+        local hpFill = hp:CreateTexture(nil, "ARTWORK")
+        hpFill:SetAllPoints(hp)
+        hp:SetStatusBarTexture(hpFill)
+        local pw = CreateFrame("StatusBar", nil, f)
+        pw:SetSize(220, 8)
+        local pwFill = pw:CreateTexture(nil, "ARTWORK")
+        pw:SetStatusBarTexture(pwFill)
+        f._parts = { health = hp, healthFill = hpFill, power = pw, powerFill = pwFill, style = "daylight" }
+        return f
+    end
+
+    local function makeCastBar(unit)
+        local cb = CreateFrame("Frame", "DaylightUICast_" .. unit, UIParent)
+        cb:SetSize(220, 18)
+        local bar = CreateFrame("StatusBar", nil, cb)
+        bar:SetAllPoints(cb)
+        local fill = bar:CreateTexture(nil, "ARTWORK")
+        bar:SetStatusBarTexture(fill)
+        cb._parts = { bar = bar, fill = fill }
+        return cb
+    end
+
+    local _duiUnitFrames = {
+        player = makeUnitFrame("player"),
+        target = makeUnitFrame("target"),
+        focus  = makeUnitFrame("focus"),
+        pet    = makeUnitFrame("pet"),
+    }
+    local _duiCastBars = {
+        player = makeCastBar("player"),
+        target = makeCastBar("target"),
+    }
+    local _duiNamedFrames = {
+        chat = CreateFrame("Frame", "DaylightUIChatHolder", UIParent),
+        procs = CreateFrame("Frame", "DaylightUIProcsHolder", UIParent),
+        infopanel = CreateFrame("Frame", "DaylightUIInfoPanel", UIParent),
+        databar = CreateFrame("Frame", "DaylightUIDataBar", UIParent),
+        questtracker = CreateFrame("Frame", "DaylightUIQuestTracker", UIParent),
+        bags = CreateFrame("Frame", "DaylightUIBags", UIParent),
+    }
+    _duiNamedFrames.chat:SetSize(420, 220)
+    _duiNamedFrames.chat:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 12, 12)
+    _duiNamedFrames.procs:SetSize(360, 360)
+    _duiNamedFrames.procs:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+
+    local _duiL = setmetatable({}, { __index = function(_, k) return k end })
+    local _duiFire = function(ev, ...)
+        for _, entry in ipairs(_duiEvents[ev] or {}) do
+            entry.fn(...)
+        end
+    end
+
+    local API = {
+        major = 1,
+        minor = 22,
+        Speed = { FAST = 0.12, NORMAL = 0.2, SLOW = 0.4 },
+        Skin = function(frame, opts) if frame then frame._duiSkinned = opts or true end end,
+        Text = function(parent, size, justify)
+            local fs = parent:CreateFontString(nil, "OVERLAY")
+            local sz = ({ tiny = 10, small = 12, body = 13, head = 15, title = 18 })[size] or 13
+            fs:SetFont("Fonts\\ARKai_T.ttf", sz, "")
+            if justify then fs:SetJustifyH(justify) end
+            return fs
+        end,
+        Bar = function(parent)
+            local sb = CreateFrame("StatusBar", nil, parent)
+            sb:SetMinMaxValues(0, 1)
+            sb:SetValue(1)
+            return sb
+        end,
+        Button = function(parent, text, height)
+            local b = CreateFrame("Button", nil, parent)
+            b:SetSize(80, height or 24)
+            local fs = b:CreateFontString(nil, "OVERLAY")
+            fs:SetPoint("CENTER")
+            fs:SetText(text or "")
+            b._text = fs
+            return b
+        end,
+        Close = function(parent, onClick, size)
+            local b = CreateFrame("Button", nil, parent)
+            b:SetSize(size or 20, size or 20)
+            if onClick then b:SetScript("OnClick", onClick) end
+            return b
+        end,
+        Tab = function(parent, text)
+            local b = CreateFrame("Button", nil, parent)
+            b:SetSize(64, 22)
+            local fs = b:CreateFontString(nil, "OVERLAY")
+            fs:SetPoint("CENTER")
+            fs:SetText(text or "")
+            b._picked = false
+            b.Pick = function(on) b._picked = on == true end
+            b.SetOff = function(on) b._off = on == true end
+            b.FitWidth = function() end
+            return b
+        end,
+        Input = function(parent, opts)
+            local eb = CreateFrame("EditBox", nil, parent)
+            eb:SetSize(160, 22)
+            return eb
+        end,
+        Accent = function() return 0.86, 0.65, 0.50 end,
+        Colors = function()
+            return {
+                TITLE = { 0.96, 0.96, 0.98 }, VALUE = { 1, 1, 1 }, TEXT = { 0.86, 0.88, 0.92 },
+                LABEL = { 0.78, 0.70, 0.58 }, OFF = { 0.5, 0.52, 0.56 }, GOOD = { 0.36, 0.84, 0.52 },
+                WARN = { 0.96, 0.78, 0.32 }, BAD = { 0.92, 0.34, 0.36 }, DAMAGE = { 0.95, 0.42, 0.32 },
+                MONEY = { 1, 0.82, 0.25 },
+            }
+        end,
+        CardColors = function()
+            return {
+                window = { 0.07, 0.08, 0.10, 0.94 }, sidebar = { 0.05, 0.06, 0.08, 0.96 },
+                list = { 0.06, 0.07, 0.09, 0.92 }, stage = { 0.08, 0.09, 0.11, 0.94 },
+                card = { 0.10, 0.11, 0.14, 0.90 }, cardEdge = { 0.22, 0.24, 0.28, 0.85 },
+                cardLit = { 0.16, 0.18, 0.22, 0.95 }, line = { 0.25, 0.27, 0.32, 0.55 },
+                control = { 0.12, 0.13, 0.16, 0.92 }, controlHover = { 0.18, 0.20, 0.24, 0.96 },
+                track = { 0.05, 0.06, 0.08, 0.85 },
+            }
+        end,
+        Font = function() return "Fonts\\ARKai_T.ttf" end,
+        ClassColor = function() return 0.67, 0.83, 0.45 end,
+        MotionOn = function() return _duiMotionOn end,
+        IsUnlocked = function() return _duiUnlocked end,
+        GetFrame = function(name) return _duiNamedFrames[name] end,
+        GetUnitFrame = function(unit) return _duiUnitFrames[unit] end,
+        Parts = function(frame) return frame and frame._parts or nil end,
+        GetPart = function(frame, part) return frame and frame._parts and frame._parts[part] or nil end,
+        Attach = function(frame)
+            if not frame then return nil end
+            local h = _duiAttachMap[frame]
+            if not h then
+                h = CreateFrame("Frame", nil, frame)
+                h:SetAllPoints(frame)
+                _duiAttachMap[frame] = h
+            end
+            return h
+        end,
+        Frames = function(kind)
+            local list = {}
+            if kind == "unit" then
+                for u, f in pairs(_duiUnitFrames) do list[#list + 1] = { f, u } end
+            elseif kind == "castbar" then
+                for u, f in pairs(_duiCastBars) do list[#list + 1] = { f, u } end
+            end
+            local i = 0
+            return function()
+                i = i + 1
+                if list[i] then return list[i][1], list[i][2] end
+            end
+        end,
+        On = function(ev, fn, owner)
+            _duiEvents[ev] = _duiEvents[ev] or {}
+            local h = { ev = ev, fn = fn, owner = owner }
+            _duiEvents[ev][#_duiEvents[ev] + 1] = h
+            return h
+        end,
+        Off = function(h)
+            if type(h) == "table" and h.ev and _duiEvents[h.ev] then
+                for i = #_duiEvents[h.ev], 1, -1 do
+                    if _duiEvents[h.ev][i] == h then table.remove(_duiEvents[h.ev], i) end
+                end
+            end
+        end,
+        GetSetting = function() return nil end,
+        IsModuleEnabled = function() return true end,
+        GlowStyles = function()
+            local out = {
+                { key = "circle", label = "Circling" }, { key = "comet", label = "Comet" },
+                { key = "breathe", label = "Breathe" }, { key = "twinkle", label = "Twinkle" },
+                { key = "shine", label = "Shine" },
+            }
+            for k, v in pairs(_duiGlowStyles) do out[#out + 1] = { key = k, label = v.label } end
+            return out
+        end,
+        Glow = function() return true end,
+        TooltipStyle = function() return "rich" end,
+        For = function(pluginName)
+            local pfx = tostring(pluginName or "Plugin")
+            return {
+                On = function(ev, fn) return API.On(ev, fn, pfx) end,
+                RegisterMover = function(frame, key, label, default, opts)
+                    if not frame or not key then return false end
+                    local full = "plugin." .. pfx .. "." .. key
+                    _duiMovers[full] = { frame = frame, label = label, default = default, opts = opts }
+                    if type(default) == "table" and frame.SetPoint then
+                        frame:ClearAllPoints()
+                        frame:SetPoint(default[1] or "CENTER", default[2] or UIParent, default[3] or "CENTER", default[4] or 0, default[5] or 0)
+                    end
+                    return true
+                end,
+                RegisterCommand = function(word, fn, help)
+                    _duiCommands[word] = { fn = fn, help = help, owner = pfx }
+                    return true
+                end,
+                RegisterTestPart = function(key, label, avail)
+                    _duiTestParts["plugin." .. pfx .. "." .. key] = { label = label, available = avail }
+                    return true
+                end,
+                RegisterSkin = function(addon, fn)
+                    _duiSkins[addon] = { fn = fn, owner = pfx }
+                    return true
+                end,
+                Paint = function(kind, fn, opts)
+                    _duiPaints[kind] = _duiPaints[kind] or {}
+                    local h = { kind = kind, fn = fn, opts = opts, owner = pfx }
+                    _duiPaints[kind][#_duiPaints[kind] + 1] = h
+                    if kind == "unit" then
+                        for u, fr in pairs(_duiUnitFrames) do fn(fr, fr._parts, u) end
+                    elseif kind == "castbar" then
+                        for u, fr in pairs(_duiCastBars) do fn(fr, fr._parts, { unit = u }) end
+                    end
+                    return h
+                end,
+                AddDataText = function(key, spec)
+                    _duiDataTexts[pfx .. ":" .. key] = spec
+                    return true
+                end,
+                UpdateDataText = function(key) return true end,
+                AddTooltipLines = function(kind, fn)
+                    _duiTooltipLines[kind] = _duiTooltipLines[kind] or {}
+                    local h = { kind = kind, fn = fn, owner = pfx }
+                    _duiTooltipLines[kind][#_duiTooltipLines[kind] + 1] = h
+                    return h
+                end,
+                AddGlowStyle = function(key, spec)
+                    _duiGlowStyles[pfx .. ":" .. key] = spec
+                    return true
+                end,
+                AddProcAlert = function(key, spec)
+                    _duiProcAlerts[pfx .. ":" .. key] = spec
+                    return true
+                end,
+                ShowProcAlert = function(key, info)
+                    _duiActiveProcs[pfx .. ":" .. key] = info or {}
+                    _duiFire("ProcShown", pfx .. ":" .. key, info and info.stacks or 1)
+                    return true
+                end,
+                HideProcAlert = function(key)
+                    local had = _duiActiveProcs[pfx .. ":" .. key] ~= nil
+                    _duiActiveProcs[pfx .. ":" .. key] = nil
+                    if had then _duiFire("ProcHidden", pfx .. ":" .. key) end
+                    return had
+                end,
+                FormatChat = function(fn)
+                    _duiChatFormatters[#_duiChatFormatters + 1] = fn
+                    return true
+                end,
+                Override = function(scope, path, value)
+                    local k = scope .. "." .. path
+                    _duiOverrides[k] = value
+                    return { key = k }
+                end,
+                AddOptionsGroup = function() return true end,
+            }
+        end,
+    }
+
+    DaylightUI = {
+        LOCALE = "zhCN",
+        L = _duiL,
+        API = API,
+        AuctionPrices = {
+            CUT = 0.05,
+            Item = function(id) return id == 6303 and 2500 or nil, 100 end,
+            Vendor = function() return nil end,
+        },
+        RegisterPlugin = function(self, name, spec)
+            _duiPlugins[name] = spec
+            return true
+        end,
+        RegisterModule = function(self, name, spec)
+            _duiModules[name] = spec
+            return true
+        end,
+        TestPartShown = function(key) return _duiTestActive and _duiTestParts[key] ~= nil end,
+        _Mock = {
+            Plugins = _duiPlugins,
+            Modules = _duiModules,
+            Movers = _duiMovers,
+            Commands = _duiCommands,
+            Paints = _duiPaints,
+            DataTexts = _duiDataTexts,
+            TooltipLines = _duiTooltipLines,
+            GlowStyles = _duiGlowStyles,
+            ProcAlerts = _duiProcAlerts,
+            ActiveProcs = _duiActiveProcs,
+            Skins = _duiSkins,
+            Overrides = _duiOverrides,
+            ChatFormatters = _duiChatFormatters,
+            UnitFrames = _duiUnitFrames,
+            CastBars = _duiCastBars,
+            NamedFrames = _duiNamedFrames,
+            Fire = _duiFire,
+            SetMotionOn = function(v) _duiMotionOn = v == true end,
+            SetUnlocked = function(v) _duiUnlocked = v == true; _duiFire("UnlockChanged") end,
+            SetTestActive = function(v) _duiTestActive = v == true; _duiFire("TestModeChanged") end,
+        },
+    }
+    _G.SLASH_DAYLIGHTUI1 = "/dui"
+    _G.SlashCmdList["DAYLIGHTUI"] = function(rest)
+        local w, arg = tostring(rest or ""):match("^(%S+)%s*(.*)$")
+        if w and _duiCommands[w] and _duiCommands[w].fn then
+            _duiCommands[w].fn(arg)
+        end
+    end
+end
+
 Polestar = {
     _kkowoNavOpt = true,
     L = setmetatable({}, { __index = function(_, k) return k end }),

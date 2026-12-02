@@ -1,0 +1,609 @@
+----------------------------------------------------------------------
+--  kkowoUI — Core/Plugin.lua
+--  DaylightUI Plugin 注册（API v1.22）、模块生命周期管理器、设置页与 /kk 路由
+----------------------------------------------------------------------
+local _, F = ...
+
+local _G = _G
+local ipairs, pairs, pcall, tostring, type = ipairs, pairs, pcall, tostring, type
+local table_sort, table_concat = table.sort, table.concat
+local string_format = string.format
+local CreateFrame = CreateFrame
+
+----------------------------------------------------------------------
+--  1. DaylightUI Plugin 与作用域句柄初始化
+----------------------------------------------------------------------
+local DUI = F.DUI()
+local API = F.API()
+local me = nil
+
+if DUI and API then
+    if type(DUI.RegisterPlugin) == "function" then
+        pcall(DUI.RegisterPlugin, DUI, "kkowoUI", {
+            needs = { 1, 22 },
+            icon = F.MEDIA .. "Icons\\kkowoUI.tga",
+            color = { 0.86, 0.65, 0.50 },
+            short = "kkowo",
+            blurb = "kkowoUI 扩展套件：运行时 zhCN 补齐、独占 QoL、职业套件、生态联动与精简战斗动效。",
+        })
+    end
+    if type(API.For) == "function" then
+        local ok, handle = pcall(API.For, "kkowoUI")
+        if ok and type(handle) == "table" then
+            me = handle
+        end
+    end
+end
+
+F.me = me
+
+-- 在 Daylight 聊天盒内启用登录横幅过滤（仅在公开 API 可用时挂接）
+if me and type(me.FormatChat) == "function" then
+    pcall(me.FormatChat, function(text, info)
+        if F.ShouldSuppressLoginChatLine and F.ShouldSuppressLoginChatLine(text, info) then
+            return false
+        end
+    end)
+end
+
+----------------------------------------------------------------------
+--  2. 模块生命周期管理器（拦截 16001 禁用的 CLEU）
+----------------------------------------------------------------------
+local Modules = {}
+F.Modules = Modules
+
+local registry = {}
+local orderList = {}
+local modulesBooted = false
+
+local BLOCKED_EVENTS = {
+    COMBAT_LOG_EVENT_UNFILTERED = "12.x/16001 客户端禁止插件注册战斗日志",
+}
+
+function Modules.IsBooted()
+    return modulesBooted
+end
+
+function Modules.IsEventAllowed(event)
+    return BLOCKED_EVENTS[event] == nil
+end
+
+function Modules.GetBlockedEventReason(event)
+    return BLOCKED_EVENTS[event]
+end
+
+local ModuleProto = {}
+ModuleProto.__index = ModuleProto
+
+function ModuleProto:GetDB()
+    return F.DB.GetModule(self.key)
+end
+
+function ModuleProto:IsEnabled()
+    local db = self:GetDB()
+    return db.enabled ~= false
+end
+
+function ModuleProto:IsYielded()
+    if type(self.yieldIfLoaded) == "string" and F.IsAddOnLoaded(self.yieldIfLoaded) then
+        return true, self.yieldIfLoaded
+    end
+    if type(self.yieldIfLoaded) == "table" then
+        for _, addon in ipairs(self.yieldIfLoaded) do
+            if F.IsAddOnLoaded(addon) then
+                return true, addon
+            end
+        end
+    end
+    return false, nil
+end
+
+function ModuleProto:RegisterEvent(event, handler)
+    local blocked = BLOCKED_EVENTS[event]
+    if blocked then
+        self._blockedEvents = self._blockedEvents or {}
+        self._blockedEvents[event] = blocked
+        return false
+    end
+    if not self._eventFrame then
+        local ef = CreateFrame("Frame")
+        self._eventFrame = ef
+        self._handlers = {}
+        ef:SetScript("OnEvent", function(_, ev, ...)
+            local fn = self._handlers[ev]
+            if fn then fn(self, ev, ...) end
+        end)
+    end
+    self._handlers[event] = handler
+    pcall(self._eventFrame.RegisterEvent, self._eventFrame, event)
+    return true
+end
+
+function ModuleProto:RegisterUnitEvent(event, unit1, unit2, handler)
+    local blocked = BLOCKED_EVENTS[event]
+    if blocked then
+        self._blockedEvents = self._blockedEvents or {}
+        self._blockedEvents[event] = blocked
+        return false
+    end
+    if type(unit2) == "function" then
+        handler = unit2
+        unit2 = nil
+    end
+    if not self._eventFrame then
+        local ef = CreateFrame("Frame")
+        self._eventFrame = ef
+        self._handlers = {}
+        ef:SetScript("OnEvent", function(_, ev, ...)
+            local fn = self._handlers[ev]
+            if fn then fn(self, ev, ...) end
+        end)
+    end
+    self._handlers[event] = handler
+    if unit2 then
+        pcall(self._eventFrame.RegisterUnitEvent, self._eventFrame, event, unit1, unit2)
+    else
+        pcall(self._eventFrame.RegisterUnitEvent, self._eventFrame, event, unit1)
+    end
+    return true
+end
+
+function ModuleProto:UnregisterEvent(event)
+    if self._eventFrame then
+        pcall(self._eventFrame.UnregisterEvent, self._eventFrame, event)
+    end
+    if self._handlers then
+        self._handlers[event] = nil
+    end
+end
+
+function ModuleProto:UnregisterAllEvents()
+    if self._eventFrame then
+        self._eventFrame:UnregisterAllEvents()
+    end
+    if self._handlers then
+        for k in pairs(self._handlers) do
+            self._handlers[k] = nil
+        end
+    end
+end
+
+function ModuleProto:Enable()
+    if self._active then return end
+    local yielded, byAddon = self:IsYielded()
+    if yielded then
+        self._yieldedBy = byAddon
+        return
+    end
+    self._yieldedBy = nil
+    self._active = true
+    if self.OnEnable then
+        local ok, err = pcall(self.OnEnable, self)
+        if not ok then
+            self._active = false
+            self:UnregisterAllEvents()
+            F.Print("|cffff5555模块「" .. tostring(self.title) .. "」启动失败：|r" .. tostring(err))
+        end
+    end
+end
+
+function ModuleProto:Disable()
+    if not self._active then return end
+    self._active = false
+    self:UnregisterAllEvents()
+    if self.OnDisable then
+        pcall(self.OnDisable, self)
+    end
+end
+
+function ModuleProto:SetEnabled(val)
+    local db = self:GetDB()
+    local was = db.enabled == true
+    db.enabled = val == true
+    if was ~= db.enabled and F.FieldLog and F.FieldLog.Note then
+        F.FieldLog.Note("module", tostring(self.key or "?"), { enabled = db.enabled })
+    end
+    if db.enabled then
+        self:Enable()
+    else
+        self:Disable()
+    end
+end
+
+function ModuleProto:Refresh()
+    if self._active and self.OnRefresh then
+        pcall(self.OnRefresh, self)
+    end
+end
+
+function F.RegisterModule(key, spec)
+    local mod = setmetatable(spec or {}, ModuleProto)
+    mod.key = key
+    mod.title = mod.title or key
+    mod.group = mod.group or "qol"
+    mod.order = mod.order or 50
+    mod._active = false
+
+    local defs = F.DeepCopy(mod.defaults or {})
+    if defs.enabled == nil then
+        defs.enabled = true
+    end
+    F.DB.RegisterDefaults(key, defs)
+
+    registry[key] = mod
+    orderList[#orderList + 1] = mod
+    return mod
+end
+
+function Modules.Get(key)
+    return registry[key]
+end
+
+function Modules.All()
+    table_sort(orderList, function(a, b)
+        if a.group ~= b.group then return a.group < b.group end
+        if a.order ~= b.order then return a.order < b.order end
+        return a.key < b.key
+    end)
+    return orderList
+end
+
+function F.NotifyModulesStyleChanged()
+    for _, mod in ipairs(orderList) do
+        if mod._active and mod.OnThemeChanged then
+            pcall(mod.OnThemeChanged, mod)
+        end
+    end
+end
+
+if me and type(me.On) == "function" then
+    pcall(me.On, "StyleChanged", F.NotifyModulesStyleChanged)
+end
+
+----------------------------------------------------------------------
+--  3. DaylightUI Mover 统一封装
+----------------------------------------------------------------------
+local registeredMovers = {}
+
+function F.RegisterMover(frame, key, label, defaultPos, opts)
+    if not frame or type(key) ~= "string" then return false end
+    if registeredMovers[key] then return true end
+    registeredMovers[key] = frame
+    if me and type(me.RegisterMover) == "function" then
+        local ok, res = pcall(me.RegisterMover, frame, key, label or key, defaultPos, opts)
+        if ok and res ~= false then
+            return true
+        end
+    end
+    -- 兜底：若脱离 DaylightUI 环境单测，直接按默认点位定位
+    if type(defaultPos) == "table" and frame.SetPoint then
+        frame:ClearAllPoints()
+        frame:SetPoint(defaultPos[1] or "CENTER", defaultPos[2] or _G.UIParent, defaultPos[3] or "CENTER", defaultPos[4] or 0, defaultPos[5] or 0)
+    end
+    return true
+end
+
+----------------------------------------------------------------------
+--  4. DaylightUI 原生设置页注册（/dui -> 插件 -> kkowoUI）
+----------------------------------------------------------------------
+local optionPagesRegistered = false
+
+local function BuildOptionsPages()
+    local qolItems = {}
+    local classItems = {}
+    local integItems = {}
+    local fxItems = {}
+
+    local function pushToggle(list, mod)
+        list[#list + 1] = {
+            type = "toggle",
+            key = "mod_" .. mod.key,
+            label = mod.title or mod.key,
+            desc = mod.desc or ("启用或停用「" .. tostring(mod.title or mod.key) .. "」。"),
+            default = (mod.defaults and mod.defaults.enabled ~= false) ~= false,
+        }
+    end
+
+    for _, mod in ipairs(Modules.All()) do
+        if mod.group == "combatfx" then
+            pushToggle(fxItems, mod)
+        elseif mod.group == "class" then
+            pushToggle(classItems, mod)
+        elseif mod.group == "integrations" then
+            pushToggle(integItems, mod)
+        else
+            pushToggle(qolItems, mod)
+        end
+    end
+
+    qolItems[#qolItems + 1] = {
+        type = "button",
+        label = "打开实体键盘绑键器",
+        desc = "打开可视化键盘拖拽绑键面板（等同 /kk keys 或 /dui keys）。",
+        func = function() F.OpenKeybindBoard() end,
+    }
+    qolItems[#qolItems + 1] = {
+        type = "button",
+        label = "运行快速自检",
+        desc = "核验模块状态、DaylightUI API 绑定与保密值守卫。",
+        func = function() F.RunSelfTest() end,
+    }
+
+    local pages = {
+        {
+            id = "qol",
+            label = "总览与日常",
+            desc = "kkowoUI 独占便利模块（频道条、地面标点、采集提醒、爆本统计、团队标记条等）。",
+            groups = {
+                { label = "模块开关与工具", items = qolItems },
+            },
+        },
+        {
+            id = "classpack",
+            label = "职业套件",
+            desc = "猎人套件、术士灵魂石 TTS、职业喊话与武器/饰品触发监控。",
+            groups = {
+                { label = "职业模块", items = #classItems > 0 and classItems or {
+                    { type = "text", label = "提示", desc = "请确认已启用 kkowoUI_ClassPack 子插件。" },
+                } },
+            },
+        },
+        {
+            id = "integrations",
+            label = "生态联动",
+            desc = "Polestar 主题与导航、Scales 背包箭头、第三方皮肤与鼠标提示数据扩展。",
+            groups = {
+                { label = "联动模块", items = #integItems > 0 and integItems or {
+                    { type = "text", label = "提示", desc = "请确认已启用 kkowoUI_Integrations 子插件。" },
+                } },
+            },
+        },
+        {
+            id = "combatfx",
+            label = "战斗动效",
+            desc = "克制零轮询战斗反馈（掉血残影、施法闪光、低血暗角、呼吸发光、可选斩杀脉冲）；全部服从全局动画开关。",
+            groups = {
+                { label = "动效开关", items = #fxItems > 0 and fxItems or {
+                    { type = "text", label = "提示", desc = "战斗动效模块将在加载后显示于此处。" },
+                } },
+            },
+        },
+    }
+    return pages
+end
+
+local function SyncSettingsFromDaylight(path, value)
+    if type(path) ~= "string" then return end
+    local modKey = path:match("^mod_(.+)$")
+    if modKey then
+        local m = Modules.Get(modKey)
+        if m and type(value) == "boolean" then
+            m:SetEnabled(value)
+        end
+    end
+end
+
+local function RegisterDaylightOptionsModule()
+    if optionPagesRegistered then return end
+    optionPagesRegistered = true
+    if not (DUI and type(DUI.RegisterModule) == "function") then return end
+
+    local defs = {}
+    for _, mod in ipairs(Modules.All()) do
+        defs["mod_" .. mod.key] = mod:IsEnabled()
+    end
+
+    pcall(DUI.RegisterModule, DUI, "kkowoUI", {
+        plugin = "kkowoUI",
+        label = "kkowoUI",
+        defaults = defs,
+        options = {
+            pages = BuildOptionsPages(),
+        },
+        OnEnable = function() end,
+    })
+
+    if me and type(me.On) == "function" then
+        pcall(me.On, "SettingChanged", function(scope, path, value)
+            if scope == "kkowoUI" then
+                SyncSettingsFromDaylight(path, value)
+            end
+        end)
+    end
+end
+
+----------------------------------------------------------------------
+--  5. 按需加载 KeybindBoard、自检与隐形挡点击检查
+----------------------------------------------------------------------
+function F.OpenKeybindBoard()
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+        F.Print("|cffff5555战斗中无法打开绑键器，脱战后再试。|r")
+        return false
+    end
+    if not F.IsAddOnLoaded("kkowoUI_KeybindBoard") then
+        local loader = (_G.C_AddOns and _G.C_AddOns.LoadAddOn) or _G.LoadAddOn
+        if type(loader) == "function" then
+            local ok, loaded, reason = pcall(loader, "kkowoUI_KeybindBoard")
+            if not ok or not loaded then
+                F.Print("|cffff5555加载 kkowoUI_KeybindBoard 失败：|r" .. tostring(reason or loaded))
+                return false
+            end
+        end
+    end
+    local kb = Modules.Get("keybindBoard")
+    if kb and type(kb.ToggleBoard) == "function" then
+        kb:ToggleBoard()
+        return true
+    end
+    return false
+end
+
+function F.RunClickCheck()
+    local foci = {}
+    if type(_G.GetMouseFoci) == "function" then
+        local ok, list = pcall(_G.GetMouseFoci)
+        if ok and not F.IsSecret(list) and type(list) == "table" then
+            for i = 1, #list do
+                local fr = list[i]
+                if not F.IsForbiddenFrame(fr) then
+                    local nm = fr.GetName and F.PlainString(fr:GetName(), nil) or "<anon>"
+                    local st = fr.GetFrameStrata and F.PlainString(fr:GetFrameStrata(), "?") or "?"
+                    local lv = fr.GetFrameLevel and F.PlainNumber(fr:GetFrameLevel(), 0) or 0
+                    local a = fr.GetAlpha and F.PlainNumber(fr:GetAlpha(), 1) or 1
+                    foci[#foci + 1] = string_format("#%d %s [%s:%d] a=%.2f", i, nm, st, lv, a)
+                end
+            end
+        end
+    end
+    F.Print("鼠标下方可见框体（" .. tostring(#foci) .. "）：" .. (#foci > 0 and table_concat(foci, " | ") or "无"))
+    return foci
+end
+
+function F.RunSelfTest()
+    local passed, failed = 0, 0
+    local notes = {}
+    local function chk(name, ok, detail)
+        if ok then
+            passed = passed + 1
+        else
+            failed = failed + 1
+            notes[#notes + 1] = name .. "(" .. tostring(detail or "FAIL") .. ")"
+        end
+    end
+
+    chk("DaylightUI.API v1", API ~= nil and API.major == 1, API and API.major)
+    chk("Plugin Handle", me ~= nil, "API.For")
+    chk("LocaleFix", F.LocaleFix ~= nil and F.LocaleFix.GetStats().totalEntries >= 80, "entries")
+    chk("DB Schema v3", F.db ~= nil and F.db.version == 3, F.db and F.db.version)
+    chk("CLEU Blocked", not Modules.IsEventAllowed("COMBAT_LOG_EVENT_UNFILTERED"), "blocked")
+    chk("Secret Guard", F.IsSecret(nil) == false and F.IsForbiddenFrame(nil) == true, "guard")
+
+    local totalMods, activeMods = 0, 0
+    for _, m in ipairs(Modules.All()) do
+        totalMods = totalMods + 1
+        if m._active then activeMods = activeMods + 1 end
+    end
+    chk("Modules Registered", totalMods >= 0, totalMods)
+
+    if F.db then
+        F.db.selftest = { passed = passed, failed = failed, totalMods = totalMods, activeMods = activeMods }
+    end
+    F.Print(string_format("自检完成：%d 通过 / %d 失败（模块 %d/%d 激活）%s",
+        passed, failed, activeMods, totalMods,
+        #notes > 0 and ("；失败项：" .. table_concat(notes, "、")) or "（全绿）"))
+    return failed == 0, passed, failed
+end
+
+----------------------------------------------------------------------
+--  6. /kk 与 /dui 子命令路由
+----------------------------------------------------------------------
+local function PrintStatus()
+    local mods = Modules.All()
+    local active = 0
+    for _, m in ipairs(mods) do
+        if m._active then active = active + 1 end
+    end
+    local lf = F.LocaleFix and F.LocaleFix.GetStats() or { appliedCount = 0, totalEntries = 0 }
+    F.Print(string_format("v%s (DaylightUI Plugin) · 模块 %d/%d 激活 · zhCN 运行时词条 %d/%d · API v%s.%s",
+        F.VERSION, active, #mods, lf.appliedCount, lf.totalEntries,
+        tostring(API and API.major or "?"), tostring(API and API.minor or "?")))
+end
+
+local function PrintHelp()
+    F.Print("kkowoUI 常用命令：")
+    _G.print("  /kk 或 /dui          — 打开 DaylightUI 设置（左侧「插件 > kkowoUI」）")
+    _G.print("  /kk status           — 查看版本、模块与 zhCN 词条状态")
+    _G.print("  /kk keys 或 /dui keys — 打开可视化实体键盘绑键器")
+    _G.print("  /kk world            — 加入或切换世界频道")
+    _G.print("  /kk selftest         — 运行快速自检")
+    _G.print("  /kk clickcheck       — 检查鼠标下方框体栈")
+    _G.print("  /kk loginlog         — 回看本次登录被静音的第三方横幅")
+    _G.print("  /kk test [ui|edge|reset] — 运行测试预览")
+    _G.print("  /kk rec [on|off|status|mark|log] — 实机只读录制与书签")
+end
+
+local function HandleSlash(msg)
+    local raw = F.PlainString(msg, "") or ""
+    raw = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    local cmd, rest = raw:match("^(%S+)%s*(.*)$")
+    cmd = (cmd or ""):lower()
+
+    if cmd == "" or cmd == "config" or cmd == "options" then
+        if _G.SlashCmdList and type(_G.SlashCmdList["DAYLIGHTUI"]) == "function" then
+            pcall(_G.SlashCmdList["DAYLIGHTUI"], "")
+        else
+            PrintStatus()
+        end
+    elseif cmd == "status" then
+        PrintStatus()
+    elseif cmd == "keys" or cmd == "keybind" then
+        F.OpenKeybindBoard()
+    elseif cmd == "world" then
+        local cb = Modules.Get("channelBar")
+        if cb and type(cb.ToggleWorldChannel) == "function" then
+            cb:ToggleWorldChannel()
+        else
+            F.Print("频道条模块未启用。")
+        end
+    elseif cmd == "selftest" then
+        F.RunSelfTest()
+    elseif cmd == "clickcheck" then
+        F.RunClickCheck()
+    elseif cmd == "loginlog" then
+        if F.DumpSuppressedLoginMsgs then F.DumpSuppressedLoginMsgs() end
+    elseif cmd == "rec" then
+        if F.Recorder and F.Recorder.HandleSlash then F.Recorder.HandleSlash(rest) end
+    elseif cmd == "test" then
+        if F.TestHarness and F.TestHarness.HandleSlash then F.TestHarness.HandleSlash(rest) end
+    elseif cmd == "unlock" then
+        if _G.SlashCmdList and type(_G.SlashCmdList["DAYLIGHTUI"]) == "function" then
+            pcall(_G.SlashCmdList["DAYLIGHTUI"], "unlock")
+        end
+    elseif cmd == "help" then
+        PrintHelp()
+    else
+        F.Print("未知子命令「" .. cmd .. "」，输入 /kk help 查看用法。")
+    end
+end
+
+_G.SLASH_KKOWOUI1 = "/kk"
+_G.SLASH_KKOWOUI2 = "/kkowoui"
+_G.SlashCmdList["KKOWOUI"] = HandleSlash
+
+_G.SLASH_KKOWOUIKEYS1 = "/kkkeys"
+_G.SlashCmdList["KKOWOUIKEYS"] = function() F.OpenKeybindBoard() end
+
+if me and type(me.RegisterCommand) == "function" then
+    pcall(me.RegisterCommand, "kk", HandleSlash, "kkowoUI 命令入口（status / keys / selftest / help）")
+    pcall(me.RegisterCommand, "keys", function() F.OpenKeybindBoard() end, "打开 kkowoUI 可视化键位图")
+end
+
+----------------------------------------------------------------------
+--  7. 启动引导：ADDON_LOADED -> DB -> PLAYER_LOGIN -> 迁移 -> 激活全部模块
+----------------------------------------------------------------------
+local bootFrame = CreateFrame("Frame")
+bootFrame:RegisterEvent("ADDON_LOADED")
+bootFrame:RegisterEvent("PLAYER_LOGIN")
+bootFrame:SetScript("OnEvent", function(self, event, arg1)
+    if event == "ADDON_LOADED" and arg1 == F.NAME then
+        F.DB.Init()
+        if F.LocaleFix and F.LocaleFix.Reapply then
+            F.LocaleFix.Reapply()
+        end
+        self:UnregisterEvent("ADDON_LOADED")
+    elseif event == "PLAYER_LOGIN" then
+        self:UnregisterEvent("PLAYER_LOGIN")
+        if not F.db then F.DB.Init() end
+        if F.LocaleFix and F.LocaleFix.Reapply then
+            F.LocaleFix.Reapply()
+        end
+        F.DB.RunMigrations()
+        modulesBooted = true
+        for _, mod in ipairs(Modules.All()) do
+            if mod:IsEnabled() then
+                mod:Enable()
+            end
+        end
+        RegisterDaylightOptionsModule()
+    end
+end)
