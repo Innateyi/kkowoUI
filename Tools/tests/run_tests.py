@@ -409,16 +409,159 @@ def run_all():
         assert wn_mod.Translate('已汉化传送门') is None, 'WorldNames 不应改动中文名'
         assert F.Modules.Get('nodeReminder') is None, 'nodeReminder 应已下线'
 
-        # MarkBar: SecureActionButtonTemplate & Mover
-        mb_fr = lua.globals().kkowoUI_MarkBar
-        assert mb_fr is not None and DUI._Mock.Movers['plugin.kkowoUI.MarkBar'] is not None, 'MarkBar 未注册 Mover'
+        # MarkBar: 默认 "ring" 模式两层安全圆环（11 枚 SecureActionButtonTemplate + 隐藏横条 + 保留全局图集钩子）
+        ok_mb = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            local mb = F.Modules.Get("markBar")
+            assert(mb ~= nil and mb:GetDB().mode == "ring", "MarkBar 默认应为 ring 模式")
+            local rf = mb:GetRingFrames()
+            assert(rf.bar ~= nil and not rf.bar:IsShown(), "ring 模式下必须隐藏独立横条 barFrame")
+            assert(DUI._Mock.Movers["plugin.kkowoUI.MarkBar"] ~= nil, "barFrame Mover 应保留")
+            -- 两层安全架构校验
+            assert(rf.anchor ~= nil and rf.anchor._template == "SecureHandlerStateTemplate", "外层 anchorFrame 必须为 SecureHandlerStateTemplate")
+            assert(rf.anchor._stateDrivers and rf.anchor._stateDrivers.visibility == "[@target,exists] show; hide", "anchorFrame 缺少 visibility StateDriver")
+            assert(rf.anchor._stateDrivers.targetexists == "[@target,exists] 1; 0", "anchorFrame 缺少 targetexists StateDriver")
+            assert(rf.anchor:GetFrameRef("ringFrame") == rf.ring, "anchorFrame 未绑定 ringFrame FrameRef")
+            assert(rf.ring ~= nil and rf.ring._template == "SecureHandlerBaseTemplate", "内层 ringFrame 必须为 SecureHandlerBaseTemplate")
+            assert(not rf.ring:IsShown(), "ringFrame 默认必须隐藏")
+            assert(rf.ring._stateDrivers == nil or rf.ring._stateDrivers.visibility == nil, "严禁直接把 visibility StateDriver 挂在 ringFrame 本体上")
+            -- 边缘触发按钮校验
+            assert(rf.toggle ~= nil and rf.toggle._template == "SecureHandlerClickTemplate", "边缘触发按钮必须为 SecureHandlerClickTemplate")
+            assert(rf.toggle:GetAttribute("useOnKeyDown") == false, "边缘按钮缺少 useOnKeyDown=false")
+            assert(rf.toggle:GetFrameRef("ringFrame") == rf.ring, "边缘按钮未绑定 ringFrame")
+            assert(type(rf.toggle:GetAttribute("_onclick")) == "string", "边缘按钮缺少 _onclick 安全片段")
+            -- 11 枚环上安全按钮校验（8 标记 + 清除 + 就位 + 倒数）
+            assert(#rf.buttons == 11, "圆环应包含 11 枚安全按钮，实际 " .. tostring(#rf.buttons))
+            local macros = {}
+            for i = 1, 11 do
+                local b = rf.buttons[i]
+                assert(b._template == "SecureActionButtonTemplate", "环上按钮必须为 SecureActionButtonTemplate")
+                assert(b:GetAttribute("useOnKeyDown") == false, "环上按钮缺少 useOnKeyDown=false")
+                assert(b:GetAttribute("type1") == "macro", "环上按钮 type1 应为 macro")
+                macros[b:GetAttribute("macrotext")] = true
+                local ws = b._wrappedScripts and b._wrappedScripts.OnClick
+                assert(ws ~= nil and ws.header == rf.ring and ws.postBody == "owner:Hide()", "环上按钮缺少 SecureHandlerWrapScript owner:Hide()")
+            end
+            for idx = 1, 8 do assert(macros["/tm " .. idx], "缺少 /tm " .. idx) end
+            assert(macros["/tm 0"] and macros["/readycheck"] and macros["/countdown 10"], "缺少清除/就位/倒数按钮")
+            -- 锚定到目标头像 portrait；无头像时降级到 frame 侧边
+            local pt1, rel1 = rf.anchor:GetPoint(1)
+            assert(rel1 == DUI._Mock.UnitFrames.target._parts.portrait, "有头像时应锚定到 parts.portrait")
+            DUI._Mock.FireUnitPaint("target", { health = DUI._Mock.UnitFrames.target._parts.health })
+            local _, relNoP = rf.anchor:GetPoint(1)
+            assert(relNoP == DUI._Mock.UnitFrames.target, "无头像时应降级锚定到目标 frame 侧边")
+            DUI._Mock.FireUnitPaint("target", DUI._Mock.UnitFrames.target._parts)
+            -- 切回 "bar" 模式显示横条并解绑圆环驱动，再切回 "ring"
+            mb:SetMode("bar")
+            assert(rf.bar:IsShown() == true, "bar 模式应显示独立横条")
+            assert(rf.anchor._stateDrivers.visibility == nil, "bar 模式应解绑圆环 StateDriver")
+            mb:SetMode("ring")
+            assert(rf.bar:IsShown() == false, "切回 ring 模式应隐藏独立横条")
+            return true
+        end)()''')
+        assert ok_mb is True, 'MarkBar 两层安全圆环校验失败'
+
+        # Combat lockdown safety on me.Paint("unit") for MarkBar
+        mock.SetInCombat(True)
+        mock.ClearProtectedViolations()
+        lua.eval('DaylightUI._Mock.FireUnitPaint("target", { health = DaylightUI._Mock.UnitFrames.target._parts.health })')
+        mb_viols = list(mock.GetProtectedViolations().values())
+        assert not mb_viols, f'MarkBar 战斗中 Paint 回调触发受保护调用: {mb_viols}'
+        mock.SetInCombat(False)
+        mock.FireEvent('PLAYER_REGEN_ENABLED')
+
+        # WaypointBridge: 大地图坐标解析（42.5, 68.1 / 42 68 / 中文逗号 / 越界保护）+ 直连设点 + 一键分享
+        ok_wp = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local wb = F.Modules.Get("waypointBridge")
+            local x1, y1 = wb.ParseCoords("42.5, 68.1")
+            assert(x1 and math.abs(x1 - 0.425) < 1e-6 and math.abs(y1 - 0.681) < 1e-6, "42.5, 68.1 解析失败")
+            local x2, y2 = wb.ParseCoords("42 68")
+            assert(x2 and math.abs(x2 - 0.42) < 1e-6 and math.abs(y2 - 0.68) < 1e-6, "42 68 解析失败")
+            local x3, y3 = wb.ParseCoords("12.5，88.0")
+            assert(x3 and math.abs(x3 - 0.125) < 1e-6 and math.abs(y3 - 0.88) < 1e-6, "中文逗号解析失败")
+            local x4, y4 = wb.ParseCoords("/way 0 100")
+            assert(x4 == 0 and y4 == 1, "边界 0 100 解析失败")
+            assert(wb.ParseCoords("100.1, 50") == nil, "X 越界应拒绝")
+            assert(wb.ParseCoords("-1, 50") == nil, "负坐标应拒绝")
+            assert(wb.ParseCoords("50, 120") == nil, "Y 越界应拒绝")
+            assert(wb.ParseCoords("50") == nil, "单值应拒绝")
+            assert(wb.ParseCoords("abc def") == nil, "非法字符应拒绝")
+            local bar, eb = wb:GetCoordBar()
+            assert(bar ~= nil and eb ~= nil and bar:IsShown(), "WorldMap 坐标输入框未创建")
+            assert(wb:SetWaypointFromCoords("42.5, 68.1", 1411) == true, "SetWaypointFromCoords 设点失败")
+            assert(C_Map.HasUserWaypoint() == true and C_SuperTrack.IsSuperTrackingUserWaypoint() == true, "未激活用户航点与超级追踪")
+            local shared = wb:ShareWaypointLink(1411)
+            assert(shared == true, "一键发坐标链接失败")
+            return true
+        end)()''')
+        assert ok_wp is True, 'WaypointBridge 大地图坐标输入校验失败'
+
+        # InstanceTracker: 升级还需击杀数估算（正常击杀 + 跨级正向增量 + 交任务 2 秒窗口忽略 + 满级隐藏）
+        ok_kills = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            local curXP, curMax, curLv, maxLv = 1000, 2000, 20, 60
+            _G.UnitXP = function() return curXP end
+            _G.UnitXPMax = function() return curMax end
+            _G.UnitLevel = function() return curLv end
+            _G.GetMaxPlayerLevel = function() return maxLv end
+            F.InstanceTracker.ResetXPSession(true)
+            assert(F.InstanceTracker.GetKillsToLevelInfo() == nil, "初始无样本时应隐藏")
+            return true
+        end)()''')
+        assert ok_kills is True
+        # 1) 两次普通击杀：各 +200 XP -> 均值 200，剩余 600 -> 还需约 3 次击杀升级
+        lua.execute('_G.UnitXP = function() return 1200 end')
+        mock.FireEvent('PLAYER_XP_UPDATE')
+        lua.execute('_G.UnitXP = function() return 1400 end')
+        mock.FireEvent('PLAYER_XP_UPDATE')
+        # 2) 交任务后 2 秒内大额经验跳变（+500）必须忽略
+        mock.FireEvent('QUEST_TURNED_IN', 1234, 500, 0)
+        mock.AdvanceTime(0.5)
+        lua.execute('_G.UnitXP = function() return 1900 end')
+        mock.FireEvent('PLAYER_XP_UPDATE')
+        k_after_quest = lua.eval('kkowoUI.InstanceTracker.GetKillsToLevelInfo()')
+        assert k_after_quest is not None and k_after_quest.samples == 2 and k_after_quest.avgXP == 200, f'交任务 2s 内跳变未忽略: samples={k_after_quest and k_after_quest.samples}, avg={k_after_quest and k_after_quest.avgXP}'
+        # 3) 超过 2 秒后跨级击杀：1900/2000 -> 升至 21 级 100/2500，真实增量 = (2000-1900)+100 = +200（绝非负数！）
+        mock.AdvanceTime(2.5)
+        lua.execute('''
+            _G.UnitLevel = function() return 21 end
+            _G.UnitXP = function() return 100 end
+            _G.UnitXPMax = function() return 2500 end
+        ''')
+        mock.FireEvent('PLAYER_XP_UPDATE')
+        ok_lvlup = lua.eval(r'''(function()
+            local info = _G.kkowoUI.InstanceTracker.GetKillsToLevelInfo()
+            assert(info ~= nil and info.samples == 3 and info.avgXP == 200, "跨级正向增量计算异常: " .. tostring(info and info.avgXP))
+            assert(info.kills == 12 and info.text == "还需约 12 次击杀升级", "击杀数估算异常: " .. tostring(info and info.text))
+            local xpDT = _G.DaylightUI._Mock.DataTexts["kkowoUI:xprate"]
+            local _, barVal = xpDT.text()
+            assert(barVal:find("还需约 12 次击杀升级", 1, true), "信息栏未显示击杀估算: " .. tostring(barVal))
+            local tip = _G.DaylightUI._Mock.MakeBrokerTip()
+            xpDT.tooltip(tip)
+            local foundTip = false
+            for _, ln in ipairs(tip.lines) do
+                if ln.label == "击杀估算" and tostring(ln.value):find("还需约 12 次击杀升级", 1, true) then foundTip = true end
+            end
+            assert(foundTip, "鼠标提示未显示击杀估算")
+            -- 满级自动隐藏
+            _G.UnitLevel = function() return 60 end
+            assert(_G.kkowoUI.InstanceTracker.GetKillsToLevelInfo() == nil, "满级应自动隐藏击杀估算")
+            local _, maxVal = xpDT.text()
+            assert(maxVal == "满级", "满级信息栏应显示满级")
+            _G.UnitLevel = function() return 21 end
+            return true
+        end)()''')
+        assert ok_lvlup is True, 'InstanceTracker 跨级击杀数估算或满级隐藏异常'
 
         # NameplateAndPerf slash commands
         mock.RunSlash('/kk', 'friendly keep')
         mock.RunSlash('/kk', 'friendly city')
         mock.RunSlash('/kk', 'perf')
         mock.RunSlash('/kk', 'perf')
-        return 'ChannelBar / DataTexts(instances+xprate) / TransportGuide / WorldNames / MarkBar / NameplateAndPerf 全部通过'
+        return 'ChannelBar / DataTexts(+击杀估算) / TransportGuide / WorldNames / MarkBar(11键安全圆环) / WaypointBridge(坐标框) / NameplateAndPerf 全部通过'
 
     check('Phase 2 独占 QoL 与精简频道条功能验证', t_phase2_qol)
 
@@ -523,7 +666,95 @@ def run_all():
         end)()''')
         assert ok_pg is True, 'PatchAndGuard DaylightFishing Override 或 OpenMap/plugin_zhcn_patch 巡检异常'
 
-        # 4) CooldownPresets (PR-3): 9 class presets registered via me.AddCooldownPreset
+        # 4) F.IsPluginActive (-kkowo 别名回退) + 4 处插件单行让路校验
+        ok_yields = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            local origLoaded = F.IsAddOnLoaded
+            local fakeLoaded = {}
+            F.IsAddOnLoaded = function(n)
+                if fakeLoaded[n] ~= nil then return fakeLoaded[n] end
+                return origLoaded(n)
+            end
+
+            -- 0) -kkowo 别名回退探测
+            fakeLoaded["DemoAddon-kkowo"] = true
+            assert(F.IsPluginActive("DemoAddon") == true, "-kkowo 后缀别名回退失败")
+            fakeLoaded["DemoAddon-kkowo"] = false
+            fakeLoaded["DemoAddon"] = true
+            assert(F.IsPluginActive("DemoAddon-kkowo") == true, "去 -kkowo 别名回退失败")
+            fakeLoaded["DemoAddon"] = false
+
+            -- 1) MacroAndSocial 让路 RXPGuides 奖励推荐
+            local ms = F.Modules.Get("macroAndSocial")
+            local picked = nil
+            _G.GetNumQuestChoices = function() return 2 end
+            _G.GetQuestItemLink = function(_, i) return "item:" .. tostring(i) end
+            _G.GetQuestReward = function(i) picked = i end
+            _G.IsUsableItem = function() return false end
+            _G.C_Item = _G.C_Item or {}
+            _G.C_Item.GetItemInfo = function(link)
+                if link == "item:1" then return "A", link, 2, 10, 1, "Armor", "Cloth", 1, "INVTYPE_HEAD", 1, 500 end
+                if link == "item:2" then return "B", link, 2, 10, 1, "Armor", "Plate", 1, "INVTYPE_CHEST", 1, 2500 end
+            end
+            ms:GetDB().autoPickBestReward = true
+            fakeLoaded["RXPGuides"] = true
+            _G.RXPSettings = { profiles = { Default = { enableQuestChoiceRecommendation = true } } }
+            assert(ms.PickBestVendorReward() == nil and picked == nil, "RXP 奖励推荐开启时 MacroAndSocial 必须让路")
+            _G.RXPSettings = { profiles = { Default = { enableQuestChoiceRecommendation = false } } }
+            assert(ms.PickBestVendorReward() == 2 and picked == 2, "RXP 奖励推荐关闭时 MacroAndSocial 应正常工作")
+            fakeLoaded["RXPGuides"] = false
+            _G.RXPSettings = nil
+            ms:GetDB().autoPickBestReward = false
+
+            -- 2) PolishAndAudio 让路 DaylightEssentials NameplateText
+            local pa = F.Modules.Get("polishAndAudio")
+            local mockFS = { height = nil }
+            function mockFS:SetTextHeight(h) self.height = h end
+            _G.COMBAT_TEXT_TO_ANIMATE = { mockFS }
+            fakeLoaded["DaylightEssentials"] = true
+            DUI._Mock.SetSetting("DaylightEssentials", "plateText.enabled", true)
+            pa.OnCombatTextAddMessage("+100 经验", nil, 0.1, 0.1, 0.95, "normal")
+            assert(mockFS.height == nil, "Essentials NameplateText 开启时 PolishAndAudio 必须让路")
+            DUI._Mock.SetSetting("DaylightEssentials", "plateText.enabled", false)
+            pa.OnCombatTextAddMessage("+100 经验", nil, 0.1, 0.1, 0.95, "normal")
+            assert(mockFS.height == 15, "Essentials NameplateText 关闭时 PolishAndAudio 应正常分级")
+            fakeLoaded["DaylightEssentials"] = false
+            _G.COMBAT_TEXT_TO_ANIMATE = nil
+
+            -- 3) ThirdPartySkins BugSack 让路 DaylightAddonSkins
+            local bsFrame = CreateFrame("Frame", "BugSackFrame", UIParent)
+            local kitHit = 0
+            local mockKit = { Window = function() kitHit = kitHit + 1 end, Auto = function() end }
+            local bsSkinFn = DUI._Mock.Skins["BugSack"].fn
+            fakeLoaded["DaylightAddonSkins"] = true
+            assert(bsSkinFn(mockKit) == false and kitHit == 0, "DaylightAddonSkins 开启时 BugSack 皮肤必须让路")
+            fakeLoaded["DaylightAddonSkins"] = false
+            assert(bsSkinFn(mockKit) == true and kitHit == 1, "DaylightAddonSkins 未加载时 BugSack 皮肤应正常生效")
+
+            -- 4) TooltipDataExt 采集行让路 DaylightRecipes（分解行不受影响）
+            local tt = F.Modules.Get("tooltipDataExt")
+            local function mkLines()
+                local r = { rows = {} }
+                r.Section = function() end
+                r.Row = function(a, b) r.rows[#r.rows + 1] = { a, b } end
+                return r
+            end
+            fakeLoaded["DaylightRecipes"] = true
+            local lRec = mkLines()
+            tt.AppendWorldNodeLines(lRec, { name = "富瑟银矿" })
+            assert(#lRec.rows == 0, "DaylightRecipes 加载时 TooltipDataExt 采集行必须让路")
+            fakeLoaded["DaylightRecipes"] = false
+            local lNoRec = mkLines()
+            tt.AppendWorldNodeLines(lNoRec, { name = "富瑟银矿" })
+            assert(#lNoRec.rows >= 2, "DaylightRecipes 未加载时 TooltipDataExt 采集行应正常输出")
+
+            F.IsAddOnLoaded = origLoaded
+            return true
+        end)()''')
+        assert ok_yields is True, 'F.IsPluginActive 或 4 处轻量让路校验失败'
+
+        # 5) CooldownPresets (PR-3): 9 class presets registered via me.AddCooldownPreset
         cdp = F.Modules.Get('cdPresets')
         assert cdp is not None and cdp._active is True, 'cdPresets 模块未激活'
         assert cdp.GetRegisteredCount(cdp) == 9, f'应注册 9 个职业 CDM 预设，实际 {cdp.GetRegisteredCount(cdp)}'

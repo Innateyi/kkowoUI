@@ -13,7 +13,7 @@ local F = _G.kkowoUI
 if not F then return end
 
 local ipairs, pairs, pcall, tostring, type = ipairs, pairs, pcall, tostring, type
-local math_floor, math_max, math_min = math.floor, math.max, math.min
+local math_ceil, math_floor, math_max, math_min = math.ceil, math.floor, math.max, math.min
 local string_format = string.format
 local table_remove, table_sort = table.remove, table.sort
 local CreateFrame = CreateFrame
@@ -49,6 +49,15 @@ local scratchTimes = {}
 local dataTextsRegistered = false
 local cachedQuestXP = 0
 local questXPDirty = true
+
+-- 升级还需击杀数估算（纯事件驱动，无 OnUpdate）
+local KILL_WINDOW_SIZE = 10
+local QUEST_XP_IGNORE_WINDOW = 2.0
+local killXPHistory = {}
+local lastQuestTurnInAt = -100
+local killPrevXP = nil
+local killPrevMaxXP = nil
+local killPrevLevel = nil
 
 ----------------------------------------------------------------------
 --  1. 通用辅助
@@ -442,8 +451,86 @@ local function GetCompletedQuestXP(force)
     return total
 end
 
+local function ResetKillXPEstimator(keepHistory)
+    killPrevXP = SafeXP()
+    killPrevMaxXP = SafeXPMax()
+    killPrevLevel = SafeLevel()
+    if not keepHistory then
+        for i = #killXPHistory, 1, -1 do killXPHistory[i] = nil end
+    end
+end
+
+local function OnQuestTurnedIn()
+    lastQuestTurnInAt = GetTime()
+end
+
+local function RecordKillXPSample()
+    local newXP = SafeXP()
+    local newMaxXP = SafeXPMax()
+    local newLevel = SafeLevel()
+    if killPrevXP == nil or killPrevMaxXP == nil or killPrevMaxXP <= 0 then
+        killPrevXP = newXP
+        killPrevMaxXP = newMaxXP
+        killPrevLevel = newLevel
+        return 0, false
+    end
+    -- 防止登出/加载瞬间瞬态 0 污染缓存
+    if newXP == 0 and newMaxXP == 0 then
+        return 0, false
+    end
+    local delta = 0
+    if newXP < killPrevXP or (killPrevLevel ~= nil and newLevel > killPrevLevel) then
+        -- 跨级瞬间按 (prevMaxXP - prevXP) + newXP 计算真实正向增量
+        delta = math_max(0, killPrevMaxXP - killPrevXP) + newXP
+    else
+        delta = newXP - killPrevXP
+    end
+    killPrevXP = newXP
+    killPrevMaxXP = newMaxXP
+    killPrevLevel = newLevel
+
+    local now = GetTime()
+    if (now - lastQuestTurnInAt) <= QUEST_XP_IGNORE_WINDOW then
+        return delta, false
+    end
+    if delta > 0 then
+        killXPHistory[#killXPHistory + 1] = delta
+        while #killXPHistory > KILL_WINDOW_SIZE do
+            table_remove(killXPHistory, 1)
+        end
+        return delta, true
+    end
+    return 0, false
+end
+
+local function GetKillsToLevelInfo()
+    local maxLvl = (_G.GetMaxPlayerLevel and F.PlainNumber(_G.GetMaxPlayerLevel(), 60)) or 60
+    local level = SafeLevel()
+    if level >= maxLvl or #killXPHistory == 0 then
+        return nil
+    end
+    local sum = 0
+    for i = 1, #killXPHistory do
+        sum = sum + killXPHistory[i]
+    end
+    local avg = sum / #killXPHistory
+    if avg <= 0 then return nil end
+    local cur = SafeXP()
+    local maxXP = SafeXPMax()
+    local rem = math_max(0, maxXP - cur)
+    local kills = rem > 0 and math_max(1, math_ceil(rem / avg)) or 0
+    return {
+        kills = kills,
+        avgXP = avg,
+        samples = #killXPHistory,
+        remaining = rem,
+        text = string_format("还需约 %d 次击杀升级", kills),
+    }
+end
+
 local function ResetXPSession(silent)
     local s = F.charDB and F.charDB.xpSession
+    ResetKillXPEstimator(false)
     if not s then return end
     local now = GetTime()
     s.startTime = now
@@ -765,8 +852,16 @@ local function RegisterDataTextsOnce()
             if xp.level >= maxLvl then
                 return "经验", "满级"
             end
+            local kInfo = GetKillsToLevelInfo()
             if xp.perHour > 0 then
-                return "经验", string_format("%s/时", F.FormatShortNumber(xp.perHour))
+                local rateText = string_format("%s/时", F.FormatShortNumber(xp.perHour))
+                if kInfo and kInfo.kills > 0 then
+                    return "经验", rateText .. " · " .. kInfo.text
+                end
+                return "经验", rateText
+            end
+            if kInfo and kInfo.kills > 0 then
+                return "经验", kInfo.text
             end
             local pct = (xp.max > 0) and (xp.cur / xp.max * 100) or 0
             return "经验", string_format("%.1f%%", pct)
@@ -779,6 +874,10 @@ local function RegisterDataTextsOnce()
             tip.Line("当前等级", string_format("%d 级", xp.level))
             tip.Line("当前 / 上限", string_format("%s / %s (%.1f%%)", F.FormatShortNumber(xp.cur), F.FormatShortNumber(xp.max), xp.cur / math_max(1, xp.max) * 100))
             tip.Line("升级还需", F.FormatShortNumber(rem))
+            local kInfo = GetKillsToLevelInfo()
+            if kInfo and kInfo.kills > 0 then
+                tip.Line("击杀估算", string_format("%s（近%d杀均 %s）", kInfo.text, kInfo.samples, F.FormatShortNumber(kInfo.avgXP)))
+            end
             if questXP > 0 then
                 tip.Line("可交任务经验", "+" .. F.FormatShortNumber(questXP))
             end
@@ -804,14 +903,17 @@ F.InstanceTracker = {
     RecordLockouts = RecordLockouts,
     UpdateXPSession = UpdateXPSession,
     ResetXPSession = ResetXPSession,
+    GetKillsToLevelInfo = GetKillsToLevelInfo,
 }
 
 function mod:OnEnable()
     RegisterDataTextsOnce()
+    ResetKillXPEstimator(true)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         UpdateInstanceState()
         RecordLockouts()
         UpdateXPSession()
+        ResetKillXPEstimator(true)
         if type(_G.RequestRaidInfo) == "function" then pcall(_G.RequestRaidInfo) end
     end)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA", UpdateInstanceState)
@@ -819,8 +921,10 @@ function mod:OnEnable()
         RecordLockouts()
         RefreshPanel()
     end)
+    self:RegisterEvent("QUEST_TURNED_IN", OnQuestTurnedIn)
     self:RegisterEvent("PLAYER_XP_UPDATE", function()
         OnPlayerXPUpdate()
+        RecordKillXPSample()
         UpdateXPSession()
     end)
     self:RegisterEvent("QUEST_LOG_UPDATE", function() questXPDirty = true end)

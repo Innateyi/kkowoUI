@@ -530,8 +530,55 @@ local function HasUsableEquipReward(n)
     return false
 end
 
+local function IsRXPRewardRecommendOn()
+    local ls = _G.LibStub
+    if type(ls) == "function" or (type(ls) == "table" and type(ls.GetLibrary) == "function") then
+        local okA, aceAddon = pcall(ls, "AceAddon-3.0", true)
+        if okA and type(aceAddon) == "table" and type(aceAddon.GetAddon) == "function" then
+            local okR, rxp = pcall(aceAddon.GetAddon, aceAddon, "RXPGuides", true)
+            local prof = okR and type(rxp) == "table" and type(rxp.settings) == "table" and rxp.settings.profile
+            if type(prof) == "table" then
+                if prof.enableQuestChoiceRecommendation == true
+                    or prof.enableQuestChoiceGoldRecommendation == true
+                    or prof.enableQuestRewardAutomation == true
+                    or prof.enableQuestChoiceAutomation == true then
+                    return true
+                end
+                if prof.enableQuestChoiceRecommendation == false
+                    and prof.enableQuestChoiceGoldRecommendation ~= true
+                    and prof.enableQuestRewardAutomation ~= true
+                    and prof.enableQuestChoiceAutomation ~= true then
+                    return false
+                end
+            end
+        end
+    end
+    local sv = _G.RXPSettings
+    if type(sv) == "table" and type(sv.profiles) == "table" then
+        local pkey = type(sv.profileKeys) == "table" and sv.profileKeys[F.GetCharKey()] or "Default"
+        local prof = sv.profiles[pkey] or sv.profiles.Default
+        if type(prof) == "table" then
+            if prof.enableQuestChoiceRecommendation == true
+                or prof.enableQuestChoiceGoldRecommendation == true
+                or prof.enableQuestRewardAutomation == true
+                or prof.enableQuestChoiceAutomation == true then
+                return true
+            end
+            if prof.enableQuestChoiceRecommendation == false
+                and prof.enableQuestChoiceGoldRecommendation ~= true
+                and prof.enableQuestRewardAutomation ~= true
+                and prof.enableQuestChoiceAutomation ~= true then
+                return false
+            end
+        end
+    end
+    -- RXPGuides 默认启用任务奖励推荐
+    return true
+end
+
 local function PickBestVendorReward()
     if not (mod._active and mod:GetDB().autoPickBestReward == true) then return nil end
+    if F.IsPluginActive and F.IsPluginActive("RXPGuides", IsRXPRewardRecommendOn) then return nil end
     if (_G.IsShiftKeyDown and _G.IsShiftKeyDown()) or (_G.InCombatLockdown and _G.InCombatLockdown()) then
         return nil
     end

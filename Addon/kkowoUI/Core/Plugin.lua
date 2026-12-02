@@ -256,6 +256,48 @@ function F.NotifyModulesStyleChanged()
     end
 end
 
+-- 统一第三方插件探测与让路辅助（支持 -kkowo 别名回退与 C_AddOns 兼容）
+local function IsSingleAddonPresent(name)
+    if type(name) ~= "string" or name == "" then return false end
+    if F.IsAddOnLoaded(name) then return true end
+    local ca = _G.C_AddOns
+    if type(ca) == "table" and type(ca.GetAddOnEnableState) == "function" then
+        local okL, loaded = false, nil
+        if type(ca.IsAddOnLoaded) == "function" then
+            okL, loaded = pcall(ca.IsAddOnLoaded, name)
+            if okL and not F.IsSecret(loaded) and loaded == true then
+                return true
+            end
+        end
+        -- 若尚未加载（例如字母序晚于 kkowoUI 的常驻插件），仅在启动期未完全加载前参考启用状态
+        if not modulesBooted then
+            local okE, state = pcall(ca.GetAddOnEnableState, name)
+            if okE and not F.IsSecret(state) and type(state) == "number" and state > 0 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function F.IsPluginActive(addonName, settingCheck)
+    if type(addonName) ~= "string" or addonName == "" then return false end
+    local present = IsSingleAddonPresent(addonName)
+    if not present then
+        if addonName:sub(-6) == "-kkowo" then
+            present = IsSingleAddonPresent(addonName:sub(1, -7))
+        else
+            present = IsSingleAddonPresent(addonName .. "-kkowo")
+        end
+    end
+    if not present then return false end
+    if type(settingCheck) == "function" then
+        local ok, res = pcall(settingCheck)
+        return ok and not F.IsSecret(res) and res == true
+    end
+    return true
+end
+
 if me and type(me.On) == "function" then
     pcall(me.On, "StyleChanged", F.NotifyModulesStyleChanged)
 end
@@ -318,6 +360,24 @@ local function BuildOptionsPages()
         end
     end
 
+    qolItems[#qolItems + 1] = {
+        type = "dropdown",
+        label = "团队标记样式",
+        desc = "选择目标头像外沿 11 键安全圆环（默认）或传统独立横条。",
+        values = { ring = "目标头像圆环（默认）", bar = "独立横条" },
+        order = { "ring", "bar" },
+        get = function()
+            local mb = Modules.Get("markBar")
+            return (mb and mb:GetDB().mode == "bar") and "bar" or "ring"
+        end,
+        set = function(v)
+            local mb = Modules.Get("markBar")
+            if mb and type(mb.SetMode) == "function" then
+                mb:SetMode(v)
+            end
+        end,
+        default = function() return "ring" end,
+    }
     qolItems[#qolItems + 1] = {
         type = "button",
         label = "打开实体键盘绑键器",

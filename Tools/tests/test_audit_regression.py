@@ -117,13 +117,20 @@ def run_all():
         lua.globals().__TEST_RAID_S = s
         ok = lua.eval(r'''(function()
             local F = _G.kkowoUI
-            -- 1) MarkBar: all child buttons have useOnKeyDown == false, secret SetRaidTargetIconTexture safe
+            -- 1) MarkBar: default ring mode hides barFrame, both bar & ring buttons have useOnKeyDown == false, secret SetRaidTargetIconTexture safe
             local mb = _G.kkowoUI_MarkBar
-            assert(mb ~= nil, "MarkBar missing")
+            local ring = _G.kkowoUI_MarkRing
+            assert(mb ~= nil and not mb:IsShown(), "MarkBar barFrame should exist and stay hidden in default ring mode")
+            assert(ring ~= nil and not ring:IsShown(), "MarkRing should exist and start hidden")
             local kids = { mb:GetChildren() }
             assert(#kids == 11, "MarkBar should have 11 secure buttons, got " .. tostring(#kids))
             for i = 1, #kids do
-                assert(kids[i]:GetAttribute("useOnKeyDown") == false, "button missing useOnKeyDown=false")
+                assert(kids[i]:GetAttribute("useOnKeyDown") == false, "bar button missing useOnKeyDown=false")
+            end
+            local rkids = { ring:GetChildren() }
+            assert(#rkids == 11, "MarkRing should have 11 secure buttons, got " .. tostring(#rkids))
+            for i = 1, #rkids do
+                assert(rkids[i]:GetAttribute("useOnKeyDown") == false, "ring button missing useOnKeyDown=false")
             end
             local tex = mb:CreateTexture(nil, "ARTWORK")
             SetRaidTargetIconTexture(tex, _G.__TEST_RAID_S)

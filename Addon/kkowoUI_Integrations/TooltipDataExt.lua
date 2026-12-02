@@ -158,8 +158,20 @@ local function LookupNodeDrops(rawName)
     return entry, canonical
 end
 
+local function IsRecipesGatherTipsOn()
+    local api = F.API()
+    if api and type(api.GetSetting) == "function" then
+        local ok, v = pcall(api.GetSetting, "DaylightRecipes", "gatherTips")
+        if ok and not F.IsSecret(v) and v == false then
+            return false
+        end
+    end
+    return true
+end
+
 local function AppendWorldNodeLines(lines, data)
     if not (mod._active and mod:GetDB().gatheringDrops ~= false) then return end
+    if F.IsPluginActive and F.IsPluginActive("DaylightRecipes", IsRecipesGatherTipsOn) then return end
     if type(data) ~= "table" then return end
     local entry = LookupNodeDrops(data.name)
     if type(entry) ~= "table" or #entry == 0 then return end
@@ -184,6 +196,7 @@ end
 
 local function AppendUnitSkinningLines(lines, data)
     if not (mod._active and mod:GetDB().gatheringDrops ~= false) then return end
+    if F.IsPluginActive and F.IsPluginActive("DaylightRecipes", IsRecipesGatherTipsOn) then return end
     if type(data) ~= "table" or type(TT.skinningLoot) ~= "function" then return end
     local unit = F.PlainString(data.unit, nil)
     if not unit or unit == "" then return end

@@ -672,9 +672,25 @@ end
 ----------------------------------------------------------------------
 local combatTextHooked = false
 
+local function IsEssentialsNameplateTextOn()
+    local api = F.API()
+    if api and type(api.GetSetting) == "function" then
+        local ok, v = pcall(api.GetSetting, "DaylightEssentials", "plateText.enabled")
+        if ok and not F.IsSecret(v) and v == true then
+            return true
+        end
+    end
+    local sv = _G.DaylightEssentialsSettings or _G.DaylightEssentialsDB
+    if type(sv) == "table" and type(sv.plateText) == "table" and sv.plateText.enabled == true then
+        return true
+    end
+    return false
+end
+
 local function ApplyWorldTextScale()
     local db = mod:GetDB()
     if not (mod._active and db.smartCombatText ~= false) then return end
+    if F.IsPluginActive and F.IsPluginActive("DaylightEssentials", IsEssentialsNameplateTextOn) then return end
     local scale = math_max(0.50, math_min(2.00, F.PlainNumber(db.worldTextScale, 1.00) or 1.00))
     F.RunOutOfCombat("kkowoUI_WorldTextScale", function()
         local CV = _G.C_CVar
@@ -708,6 +724,7 @@ end
 
 local function OnCombatTextAddMessage(message, _, r, g, b, displayType)
     if not (mod._active and mod:GetDB().smartCombatText ~= false) then return end
+    if F.IsPluginActive and F.IsPluginActive("DaylightEssentials", IsEssentialsNameplateTextOn) then return end
     if F.PlainString(displayType, nil) == "crit" then return end
     local animList = _G.COMBAT_TEXT_TO_ANIMATE
     local fs = (type(animList) == "table" and #animList > 0) and animList[#animList] or nil
@@ -742,6 +759,8 @@ local function OnCombatTextAddMessage(message, _, r, g, b, displayType)
         or (isIncomingDmg and math_max(20, math_min(48, F.PlainNumber(db.incomingDamageSize, 34) or 34)) or 22)
     pcall(fs.SetTextHeight, fs, sz)
 end
+
+mod.OnCombatTextAddMessage = OnCombatTextAddMessage
 
 local function HookCombatTextSizing()
     if combatTextHooked then return end

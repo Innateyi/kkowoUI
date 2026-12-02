@@ -1,9 +1,11 @@
 ----------------------------------------------------------------------
 --  kkowoUI — QoL/WaypointBridge.lua
---  大地图 / 小地图 Ctrl/Shift+左键快捷插旗 + 聊天坐标链接自动追踪（直连 DaylightUI 导航）
+--  大地图 / 小地图快捷插旗 + 大地图 X, Y 坐标输入框 + 一键发坐标链接（直连 DaylightUI 导航）
 --  • 3D 光柱直接复用 DaylightUI_Quests 原生 Nav 渲染器，零冗余图形开销
 --  • 绝不拦截暴雪原生 Ctrl+左键放点/移除；空地 Shift+左键直接插旗，黄标旁 Shift+左键保持分享链接
 --  • 小地图 Ctrl/Shift+左键支持方形/旋转小地图零污染放点
+--  • 大地图嵌入 DUI 风格紧凑坐标输入框（兼容 42.5, 68.1 / 42 68 / 中文逗号与越界保护）+ 一键分享按钮，
+--    停靠于世界地图左下外沿（最大化时切入左下内沿），避开 OpenMap 顶栏与 Recipes 控件
 --  • 为 QoL/GroundPin.lua 提供 IsReadyForGroundPin / SetGroundSolving / CommitManualPin 接口
 ----------------------------------------------------------------------
 local _G = _G
@@ -12,14 +14,16 @@ if not F then return end
 
 local math_abs, math_cos, math_sin, pcall, tonumber, type =
     math.abs, math.cos, math.sin, pcall, tonumber, type
+local string_format = string.format
 local CreateFrame = CreateFrame
 local C_Timer = C_Timer
 local GetTime = GetTime
+local GameTooltip = _G.GameTooltip
 local InCombatLockdown = InCombatLockdown
 
 local mod = F.RegisterModule("waypointBridge", {
     title = "地图标点与坐标导航",
-    desc = "大地图/小地图 Shift+左键插旗、聊天坐标链接自动追踪，并直连 DaylightUI 3D 导航。",
+    desc = "大地图 X, Y 坐标输入框与一键分享、大小地图 Shift+左键插旗、聊天坐标链接自动追踪，直连 DaylightUI 导航。",
     group = "qol",
     order = 20,
     yieldIfLoaded = "WaypointUI",
@@ -29,6 +33,7 @@ local mod = F.RegisterModule("waypointBridge", {
         shiftClickPlacePin = true,
         beamSound = true,
         autoTrackChatLink = true,
+        showCoordInput = true,
     },
 })
 
@@ -51,6 +56,9 @@ local openingChatLink = false
 local manualPin = nil
 local lastManualPinIntentAt = 0
 local lastPinSoundAt = -10
+local coordBar = nil
+local coordEditBox = nil
+local coordMapHooked = false
 
 local function PlayPinPlaceSound()
     if mod:GetDB().beamSound == false then return end
@@ -77,6 +85,16 @@ local function MakeUiMapPoint(mapID, x, y)
         end
     end
     return nil
+end
+
+local function GetMapDisplayName(mapID)
+    local CM = _G.C_Map
+    if CM and type(CM.GetMapInfo) == "function" and mapID then
+        local ok, info = pcall(CM.GetMapInfo, mapID)
+        local name = ok and type(info) == "table" and F.PlainString(info.name, nil)
+        if name and name ~= "" then return name end
+    end
+    return "地图坐标"
 end
 
 local function GetCurrentUserWaypointCoords()
@@ -117,7 +135,39 @@ local function EnsureNavigationCVar()
 end
 
 ----------------------------------------------------------------------
---  1. 暴雪地图标记事件同步（直连 C_SuperTrack / DaylightUI Nav）
+--  1. 坐标字符串解析（支持 "42.5, 68.1" / "42 68" / 中文逗号 + 越界保护）
+----------------------------------------------------------------------
+local function ParseCoords(input)
+    local raw = F.PlainString(input, nil)
+    if not raw then return nil, "empty" end
+    local s = raw:gsub("^%s+", ""):gsub("%s+$", "")
+    if s == "" then return nil, "empty" end
+    -- 兼容可选 /way 前缀与全角逗号/括号
+    s = s:gsub("^/[Ww][Aa][Yy]%s+", "")
+    s = s:gsub("，", ","):gsub("（", "("):gsub("）", ")"):gsub("；", ";")
+    -- 若包含负号直接按越界拒绝
+    if s:find("%-%s*%d") then
+        return nil, "out_of_range"
+    end
+    local xs, ys = s:match("^%(?%s*(%d+%.?%d*)%s*[,%s/;]+%s*(%d+%.?%d*)%s*%)?$")
+    if not (xs and ys) then
+        return nil, "format"
+    end
+    local x = tonumber(xs)
+    local y = tonumber(ys)
+    if not (x and y) or x ~= x or y ~= y then
+        return nil, "format"
+    end
+    if x < 0 or x > 100 or y < 0 or y > 100 then
+        return nil, "out_of_range"
+    end
+    return x / 100, y / 100, x, y
+end
+
+mod.ParseCoords = ParseCoords
+
+----------------------------------------------------------------------
+--  2. 暴雪地图标记事件同步（直连 C_SuperTrack / DaylightUI Nav）
 ----------------------------------------------------------------------
 local function HandleUserWaypointChanged()
     userWpQueued = false
@@ -163,7 +213,7 @@ local function QueueUserWaypointChanged()
 end
 
 ----------------------------------------------------------------------
---  2. 大地图 / 小地图快捷插旗 + 聊天坐标链接自动追踪
+--  3. 大地图 / 小地图快捷插旗 + 聊天坐标链接自动追踪
 ----------------------------------------------------------------------
 local function GetActiveChatEditBox()
     local fn = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow) or _G.ChatEdit_GetActiveWindow
@@ -224,10 +274,247 @@ local function CommitManualPinInternal(mapID, tx, ty)
     local okSet = pcall(CM.SetUserWaypoint, pt)
     if okSet then
         PlayPinPlaceSound()
+        if mod:GetDB().autoTrackPlacedPin ~= false then
+            local ST = _G.C_SuperTrack
+            if ST and type(ST.SetSuperTrackedUserWaypoint) == "function" then
+                if type(ST.SetSuperTrackedQuestID) == "function" then
+                    pcall(ST.SetSuperTrackedQuestID, 0)
+                end
+                pcall(ST.SetSuperTrackedUserWaypoint, true)
+            end
+        end
         QueueUserWaypointChanged()
         return true
     end
     return false
+end
+
+local function ResolveTargetMapID(overrideMapID)
+    local id = F.PlainNumber(overrideMapID, nil)
+    if id and id > 0 then return id end
+    local wm = _G.WorldMapFrame
+    if wm and type(wm.GetMapID) == "function" then
+        local ok, wid = pcall(wm.GetMapID, wm)
+        wid = ok and F.PlainNumber(wid, nil) or nil
+        if wid and wid > 0 then return wid end
+    end
+    local CM = _G.C_Map
+    if CM and type(CM.GetBestMapForUnit) == "function" then
+        local ok, pid = pcall(CM.GetBestMapForUnit, "player")
+        pid = ok and F.PlainNumber(pid, nil) or nil
+        if pid and pid > 0 then return pid end
+    end
+    return nil
+end
+
+function mod:SetWaypointFromCoords(text, overrideMapID)
+    local nx, ny, rx, ry = ParseCoords(text)
+    if not (nx and ny) then
+        F.Print("|cffe0a24b坐标格式无效，请输入 0–100 范围内的 X, Y（如 42.5, 68.1 或 42 68）。|r")
+        return false
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        F.Print("|cffe0a24b战斗中暂不设置地图航点，脱战后再试。|r")
+        return false
+    end
+    local mapID = ResolveTargetMapID(overrideMapID)
+    if not mapID then
+        F.Print("|cffe0a24b当前地图不支持设置航点。|r")
+        return false
+    end
+    local CM = _G.C_Map
+    if CM and type(CM.CanSetUserWaypointOnMap) == "function" then
+        local okCan, can = pcall(CM.CanSetUserWaypointOnMap, mapID)
+        if not (okCan and not F.IsSecret(can) and can == true) then
+            F.Print("|cffe0a24b当前地图不支持放置玩家航点。|r")
+            return false
+        end
+    end
+    local ok = CommitManualPinInternal(mapID, nx, ny)
+    if ok then
+        F.Print(string_format("已设置航点：|cff5fd3a6%s %.1f, %.1f|r", GetMapDisplayName(mapID), rx, ry))
+    end
+    return ok
+end
+
+function mod:ShareWaypointLink(overrideMapID)
+    local CM = _G.C_Map
+    -- 1) 若输入框内有有效坐标且尚无航点，则先落点以便生成标准地图链接
+    if coordEditBox and type(coordEditBox.GetText) == "function" then
+        local txt = F.PlainString(coordEditBox:GetText(), "") or ""
+        local nx, ny = ParseCoords(txt)
+        if nx and ny then
+            self:SetWaypointFromCoords(txt, overrideMapID)
+        end
+    end
+    -- 2) 优先发送暴雪原生可点击地图航点链接
+    if CM and type(CM.HasUserWaypoint) == "function" and type(CM.GetUserWaypointHyperlink) == "function" then
+        local okH, has = pcall(CM.HasUserWaypoint)
+        if okH and not F.IsSecret(has) and has == true then
+            local okL, link = pcall(CM.GetUserWaypointHyperlink)
+            local plain = okL and F.PlainString(link, nil) or nil
+            if plain and plain ~= "" then
+                OpenChatWithWaypointLink(plain)
+                return true, plain
+            end
+        end
+    end
+    -- 3) 兜底：发送玩家当前所在地图与坐标文本
+    local mapID = ResolveTargetMapID(overrideMapID)
+    if CM and mapID and type(CM.GetPlayerMapPosition) == "function" then
+        local okP, pos = pcall(CM.GetPlayerMapPosition, mapID, "player")
+        if okP and type(pos) == "table" then
+            local px, py = pos.x, pos.y
+            if pos.GetXY then
+                local okXY, gx, gy = pcall(pos.GetXY, pos)
+                if okXY then px, py = gx, gy end
+            end
+            px, py = F.PlainNumber(px, nil), F.PlainNumber(py, nil)
+            if px and py then
+                local text = string_format("[%s %.1f, %.1f]", GetMapDisplayName(mapID), px * 100, py * 100)
+                OpenChatWithWaypointLink(text)
+                return true, text
+            end
+        end
+    end
+    return false, nil
+end
+
+----------------------------------------------------------------------
+--  4. 大地图 DUI 风格紧凑坐标输入框（避开 OpenMap 顶栏与 Recipes 控件）
+----------------------------------------------------------------------
+local function PositionCoordBar()
+    if not coordBar then return end
+    local wm = _G.WorldMapFrame
+    if not wm or F.IsForbiddenFrame(wm) then return end
+    local maximized = false
+    if type(wm.IsMaximized) == "function" then
+        local ok, m = pcall(wm.IsMaximized, wm)
+        maximized = ok and not F.IsSecret(m) and m == true
+    end
+    coordBar:ClearAllPoints()
+    if maximized then
+        -- 全屏地图时置于左下内沿，避开顶部工具栏与右侧任务栏
+        coordBar:SetPoint("BOTTOMLEFT", wm, "BOTTOMLEFT", 14, 12)
+    else
+        -- 窗口化地图时紧贴左下外沿，零遮挡 OpenMap 顶栏、画布图钉与 Recipes 控件
+        coordBar:SetPoint("TOPLEFT", wm, "BOTTOMLEFT", 6, -4)
+    end
+end
+
+local function SyncCoordBarVisibility()
+    if not coordBar then return end
+    local want = mod._active and mod:GetDB().showCoordInput ~= false
+    if want then
+        PositionCoordBar()
+        coordBar:Show()
+    else
+        coordBar:Hide()
+    end
+end
+
+local function EnsureWorldMapCoordBar()
+    local wm = _G.WorldMapFrame
+    if not wm or F.IsForbiddenFrame(wm) then return end
+    if not coordBar then
+        local bar = CreateFrame("Frame", "kkowoUI_WorldMapCoordBar", wm)
+        bar:SetSize(222, 28)
+        bar:SetFrameStrata("HIGH")
+        bar:SetFrameLevel(40)
+        bar:EnableMouse(true)
+        F.SkinFrame(bar, { rounded = true, bgAlpha = 0.92 })
+
+        local lbl = F.CreateText(bar, "small", "LEFT")
+        lbl:SetPoint("LEFT", bar, "LEFT", 8, 0)
+        lbl:SetText("坐标")
+        local ar, ag, ab = F.GetAccent()
+        lbl:SetTextColor(ar, ag, ab, 1)
+
+        local eb = CreateFrame("EditBox", "kkowoUI_WorldMapCoordInput", bar)
+        eb:SetSize(92, 20)
+        eb:SetPoint("LEFT", lbl, "RIGHT", 6, 0)
+        eb:SetAutoFocus(false)
+        if eb.SetMaxLetters then pcall(eb.SetMaxLetters, eb, 24) end
+        if eb.SetFont then pcall(eb.SetFont, eb, F.GetFont(), 12, "") end
+        if eb.SetTextInsets then pcall(eb.SetTextInsets, eb, 5, 5, 0, 0) end
+        local ebBg = eb:CreateTexture(nil, "BACKGROUND", nil, -1)
+        ebBg:SetAllPoints()
+        ebBg:SetColorTexture(0.05, 0.06, 0.08, 0.90)
+        local ph = F.CreateText(eb, "tiny", "LEFT")
+        ph:SetPoint("LEFT", eb, "LEFT", 5, 0)
+        ph:SetText("42.5, 68.1")
+        ph:SetTextColor(0.50, 0.54, 0.60, 0.85)
+        eb._placeholder = ph
+
+        local function syncPlaceholder()
+            local t = F.PlainString(eb:GetText(), "") or ""
+            ph:SetShown(t == "")
+        end
+        eb:SetScript("OnTextChanged", syncPlaceholder)
+        eb:SetScript("OnEscapePressed", function(self)
+            self:ClearFocus()
+        end)
+        eb:SetScript("OnEnterPressed", function(self)
+            local txt = F.PlainString(self:GetText(), "") or ""
+            if mod:SetWaypointFromCoords(txt) then
+                self:ClearFocus()
+            end
+        end)
+        eb:SetScript("OnEnter", function(self)
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_TOP", 0, 4)
+                GameTooltip:AddLine("快速输入坐标", 1, 1, 1)
+                GameTooltip:AddLine("支持 42.5, 68.1 或 42 68，回车立即插旗并追踪。", 0.78, 0.84, 0.88, true)
+                GameTooltip:Show()
+            end
+        end)
+        eb:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+
+        local pinBtn = F.CreateButton(bar, "标点", 20)
+        pinBtn:SetWidth(38)
+        pinBtn:SetPoint("LEFT", eb, "RIGHT", 4, 0)
+        pinBtn:SetScript("OnClick", function()
+            local txt = F.PlainString(eb:GetText(), "") or ""
+            if mod:SetWaypointFromCoords(txt) then
+                eb:ClearFocus()
+            end
+        end)
+
+        local shareBtn = F.CreateButton(bar, "分享", 20)
+        shareBtn:SetWidth(38)
+        shareBtn:SetPoint("LEFT", pinBtn, "RIGHT", 4, 0)
+        shareBtn:SetScript("OnClick", function()
+            mod:ShareWaypointLink()
+        end)
+        shareBtn:SetScript("OnEnter", function(self)
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_TOP", 0, 4)
+                GameTooltip:AddLine("一键发坐标链接", 1, 1, 1)
+                GameTooltip:AddLine("将当前航点（或输入框/自身位置）插入聊天框。", 0.78, 0.84, 0.88, true)
+                GameTooltip:Show()
+            end
+        end)
+        shareBtn:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+
+        coordBar = bar
+        coordEditBox = eb
+    end
+    if not coordMapHooked and type(wm.HookScript) == "function" then
+        coordMapHooked = true
+        wm:HookScript("OnShow", SyncCoordBarVisibility)
+        if type(_G.hooksecurefunc) == "function" and type(wm.SynchronizeDisplayState) == "function" then
+            pcall(_G.hooksecurefunc, wm, "SynchronizeDisplayState", PositionCoordBar)
+        end
+    end
+    SyncCoordBarVisibility()
+end
+
+function mod:GetCoordBar()
+    return coordBar, coordEditBox
 end
 
 local function OnWorldMapCanvasClick(canvas, button)
@@ -281,12 +568,14 @@ local function OnWorldMapCanvasClick(canvas, button)
 end
 
 local function EnsureWorldMapShareHook()
-    if worldMapShareHooked then return end
     local wm = _G.WorldMapFrame
-    if wm and type(wm.AddCanvasClickHandler) == "function" then
-        worldMapShareHooked = true
-        pcall(wm.AddCanvasClickHandler, wm, OnWorldMapCanvasClick, 10000)
-        return
+    if wm then
+        EnsureWorldMapCoordBar()
+        if not worldMapShareHooked and type(wm.AddCanvasClickHandler) == "function" then
+            worldMapShareHooked = true
+            pcall(wm.AddCanvasClickHandler, wm, OnWorldMapCanvasClick, 10000)
+        end
+        if worldMapShareHooked then return end
     end
     if not worldMapShareWaiter then
         worldMapShareWaiter = CreateFrame("Frame")
@@ -392,7 +681,7 @@ local function OnSetItemRef(link)
 end
 
 ----------------------------------------------------------------------
---  3. 供 GroundPin.lua 调用的桥接接口
+--  5. 供 GroundPin.lua 调用的桥接接口
 ----------------------------------------------------------------------
 function mod:IsReadyForGroundPin()
     EnsureNavigationCVar()
@@ -435,4 +724,9 @@ end
 
 function mod:OnDisable()
     groundSolving = false
+    if coordBar then coordBar:Hide() end
+end
+
+function mod:OnThemeChanged()
+    if coordBar then F.SkinFrame(coordBar, { rounded = true, bgAlpha = 0.92 }) end
 end

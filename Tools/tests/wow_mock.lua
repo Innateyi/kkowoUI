@@ -477,6 +477,12 @@ function RegionProto:SetAttribute(k, v)
     self._attrs[k] = v
 end
 function RegionProto:GetAttribute(k) return self._attrs[k] end
+function RegionProto:SetFrameRef(k, f)
+    if self._protected then recordProtected("SetFrameRef", self) end
+    self._frameRefs = self._frameRefs or {}
+    self._frameRefs[k] = f
+end
+function RegionProto:GetFrameRef(k) return self._frameRefs and self._frameRefs[k] or nil end
 function RegionProto:SetID(id) self._id = id end
 function RegionProto:GetID() return self._id or 0 end
 function RegionProto:SetBackdrop(b) self._backdrop = b end
@@ -870,6 +876,7 @@ function RegionProto:SetThickness() end
 
 function CreateFrame(frameType, name, parent, template)
     local f = newRegion(frameType or "Frame", name, parent or UIParent)
+    f._template = template
     if type(template) == "string" and template:find("Secure") then
         f._protected = true
     end
@@ -946,6 +953,7 @@ WorldMapFrame = CreateFrame("Frame", "WorldMapFrame", UIParent)
 WorldMapFrame.ScrollContainer = CreateFrame("Frame", nil, WorldMapFrame)
 WorldMapFrame.ScrollContainer.Child = CreateFrame("Frame", nil, WorldMapFrame.ScrollContainer)
 function WorldMapFrame:GetMapID() return 1411 end
+function WorldMapFrame:IsMaximized() return false end
 function WorldMapFrame:OnMapChanged() end
 GameTooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
 ItemRefTooltip = CreateFrame("GameTooltip", "ItemRefTooltip", UIParent)
@@ -1803,6 +1811,12 @@ function UnregisterStateDriver(frame, state)
     if type(frame) ~= "table" or not frame._stateDrivers then return end
     frame._stateDrivers[state] = nil
 end
+function SecureHandlerWrapScript(frame, script, header, preBody, postBody)
+    if type(frame) ~= "table" then return end
+    if frame._protected then recordProtected("SecureHandlerWrapScript", frame) end
+    frame._wrappedScripts = frame._wrappedScripts or {}
+    frame._wrappedScripts[script] = { header = header, preBody = preBody, postBody = postBody }
+end
 
 -- DaylightUI v2.5.6 (API v1.22) 模拟层（供 kkowoUI 离线测试；真实测试同时按路径核验 D:\code\wow\DaylightUI）
 do
@@ -1853,7 +1867,9 @@ do
         pw:SetSize(220, 8)
         local pwFill = pw:CreateTexture(nil, "ARTWORK")
         pw:SetStatusBarTexture(pwFill)
-        f._parts = { health = hp, healthFill = hpFill, power = pw, powerFill = pwFill, style = "daylight" }
+        local portrait = CreateFrame("Frame", "DaylightUIPortrait_" .. unit, f)
+        portrait:SetSize(48, 48)
+        f._parts = { health = hp, healthFill = hpFill, power = pw, powerFill = pwFill, portrait = portrait, style = "daylight" }
         return f
     end
 
@@ -2269,6 +2285,14 @@ do
             Fire = _duiFire,
             SetSetting = function(scope, path, val) _duiSettings[scope .. "." .. path] = val end,
             SetModuleEnabled = function(name, on) _duiModuleEnabled[name] = on == true end,
+            FireUnitPaint = function(unit, customParts)
+                local fr = _duiUnitFrames[unit]
+                if not fr then return end
+                local pts = customParts ~= nil and customParts or fr._parts
+                for _, h in ipairs(_duiPaints.unit or {}) do
+                    h.fn(fr, pts, unit)
+                end
+            end,
             FireCastBarPaint = function(unit, info)
                 local fr = _duiCastBars[unit]
                 if not fr then return end
