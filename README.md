@@ -8,8 +8,8 @@
 
 ## 安装与补丁
 
-1. 将仓库 `Addon/` 下的全部 5 个 `kkowoUI*` 目录复制到 `_forever_\Interface\AddOns\`，并确保已安装 `DaylightUI`（推荐 v2.5.6+）。
-2. 如同时使用 `OpenMap`、`DaylightFieldKit`、`DaylightJunkDrop`、`DaylightUI_HALO` 或 `Scales`，请在**完全退出魔兽世界后**运行：
+1. 将仓库 `Addon/` 下的全部 5 个 `kkowoUI*` 目录复制到 `_forever_\Interface\AddOns\`，并确保已安装 `DaylightUI`（推荐 v2.6+）。
+2. 如同时使用 `OpenMap`、`BigWigs_Classic`、`DaylightFieldKit`、`DaylightJunkDrop`、`DaylightUI_HALO` 或 `Scales`，请在**完全退出魔兽世界后**运行：
 
 ```bash
 python Tools/apply_patches.py --check   # 只读检查补丁状态（游戏运行时安全）
@@ -17,8 +17,9 @@ python Tools/apply_patches.py --apply   # 退出游戏后一键应用（自动�
 ```
 
 外置补丁清单（均幂等、带版本标记与原版备份，绝不修改上游源码池）：
-- `Patches/openmap_perf_optimize.py`：`OpenMap` 开图/缩放/关图卡顿优化；
+- `Patches/openmap_perf_optimize.py`：`OpenMap` 开图/缩放/关图卡顿优化（v3，含 `OPENMAP_KKOWO_PERF_VER` 巡检签名）；
 - `Patches/plugin_zhcn_patch.py`：`DaylightFieldKit`、`DaylightJunkDrop` 与 `DaylightUI_HALO` 加载期及运行时简体中文补齐；
+- `Patches/bigwigs_classic_forever_toc.py`：`BigWigs_Classic` v12.1.3+ WoW Forever（`16001` / `camelot`）TOC 兼容补丁；
 - `Patches/scales_kkowo_rename.py`：`Scales` 可选脱钩改名（`Scales-kkowo`）。
 
 ## 5 包架构

@@ -79,7 +79,12 @@ def run_all():
         assert '[switch]$DryRun' in dep, 'deploy.ps1 缺少 -DryRun 模拟模式'
         assert 'third_party.json' in dep, 'deploy.ps1 未读取 Profiles/third_party.json'
         assert 'Remove-Item' not in dep, 'deploy.ps1 严禁调用 Remove-Item 删除文件'
-        return '5 包合规、仓库零拷贝隔离、deploy.ps1 全量备份/退役归档/DryRun 与不删文件铁律全部通过'
+        # Verify zero hooksecurefunc on protected WorldMapFrame in WaypointBridge & TransportGuide
+        wb_src = (ADDON_BASE / 'kkowoUI/QoL/WaypointBridge.lua').read_text(encoding='utf-8')
+        assert 'SynchronizeDisplayState' not in wb_src and 'hooksecurefunc, wm' not in wb_src, 'WaypointBridge.lua 禁止对 WorldMapFrame 调用 hooksecurefunc'
+        tg_src = (ADDON_BASE / 'kkowoUI/QoL/TransportGuide.lua').read_text(encoding='utf-8')
+        assert 'hooksecurefunc' not in tg_src, 'TransportGuide.lua 禁止对 WorldMapFrame 调用 hooksecurefunc'
+        return '5 包合规、仓库零拷贝隔离、WorldMapFrame 零 hooksecurefunc 与 deploy.ps1 安全铁律全部通过'
 
     check('回归-02：DaylightUI 合规边界、5 包结构与部署安全铁律', test_02_compliance_and_isolation)
 
@@ -581,6 +586,8 @@ DaylightUIAuctionDB = { [1] = 2 }
         for zh_id in ('DaylightFieldKit', 'DaylightJunkDrop', 'DaylightUI_HALO'):
             ent = next(a for a in new_tp if a['id'] == zh_id)
             assert 'plugin_zhcn_patch' in ent.get('postPatch', []), f'{zh_id} 缺少 plugin_zhcn_patch 标记'
+        bwc = next(a for a in cache_tp if a['id'] == 'BigWigs_Classic')
+        assert 'bigwigs_classic_forever_toc' in bwc.get('postPatch', []), 'BigWigs_Classic 缺少 bigwigs_classic_forever_toc 标记'
 
         deprecated_d = [d for d in manifest.get('deprecatedPool', []) if d.get('disposition') == 'D']
         assert len(deprecated_d) == 15, f'应明确记录 15 项 D 类弃用插件，实际 {len(deprecated_d)}'
@@ -662,7 +669,17 @@ DaylightUIAuctionDB = { [1] = 2 }
                 assert 'OpenMap-kkowo' not in om_toc, 'OpenMap.toc 仍含 OpenMap-kkowo 路径'
                 assert 'SavedVariables: OpenMapDB' in om_toc, 'OpenMap.toc SavedVariables 异常'
                 stitch_lua = (om_dir / 'Map' / 'Stitch.lua').read_text(encoding='utf-8')
-                assert '[kkowo-openmap-perf v2]' in stitch_lua, 'OpenMap 暂存副本未应用性能补丁'
+                assert '[kkowo-openmap-perf v3]' in stitch_lua, 'OpenMap 暂存副本未应用 v3 性能补丁'
+                assert '_G.OPENMAP_KKOWO_PERF_VER = 3' in stitch_lua, 'OpenMap 暂存副本缺少 PatchGuard 全局签名'
+
+                # 2.5) BigWigs_Classic Forever 16001 / camelot TOC patch verified on staged copy + original zip untouched
+                bwc_dir = pathlib.Path(overlays['BigWigs_Classic']['dir'])
+                bwc_toc = (bwc_dir / 'BigWigs_Classic.toc').read_text(encoding='utf-8')
+                assert '16001' in bwc_toc and 'camelot' in bwc_toc and '[kkowo-bigwigs-classic-forever v1]' in bwc_toc, 'BigWigs_Classic 暂存副本未补回 16001 / camelot'
+                import zipfile as _zf
+                with _zf.ZipFile(plan['third_party_specs']['BigWigs_Classic']['src'], 'r') as _z:
+                    orig_bwc_toc = _z.read('BigWigs_Classic/BigWigs_Classic.toc').decode('utf-8', 'replace')
+                assert '[kkowo-bigwigs-classic-forever v1]' not in orig_bwc_toc, '严禁修改 Upstream/downloads 中的原始 BigWigs_Classic zip'
 
                 # 3) FieldKit / JunkDrop / HALO zhCN patch markers verified on staged copies
                 fk_loc = (pathlib.Path(overlays['DaylightFieldKit']['dir']) / 'Locale.lua').read_text(encoding='utf-8')
@@ -870,6 +887,10 @@ DaylightRecipesDB = {
     ["charOwners"] = {
         ["Player-7125-1DBAC3F1"] = "AuthorMain-CN5 Realm 1 PvP",
     },
+    ["account"] = {
+        ["bank"] = { [13468] = 42 },
+        ["cooldownRecipes"] = { ["AuthorMain"] = { [18560] = 1796000000 } },
+    },
     ["shop"] = {
         ["tag"] = "alchemy",
         ["byChar"] = { ["AuthorMain"] = { [3371] = 20 } },
@@ -907,6 +928,7 @@ DaylightJunkDropDB = {
 ''',
             'DungeonsForever.lua': '''
 DungeonsForeverDB = {
+    ["dfRevealLog"] = "12/12 45ms",
     ["dungeon"] = {
         ["charQuestDone"] = { ["AuthorMain"] = { [1234] = true } },
         ["bossKill"] = { ["Ragnaros"] = 5 },
@@ -1032,7 +1054,7 @@ DaylightAddonSkinsDB = {
 
             # 5) Recipes / Fishing / JunkDrop / DungeonsForever / DaylightUI / AddonSkins checks
             rec_db = dict(psw.parse_sv((sv_dir / 'DaylightRecipes.lua').read_text(encoding='utf-8')))['DaylightRecipesDB']
-            assert len(psw.table_get(rec_db, 'chars').entries) == 0 and len(psw.table_get(psw.table_get(rec_db, 'shop'), 'byChar').entries) == 0
+            assert len(psw.table_get(rec_db, 'chars').entries) == 0 and len(psw.table_get(rec_db, 'account').entries) == 0 and len(psw.table_get(psw.table_get(rec_db, 'shop'), 'byChar').entries) == 0
             assert psw.table_get(rec_db, 'duiProfitAsked').raw == 'true' and psw.table_get(rec_db, 'autoReplace').raw == 'true'
 
             fish_db = dict(psw.parse_sv((sv_dir / 'DaylightFishing.lua').read_text(encoding='utf-8')))['DaylightFishingDB']
@@ -1045,6 +1067,7 @@ DaylightAddonSkinsDB = {
             assert len(psw.table_get(jd_db, 'ignored').entries) == 1, 'JunkDrop 白名单被误清空'
 
             df_db = dict(psw.parse_sv((sv_dir / 'DungeonsForever.lua').read_text(encoding='utf-8')))['DungeonsForeverDB']
+            assert psw.table_get(df_db, 'dfRevealLog') is None, 'DungeonsForeverDB.dfRevealLog 诊断日志未清理'
             df_dng = psw.table_get(df_db, 'dungeon')
             assert len(psw.table_get(df_dng, 'charQuestDone').entries) == 0
             assert len(psw.table_get(df_dng, 'bossKill').entries) == 0
@@ -1063,6 +1086,17 @@ DaylightAddonSkinsDB = {
             skins_db = dict(psw.parse_sv((sv_dir / 'DaylightAddonSkins.lua').read_text(encoding='utf-8')))['DaylightAddonSkinsDB']
             assert psw.table_get(skins_db, 'asked') is not None and psw.table_get(skins_db, 'profTrace') is None
             assert len(psw.table_get(psw.table_get(skins_db, 'details'), 'profiles').entries) == 0
+
+            # 6) Verify collect_profile_names extracts both first & last tokens of two-word Forever names
+            with tempfile.TemporaryDirectory(prefix='kk_s3_names_') as ntmp:
+                nsv = pathlib.Path(ntmp) / 'SavedVariables'
+                nsv.mkdir(parents=True)
+                (nsv / 'DaylightUI.lua').write_text(
+                    'DaylightUIDB = { ["characters"] = { ["Alice Silverwind-CN5 Realm 1 PvP"] = {} } }\n',
+                    encoding='utf-8',
+                )
+                got_names = psw.collect_profile_names(str(nsv))
+                assert 'Alice Silverwind' in got_names and 'Alice' in got_names and 'Silverwind' in got_names, f'双段角色名拆词不全: {got_names}'
 
         return 'AceDB 活跃->Default 同步 / RXP defaultProfile 镜像 / 账号级冲突标记保留 / 7 类第三方 SV 隐私 0 残留全通过'
 

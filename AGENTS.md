@@ -1,4 +1,4 @@
-# kkowoUI — Agent Engineering Guide (WoW: Forever / Interface 16001 + DaylightUI v2.5.6)
+# kkowoUI — Agent Engineering Guide (WoW: Forever / Interface 16001 + DaylightUI v2.6)
 
 > 本文档为 `kkowoUI`（`DaylightUI Plugin` 套件）的最高工程约束。严禁修改兄弟目录 `D:\code\wow\DaylightUI\` 与 `D:\code\wow\DaylightUI-Plugins\` 下的任何上游源码文件。
 
@@ -80,8 +80,10 @@ Addon/
 └── kkowoUI_Media/                 # [资产包] kkowoUI Media (DaylightUI Plugin)
 
 Patches/
-├── openmap_perf_optimize.py       # OpenMap 开图/缩放/关图性能优化补丁
+├── openmap_restore_name.py        # OpenMap-kkowo 还原标准名 OpenMap（含 SV 表名迁移）
+├── openmap_perf_optimize.py       # OpenMap 开图/缩放/关图性能优化补丁（v3，含全局签名）
 ├── plugin_zhcn_patch.py           # FieldKit / JunkDrop / HALO 加载期与运行时简体中文补丁（层 2）
+├── bigwigs_classic_forever_toc.py # BigWigs_Classic v12.1.3+ Forever 16001/camelot TOC 补丁
 └── scales_kkowo_rename.py         # Scales 可选脱钩改名脚本
 ```
 

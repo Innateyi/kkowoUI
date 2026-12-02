@@ -449,9 +449,30 @@ def run_all():
             end
             for idx = 1, 8 do assert(macros["/tm " .. idx], "缺少 /tm " .. idx) end
             assert(macros["/tm 0"] and macros["/readycheck"] and macros["/countdown 10"], "缺少清除/就位/倒数按钮")
-            -- 锚定到目标头像 portrait；无头像时降级到 frame 侧边
+            -- _onstate-targetexists 字符串 "1" / "0" 与数字 1 / 0 均必须正确区分（WoW StateDriver 传字符串）
+            local onstate = rf.anchor:GetAttribute("_onstate-targetexists")
+            assert(type(onstate) == "string" and onstate:find('newstate ~= "1"', 1, true), "_onstate-targetexists 未兼容字符串状态 '1'")
+            local stateFn = assert(loadstring("return function(self, stateid, newstate) " .. onstate .. " end"))()
+            rf.ring:Show()
+            stateFn(rf.anchor, "targetexists", "1")
+            assert(rf.ring:IsShown() == true, 'newstate == "1" 时绝不可收起 ringFrame')
+            stateFn(rf.anchor, "targetexists", "0")
+            assert(rf.ring:IsShown() == false, 'newstate == "0" 时必须收起 ringFrame')
+            rf.ring:Show()
+            stateFn(rf.anchor, "targetexists", 0)
+            assert(rf.ring:IsShown() == false, 'newstate == 0 时必须收起 ringFrame')
+            -- 锚定到目标头像 portrait；头像隐藏/切换时重排降级到 frame 侧边，恢复显示时重新锚回 portrait
+            local portrait = DUI._Mock.UnitFrames.target._parts.portrait
             local pt1, rel1 = rf.anchor:GetPoint(1)
-            assert(rel1 == DUI._Mock.UnitFrames.target._parts.portrait, "有头像时应锚定到 parts.portrait")
+            assert(rel1 == portrait, "有头像时应锚定到 parts.portrait")
+            portrait:Hide()
+            DUI._Mock.FireUnitPaint("target", DUI._Mock.UnitFrames.target._parts)
+            local _, relHidP = rf.anchor:GetPoint(1)
+            assert(relHidP == DUI._Mock.UnitFrames.target, "同一 portrait 对象被隐藏后应重新降级锚定到目标 frame 侧边")
+            portrait:Show()
+            DUI._Mock.FireUnitPaint("target", DUI._Mock.UnitFrames.target._parts)
+            local _, relRestoredP = rf.anchor:GetPoint(1)
+            assert(relRestoredP == portrait, "头像重新显示后应恢复锚定到 parts.portrait")
             DUI._Mock.FireUnitPaint("target", { health = DUI._Mock.UnitFrames.target._parts.health })
             local _, relNoP = rf.anchor:GetPoint(1)
             assert(relNoP == DUI._Mock.UnitFrames.target, "无头像时应降级锚定到目标 frame 侧边")
@@ -496,8 +517,13 @@ def run_all():
             assert(bar ~= nil and eb ~= nil and bar:IsShown(), "WorldMap 坐标输入框未创建")
             assert(wb:SetWaypointFromCoords("42.5, 68.1", 1411) == true, "SetWaypointFromCoords 设点失败")
             assert(C_Map.HasUserWaypoint() == true and C_SuperTrack.IsSuperTrackingUserWaypoint() == true, "未激活用户航点与超级追踪")
-            local shared = wb:ShareWaypointLink(1411)
+            -- 已有航点且输入框未聚焦时，ShareWaypointLink 绝不可用陈旧输入框文本覆盖当前航点
+            eb:SetText("11.1, 22.2")
+            local shared, sharedLink = wb:ShareWaypointLink(1411)
             assert(shared == true, "一键发坐标链接失败")
+            local wpNow = C_Map.GetUserWaypoint()
+            assert(wpNow and wpNow.position and math.abs(wpNow.position.x - 0.425) < 1e-4, "陈旧输入框文本不应覆盖已有用户航点")
+            eb:SetText("")
             return true
         end)()''')
         assert ok_wp is True, 'WaypointBridge 大地图坐标输入校验失败'
@@ -559,6 +585,34 @@ def run_all():
             return true
         end)()''')
         assert ok_lvlup is True, 'InstanceTracker 跨级击杀数估算或满级隐藏异常'
+        # 4) 双事件乱序跨级防双倍计入（事件1：等级未变但 XP 先回绕；事件2：等级+1且 XP 未变）
+        mock.AdvanceTime(5.0)
+        lua.execute('''
+            _G.UnitLevel = function() return 21 end
+            _G.UnitXP = function() return 2400 end
+            _G.UnitXPMax = function() return 2500 end
+            kkowoUI.InstanceTracker.ResetXPSession(true)
+        ''')
+        # 事件 1：回绕至 100（此时 UnitLevel 仍报 21），真实增量 = (2500-2400)+100 = +200
+        lua.execute('_G.UnitXP = function() return 100 end')
+        mock.FireEvent('PLAYER_XP_UPDATE')
+        # 事件 2：1 帧后等级升至 22，XP 仍为 100，Max 变 3000 -> 绝不可二次计入 3000!
+        lua.execute('''
+            _G.UnitLevel = function() return 22 end
+            _G.UnitXP = function() return 100 end
+            _G.UnitXPMax = function() return 3000 end
+        ''')
+        mock.FireEvent('PLAYER_XP_UPDATE')
+        k_2ev = lua.eval('kkowoUI.InstanceTracker.GetKillsToLevelInfo()')
+        assert k_2ev is not None and k_2ev.samples == 1 and k_2ev.avgXP == 200, f'双事件跨级误双计: samples={k_2ev and k_2ev.samples}, avg={k_2ev and k_2ev.avgXP}'
+        # 5) 逆序交任务：PLAYER_XP_UPDATE 先到 (+1800)，0.1 秒后 QUEST_TURNED_IN 到达 -> 自动回滚该条任务经验样本
+        mock.AdvanceTime(3.0)
+        lua.execute('_G.UnitXP = function() return 1900 end')
+        mock.FireEvent('PLAYER_XP_UPDATE')
+        mock.AdvanceTime(0.1)
+        mock.FireEvent('QUEST_TURNED_IN', 5678, 1800, 0)
+        k_rev = lua.eval('kkowoUI.InstanceTracker.GetKillsToLevelInfo()')
+        assert k_rev is not None and k_rev.samples == 1 and k_rev.avgXP == 200, f'逆序交任务样本未回滚: samples={k_rev and k_rev.samples}, avg={k_rev and k_rev.avgXP}'
 
         # NameplateAndPerf slash commands
         mock.RunSlash('/kk', 'friendly keep')
@@ -660,10 +714,16 @@ def run_all():
             local patches = F.CheckPatches()
             local ids = {}
             for _, p in ipairs(patches) do ids[p.id] = p.ok end
+            -- 正向：设置 _G.OPENMAP_KKOWO_PERF_VER = 3 后 openmap_perf 应返回 true
+            _G.OPENMAP_KKOWO_PERF_VER = 3
+            local idsPos = {}
+            for _, p in ipairs(F.CheckPatches()) do idsPos[p.id] = p.ok end
+            _G.OPENMAP_KKOWO_PERF_VER = nil
             F.IsAddOnLoaded = origLoaded
             pg:SyncFishingOverride()
             return on == true and ov == false
-                and ids["openmap_perf"] == true
+                and ids["openmap_perf"] == false
+                and idsPos["openmap_perf"] == true
                 and ids["plugin_zhcn_fieldkit"] == false
                 and ids["plugin_zhcn_junkdrop"] == false
                 and ids["polestar_nav_opt"] == nil
