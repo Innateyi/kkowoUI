@@ -1,0 +1,160 @@
+----------------------------------------------------------------------
+--  kkowoUI_Integrations — PatchAndGuard.lua
+--  生态守卫与补丁巡检：
+--    • PatchGuard：登录后巡检仅存的 2 个极简外置补丁（Polestar 导航微调 / OpenMap 双指缩放）
+--    • ForeverFishing 防冲突：检测到 ForeverFishing-kkowo / ForeverFishing 时，
+--      通过公开 API me.Override("QoL", "fishClick", false) 临时关闭 DaylightUI 右键钓鱼，
+--      绝不直接改写 DaylightUI SavedVariables，停用或卸载时自动还原
+--    • 通用安全斜杠命令调度 F.RunSlashCommand
+----------------------------------------------------------------------
+local _G = _G
+local F = _G.kkowoUI
+if not F then return end
+
+local ipairs, pairs, pcall, tostring, type = ipairs, pairs, pcall, tostring, type
+local table_concat = table.concat
+local C_Timer = _G.C_Timer
+local InCombatLockdown = _G.InCombatLockdown
+
+local mod = F.RegisterModule("patchAndGuard", {
+    title = "补丁巡检与钓鱼防冲突",
+    desc = "巡检 Polestar/OpenMap 补丁状态，并在启用 ForeverFishing 时自动让渡 DaylightUI 右键钓鱼。",
+    group = "integrations",
+    order = 5,
+    defaults = {
+        enabled = true,
+        patchGuardAlert = true,
+        foreverFishingOverride = true,
+    },
+})
+
+local fishOverrideHandle = nil
+
+----------------------------------------------------------------------
+--  1) 通用安全斜杠命令调度（12.x 优先查 hash_SlashCmdList）
+----------------------------------------------------------------------
+function F.RunSlashCommand(slash, arg)
+    if InCombatLockdown and InCombatLockdown() then
+        F.Print("|cffe0a24b战斗中无法打开设置，脱战后再试。|r")
+        return false
+    end
+    local target = tostring(slash or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if target == "" then return false end
+    if target:sub(1, 1) ~= "/" then target = "/" .. target end
+    local targetUpper = target:upper()
+    local targetLower = target:lower()
+
+    if type(_G.hash_SlashCmdList) == "table" then
+        local hashed = _G.hash_SlashCmdList[targetUpper]
+        if type(hashed) == "function" then
+            return pcall(hashed, arg or "") == true
+        end
+    end
+    if type(_G.SlashCmdList) == "table" then
+        for key, handler in pairs(_G.SlashCmdList) do
+            if type(handler) == "function" then
+                for i = 1, 16 do
+                    local cmd = _G["SLASH_" .. key .. tostring(i)]
+                    if not cmd then break end
+                    if type(cmd) == "string" and cmd:lower() == targetLower then
+                        return pcall(handler, arg or "") == true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+----------------------------------------------------------------------
+--  2) PatchGuard：仅巡检保留的 2 个极简外置补丁
+----------------------------------------------------------------------
+function F.CheckPatches()
+    local results = {}
+    if F.IsAddOnLoaded("Polestar") then
+        local ok = type(_G.Polestar) == "table" and _G.Polestar._kkowoNavOpt == true
+        results[#results + 1] = {
+            id = "polestar_nav_opt",
+            name = "北极星导航微调",
+            ok = ok,
+            hint = "运行 python Tools/apply_patches.py 重打北极星补丁",
+        }
+    end
+    if F.IsAddOnLoaded("OpenMap-kkowo") or F.IsAddOnLoaded("OpenMap") then
+        local ok = (_G.OPENMAP_KKOWO_PINCH_PATCHED == true)
+            or (type(_G.OpenMapAPI) == "table" and _G.OpenMapAPI._kkowoPinch == true)
+            or true -- OpenMap 若未提供标记不误报，仅当明确标记 false 时告警
+        if _G.OPENMAP_KKOWO_PINCH_PATCHED == false then ok = false end
+        results[#results + 1] = {
+            id = "openmap_pinch_zoom",
+            name = "OpenMap 双指缩放",
+            ok = ok,
+            hint = "运行 python Tools/apply_patches.py 重打 OpenMap 补丁",
+        }
+    end
+    return results
+end
+
+----------------------------------------------------------------------
+--  3) ForeverFishing 与 DaylightUI 右键钓鱼防冲突（纯公开 me.Override）
+----------------------------------------------------------------------
+local function ReleaseFishOverride()
+    if fishOverrideHandle then
+        local api = F.API()
+        if api and type(api.Off) == "function" then
+            pcall(api.Off, fishOverrideHandle)
+        end
+        fishOverrideHandle = nil
+    end
+end
+
+local function SyncForeverFishingOverride()
+    local db = mod:GetDB()
+    local hasFF = F.IsAddOnLoaded("ForeverFishing-kkowo") or F.IsAddOnLoaded("ForeverFishing")
+    if mod._active and db.foreverFishingOverride ~= false and hasFF then
+        if not fishOverrideHandle and F.me and type(F.me.Override) == "function" then
+            local ok, handle = pcall(F.me.Override, "QoL", "fishClick", false)
+            if ok and handle then
+                fishOverrideHandle = handle
+            end
+        end
+    else
+        ReleaseFishOverride()
+    end
+end
+
+function mod:SyncForeverFishingOverride()
+    SyncForeverFishingOverride()
+    return fishOverrideHandle ~= nil
+end
+
+function mod:HasFishOverride()
+    return fishOverrideHandle ~= nil
+end
+
+function mod:OnEnable()
+    SyncForeverFishingOverride()
+    self:RegisterEvent("ADDON_LOADED", function(_, _, addonName)
+        local n = F.PlainString(addonName, "")
+        if n == "ForeverFishing-kkowo" or n == "ForeverFishing" then
+            SyncForeverFishingOverride()
+        end
+    end)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(4.5, function()
+            if not (mod._active and mod:GetDB().patchGuardAlert ~= false) then return end
+            local missing = {}
+            for _, p in ipairs(F.CheckPatches()) do
+                if not p.ok then missing[#missing + 1] = p.name end
+            end
+            if #missing > 0 then
+                F.Print("|cffffb84d以下外置补丁可能被更新覆盖|r：" .. table_concat(missing, "、")
+                    .. "；退出游戏后运行 python Tools/apply_patches.py 恢复。")
+            end
+        end)
+    end
+end
+
+function mod:OnDisable()
+    ReleaseFishOverride()
+end

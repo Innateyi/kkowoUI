@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: kkowoUI Integrations (DaylightUI Plugin)
-## Notes: 生态联动与扩展：Polestar 皮肤与导航、Scales 背包箭头桥接、第三方皮肤与鼠标提示数据扩展
+## Notes: 生态联动与扩展：Polestar 皮肤与导航、Scales 背包箭标桥接、第三方皮肤、汉化补齐与鼠标提示数据扩展
 ## Author: Mei
 ## Version: 3.0.0
 ## IconTexture: Interface\AddOns\kkowoUI_Media\Media\Icons\kkowoUI
@@ -10,3 +10,19 @@
 ## Group: kkowoUI_Integrations
 
 Init.lua
+Data\PolestarNamesData.lua
+Data\PolestarGuideData.lua
+Data\PolestarZh.lua
+Data\ThirdPartyZh.lua
+Data\TooltipExt\Disenchant.lua
+Data\TooltipExt\Nodes.lua
+Data\TooltipExt\NodeNames.lua
+Data\TooltipExt\Skinning.lua
+Data\TooltipExt\Schools.lua
+Data\TooltipExt\SpellParts.lua
+PatchAndGuard.lua
+ScalesBridge.lua
+PolestarSkin.lua
+PolestarNavPlus.lua
+ThirdPartySkins.lua
+TooltipDataExt.lua

@@ -273,6 +273,88 @@ def run_all():
 
     check('回归-06：Phase 3 猎人安全喂食与 WeaponProcs 互斥止损回归', test_06_phase3_regressions)
 
+    # 7. Phase 4 regression: TooltipDataExt (Disenchant + World node drops w/o duplicate skill + Spell coeff toggle), ScalesBridge bagslot, PolestarSkin API v2
+    def test_07_phase4_regressions():
+        lua, mock, _ = boot_all()
+        ok = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local tt = F.Modules.Get("tooltipDataExt")
+
+            -- Helper collector mimicking DaylightUI Rich/Simple lines API
+            local function makeLines()
+                local rec = { sections = {}, rows = {} }
+                rec.Section = function(t) rec.sections[#rec.sections + 1] = t end
+                rec.Row = function(l, r) rec.rows[#rec.rows + 1] = { l, r } end
+                rec.Line = rec.Row
+                return rec
+            end
+
+            -- 1) Disenchant (default ON) on green lvl 58 armor
+            _G.C_Item = _G.C_Item or {}
+            _G.C_Item.GetItemInfo = function()
+                return "绿装胸甲", "item:12345", 2, 58, 53, "Armor", "Mail", 1, "INVTYPE_CHEST", 1, 1000, 4
+            end
+            _G.C_Item.GetItemNameByID = function(id)
+                if id == 16204 then return "幻影之尘" end
+                if id == 16203 then return "强效不灭精华" end
+                if id == 14344 then return "大块魔光碎片" end
+                return nil
+            end
+            local l1 = makeLines()
+            tt.AppendDisenchantLines(l1, { itemID = 12345, link = "item:12345" })
+            assert(#l1.rows >= 2, "Disenchant rows missing: " .. tostring(#l1.rows))
+
+            -- 2) Gathering drops (default ON) on Chinese herb/ore name -> drops shown, NO duplicate skill line
+            local l2 = makeLines()
+            tt.AppendWorldNodeLines(l2, { name = "富瑟银矿" })
+            assert(#l2.rows >= 2, "World node drops missing for 富瑟银矿")
+            for _, rw in ipairs(l2.rows) do
+                assert(not tostring(rw[1]):find("需要采矿", 1, true), "Must not duplicate gathering skill requirement")
+            end
+
+            -- 3) Spell coefficients (default OFF -> silent; when ON -> outputs Shadow Bolt/Arcane Blast coeff)
+            local l3_off = makeLines()
+            tt.AppendSpellCoefficientLines(l3_off, { spellID = 400574 })
+            assert(#l3_off.rows == 0, "Spell coefficients must stay OFF by default")
+            tt:GetDB().spellCoefficients = true
+            _G.GetSpellBonusDamage = function() return 400 end
+            local l3_on = makeLines()
+            tt.AppendSpellCoefficientLines(l3_on, { spellID = 400574 })
+            assert(#l3_on.rows >= 1, "Spell coefficients should output rows when enabled")
+            tt:GetDB().spellCoefficients = false
+
+            -- 4) ScalesBridge bagslot painter + weak table safety
+            local sb = F.Modules.Get("scalesBridge")
+            local slot = CreateFrame("Button", "MockBagSlot1", UIParent)
+            sb:SetVerdictProvider(function(lnk) return lnk == "item:999" and "up" or nil end)
+            local tex = sb:PaintSlot(slot, { link = "item:999" })
+            assert(tex ~= nil and tex:IsShown(), "ScalesBridge upgrade arrow not shown")
+            sb:PaintSlot(slot, { link = "item:100" })
+            assert(not tex:IsShown(), "ScalesBridge arrow should hide on non-upgrade")
+
+            -- 5) PolestarSkin API v2 registration
+            local regScheme, regSkin = nil, nil
+            _G.Polestar.Theme = {
+                RegisterScheme = function(id, spec) regScheme = { id = id, spec = spec }; return true end,
+                RegisterSkin = function(id, spec) regSkin = { id = id, spec = spec }; return true end,
+                Apply = function() end,
+            }
+            local ps = F.Modules.Get("polestarSkin")
+            assert(ps:RegisterNow() == true, "PolestarSkin RegisterNow failed")
+            assert(regScheme and regScheme.id == "kkowo_daylight" and regScheme.spec.api == 2)
+            assert(regSkin and regSkin.id == "kkowo_daylight" and regSkin.spec.scheme == "kkowo_daylight")
+
+            -- 6) ThirdPartySkins skips protected ForeverFishing bars
+            local tps = F.Modules.Get("thirdPartySkins")
+            assert(tps:IsProtectedSkipName("ForeverFishingBar") == true)
+            assert(tps:IsProtectedSkipName("ForeverFishingCastActionButton") == true)
+            return true
+        end)()''')
+        assert ok is True
+        return 'TooltipDataExt(分解/采集不重复技能/法伤默认关) / ScalesBridge / PolestarSkin v2 / 钓鱼条跳过全部通过'
+
+    check('回归-07：Phase 4 TooltipDataExt、ScalesBridge 与 PolestarSkin v2 回归', test_07_phase4_regressions)
+
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 

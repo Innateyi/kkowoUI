@@ -369,6 +369,54 @@ def run_all():
 
     check('Phase 3 ClassPack 职业套件与原生武器触发容器', t_phase3_classpack)
 
+    # 9. Phase 4 Integrations: PatchAndGuard, ScalesBridge, PolestarSkin, PolestarNavPlus, ThirdPartySkins, TooltipDataExt, PolestarZh/ThirdPartyZh
+    def t_phase4_integrations():
+        F = lua.globals().kkowoUI
+        DUI = lua.globals().DaylightUI
+
+        # 1) ThirdPartySkins: BugSack, ForeverFishing, OpenMap, DungeonsForever registered; NO Auctionator skin
+        skins = DUI._Mock.Skins
+        assert skins['BugSack'] is not None, 'BugSack 皮肤未注册'
+        assert skins['ForeverFishing-kkowo'] is not None, 'ForeverFishing 皮肤未注册'
+        assert skins['OpenMap-kkowo'] is not None, 'OpenMap 皮肤未注册'
+        assert skins['DungeonsForever'] is not None, 'DungeonsForever 皮肤未注册'
+        assert skins['Scales-kkowo'] is not None, 'Scales 皮肤未注册'
+        assert skins['Auctionator'] is None, '决策已明确停用 Auctionator 皮肤，严禁注册'
+
+        # 2) TooltipDataExt: all 4 tooltip kinds registered + MIT license preserved
+        lic_file = ADDON_BASE / 'kkowoUI_Integrations' / 'Data' / 'TooltipExt' / 'PrettyTooltip_LICENSE.txt'
+        assert lic_file.is_file() and 'FallenShard' in lic_file.read_text(encoding='utf-8'), '缺少 PrettyTooltip MIT 署名与 LICENSE'
+        tt_mod = F.Modules.Get('tooltipDataExt')
+        assert tt_mod is not None
+        assert tt_mod.GetDB(tt_mod).disenchant is True
+        assert tt_mod.GetDB(tt_mod).gatheringDrops is True
+        assert tt_mod.GetDB(tt_mod).spellCoefficients is False
+
+        # 3) PolestarNavPlus: 27 dungeon maps & nearby mob bridge
+        pn = F.Modules.Get('polestarNav')
+        assert pn is not None and len(list(pn.ZONE_DUNGEON_MAPS.keys())) == 27
+        assert lua.globals().kkowoUI_PolestarHasNearbyQuestMob is not None
+
+        # 4) PatchAndGuard: ForeverFishing me.Override("QoL", "fishClick", false)
+        ok_pg = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            local origLoaded = F.IsAddOnLoaded
+            F.IsAddOnLoaded = function(n)
+                if n == "ForeverFishing-kkowo" then return true end
+                return origLoaded(n)
+            end
+            local pg = F.Modules.Get("patchAndGuard")
+            local on = pg:SyncForeverFishingOverride()
+            local ov = DUI._Mock.Overrides["QoL.fishClick"]
+            F.IsAddOnLoaded = origLoaded
+            return on == true and ov == false
+        end)()''')
+        assert ok_pg is True, 'ForeverFishing 防冲突未调用 me.Override("QoL", "fishClick", false)'
+        return 'Integrations 全部模块（Skins 无 Auctionator / TooltipDataExt 3 开关+MIT / PolestarNavPlus 27 副本 / ForeverFishing Override）全通过'
+
+    check('Phase 4 Integrations 生态联动与 TooltipDataExt', t_phase4_integrations)
+
     print(f'\n汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 
