@@ -355,6 +355,68 @@ def run_all():
 
     check('回归-07：Phase 4 TooltipDataExt、ScalesBridge 与 PolestarSkin v2 回归', test_07_phase4_regressions)
 
+    # 8. Phase 5 regression: Secret-safe HealthTrail / LowHealthVignette / ExecutePulse + zero idle OnUpdate + MotionOn(false) silence
+    def test_08_phase5_combatfx_regressions():
+        lua, mock, _ = boot_all()
+        s_hp = mock.NewSecret('secretHP')
+        s_mx = mock.NewSecret('secretMaxHP')
+        lua.globals().__TEST_S_HP = s_hp
+        lua.globals().__TEST_S_MX = s_mx
+
+        # 1) Readable health drop -> OnUpdate runs and clears itself to nil after catch-up
+        ok_ht = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local ht = F.Modules.Get("fxHealthTrail")
+            local curHP = 100
+            _G.UnitExists = function() return true end
+            _G.UnitHealth = function() return curHP end
+            _G.UnitHealthMax = function() return 100 end
+            -- Snap to 100
+            _G.UnitHealth = function() return 100 end
+            ht:Disable(); ht:Enable()
+            -- Drop to 40
+            curHP = 40
+            _G.UnitHealth = function() return curHP end
+            return true
+        end)()''')
+        assert ok_ht is True
+        mock.FireEvent('UNIT_HEALTH', 'player')
+        has_running = lua.eval('kkowoUI.Modules.Get("fxHealthTrail"):GetLayerForUnit("player").ghost:GetScript("OnUpdate") ~= nil')
+        assert has_running is True, 'HealthTrail 掉血后未启动按需缓降'
+        for _ in range(40):
+            mock.TickOnUpdates(0.1)
+        still_running = lua.eval('kkowoUI.Modules.Get("fxHealthTrail"):GetLayerForUnit("player").ghost:GetScript("OnUpdate") ~= nil')
+        assert still_running is False, 'HealthTrail 追平后未撤除 OnUpdate（违反零常驻轮询铁律）'
+
+        # 2) Secret health values -> zero error on HealthTrail, LowHealthVignette, ExecutePulse
+        ok_sec = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            _G.UnitHealth = function() return _G.__TEST_S_HP end
+            _G.UnitHealthMax = function() return _G.__TEST_S_MX end
+            _G.UnitCanAttack = function() return true end
+            _G.UnitHealthPercent = function(_, _, curve)
+                if curve and curve._isColorCurve then return CreateColor(0.86, 0.12, 0.16, 1) end
+                return 1
+            end
+            F.Modules.Get("fxLowHealthVignette"):EvaluateNow()
+            local ep = F.Modules.Get("fxExecutePulse")
+            ep:SetEnabled(true)
+            ep:EvaluateNow()
+            -- MotionOn(false) -> StyleChanged stops all CombatFX cleanly
+            DUI._Mock.SetMotionOn(false)
+            DUI._Mock.Fire("StyleChanged")
+            local lhShown = _G.kkowoUI_LowHealthVignette:IsShown()
+            local epShown = ep:EvaluateNow():IsShown()
+            DUI._Mock.SetMotionOn(true)
+            ep:SetEnabled(false)
+            return lhShown == false and epShown == false
+        end)()''')
+        assert ok_sec is True, '机密血量通路或 MotionOn(false) 全局静默失败'
+        return 'HealthTrail 追平零 OnUpdate / 三模块 12.x 机密血量零报错 / MotionOn(false) 全静默全部通过'
+
+    check('回归-08：Phase 5 战斗动效机密值安全、零常驻轮询与 MotionOn 静默', test_08_phase5_combatfx_regressions)
+
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 

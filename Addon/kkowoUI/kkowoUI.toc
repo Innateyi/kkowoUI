@@ -30,3 +30,8 @@ QoL\MarkBar.lua
 QoL\NameplateAndPerf.lua
 QoL\MacroAndSocial.lua
 QoL\PolishAndAudio.lua
+CombatFX\HealthTrail.lua
+CombatFX\CastFinishFX.lua
+CombatFX\LowHealthVignette.lua
+CombatFX\GlowStyles.lua
+CombatFX\ExecutePulse.lua

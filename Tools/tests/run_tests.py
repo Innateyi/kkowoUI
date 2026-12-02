@@ -417,6 +417,50 @@ def run_all():
 
     check('Phase 4 Integrations 生态联动与 TooltipDataExt', t_phase4_integrations)
 
+    # 10. Phase 5 Slim CombatFX: HealthTrail, CastFinishFX, LowHealthVignette, GlowStyles, ExecutePulse
+    def t_phase5_combatfx():
+        F = lua.globals().kkowoUI
+        DUI = lua.globals().DaylightUI
+
+        # 1) GlowStyles registered in DaylightUI API.GlowStyles()
+        styles = list(DUI.API.GlowStyles().values())
+        keys = [s.key for s in styles]
+        assert 'kkowoUI:kkowo_breath' in keys, f'未注册 kkowoUI:kkowo_breath: {keys}'
+
+        # 2) ExecutePulse MUST be OFF by default (Decision Supplement §2.7)
+        ep = F.Modules.Get('fxExecutePulse')
+        assert ep is not None and ep.IsEnabled(ep) is False and ep._active is False, 'ExecutePulse 必须默认关闭'
+
+        # 3) CastFinishFX plays on player UNIT_SPELLCAST_SUCCEEDED
+        cfx = F.Modules.Get('fxCastFinish')
+        assert cfx is not None and cfx._active is True
+        mock.FireEvent('UNIT_SPELLCAST_SUCCEEDED', 'player', 'cast-1', 116)
+        pfx = cfx.GetPlayerFX(cfx)
+        assert pfx is not None and pfx.playCount >= 1, 'CastFinishFX 未响应玩家施法完成事件'
+
+        # 4) LowHealthVignette activates below threshold and hides above
+        ok_lh = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local lh = F.Modules.Get("fxLowHealthVignette")
+            _G.UnitHealth = function() return 20 end
+            _G.UnitHealthMax = function() return 100 end
+            local fr = lh:EvaluateNow()
+            local lowShown = fr and fr:IsShown()
+            _G.UnitHealth = function() return 95 end
+            lh:EvaluateNow()
+            local highHidden = fr and not fr:IsShown()
+            return lowShown == true and highHidden == true
+        end)()''')
+        assert ok_lh is True, 'LowHealthVignette 低血量显隐逻辑异常'
+
+        # 5) HealthTrail layers attached on player/target/focus
+        ht = F.Modules.Get('fxHealthTrail')
+        assert ht is not None and ht.GetLayerForUnit(ht, 'player') is not None
+        assert ht.GetLayerForUnit(ht, 'target') is not None
+        return 'CombatFX 5 模块全绿（kkowo_breath 已注册 / ExecutePulse 默认关 / CastFinishFX / LowHealthVignette / HealthTrail）'
+
+    check('Phase 5 精简版 CombatFX 战斗动效套件', t_phase5_combatfx)
+
     print(f'\n汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 
