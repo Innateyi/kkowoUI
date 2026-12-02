@@ -996,10 +996,12 @@ local function SetTooltipBgOverride(on)
     if on then
         if not origGetTooltipBg and type(E.GetTooltipBg) == "function" and E.GetTooltipBg ~= FrostedTooltipBg then
             origGetTooltipBg = E.GetTooltipBg
+            -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
             E.GetTooltipBg = FrostedTooltipBg
         end
     elseif origGetTooltipBg then
         if E.GetTooltipBg == FrostedTooltipBg then
+            -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
             E.GetTooltipBg = origGetTooltipBg
             origGetTooltipBg = nil
         end

@@ -531,6 +531,7 @@ function F.InstallEUIVirtualOverride()
         euiOverrideHookedW = W
         if type(W.DualRow) == "function" then
             local origDual = W.DualRow
+            -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
             W.DualRow = function(self, parent, yOffset, leftCfg, rightCfg, ...)
                 if not F._buildingKkowoOptionsPage then
                     leftCfg = WrapEUISlotForTakeover(leftCfg)
@@ -541,6 +542,7 @@ function F.InstallEUIVirtualOverride()
         end
         if type(W.TripleRow) == "function" then
             local origTriple = W.TripleRow
+            -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
             W.TripleRow = function(self, parent, yOffset, leftCfg, midCfg, rightCfg, ...)
                 if not F._buildingKkowoOptionsPage then
                     leftCfg = WrapEUISlotForTakeover(leftCfg)
@@ -554,6 +556,7 @@ function F.InstallEUIVirtualOverride()
     if not euiVisRowHooked and type(EUI.BuildVisibilityRow) == "function" then
         euiVisRowHooked = true
         local origVis = EUI.BuildVisibilityRow
+        -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
         EUI.BuildVisibilityRow = function(wArg, parent, y, opts, rightCfg, ...)
             if not F._buildingKkowoOptionsPage and type(opts) == "table"
                 and opts.legacyKey == "barVisibility"

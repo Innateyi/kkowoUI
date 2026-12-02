@@ -6,6 +6,9 @@
 //       8) 禁止 local x = obj:GetRegions()/GetChildren() 裸接多返回值（应包成 { obj:GetRegions() }）
 //       9) 禁止 DualRow 缺少第 4 参（应显式传 rightCfg 或 blank）
 //      10) 禁止裸调用未声明全局函数（拦截如 GetPrettyRadius() 拼写错函数名）
+//      11) 防污染：禁止 _G.X = ...（本插件命名空间/斜杠命令/约定变量除外），禁止替换外来对象
+//          （_G/暴雪框体/他插件/来源不明的参数）的大写方法 obj.Method = fn；确需如此须加注释
+//          -- kk-allow-override: 原因
 'use strict';
 
 const fs = require('fs');
@@ -187,7 +190,80 @@ function checkFile(filePath) {
     }
     return false;
   };
-  const declareLocal = (name) => scopes[scopes.length - 1].add(name);
+  // 每个 local 的来源：own（本插件自建：表构造/vararg/CreateFrame/函数）、foreign（_G 或其他插件/暴雪对象）、
+  // param（函数参数，来源不明）、unknown。规则 11 据此判断是否在替换别人对象的方法。
+  const originMaps = new WeakMap();
+  const declareLocal = (name, origin) => {
+    const top = scopes[scopes.length - 1];
+    top.add(name);
+    let m = originMaps.get(top);
+    if (!m) { m = new Map(); originMaps.set(top, m); }
+    m.set(name, origin || 'unknown');
+  };
+  const originOfLocal = (name) => {
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      if (scopes[i].has(name)) {
+        const m = originMaps.get(scopes[i]);
+        return (m && m.get(name)) || 'unknown';
+      }
+    }
+    return null; // 不是 local：全局
+  };
+  const OWN_CALLS = new Set(['setmetatable', 'CreateFrame']);
+  function originOf(expr) {
+    if (!expr) return 'unknown';
+    switch (expr.type) {
+      case 'TableConstructorExpression':
+      case 'VarargLiteral':
+      case 'FunctionDeclaration':
+        return 'own';
+      case 'Identifier': {
+        if (expr.name === '_G') return 'foreign';
+        const o = originOfLocal(expr.name);
+        return o === null ? 'foreign' : o;
+      }
+      case 'MemberExpression':
+      case 'IndexExpression': {
+        let base = expr;
+        let first = null; // 紧贴根部的那一级字段名
+        while (base && (base.type === 'MemberExpression' || base.type === 'IndexExpression')) {
+          if (base.type === 'MemberExpression' && base.identifier) first = base.identifier.name;
+          base = base.base;
+        }
+        // 本插件自己的全局命名空间（_G.kkowoUI / _G.kkowoUI_*）视为自建
+        if (base && base.type === 'Identifier' && (base.name === '_G' || originOfLocal(base.name) === null)
+          && first && /^kkowoUI/.test(first) && base.name === '_G') return 'own';
+        // 斜杠命令注册是暴雪约定的插件写入口
+        if (base && base.type === 'Identifier' && base.name === 'SlashCmdList' && originOfLocal('SlashCmdList') === null) return 'own';
+        return originOf(base);
+      }
+      case 'CallExpression': {
+        const b = expr.base;
+        if (b && b.type === 'Identifier' && OWN_CALLS.has(b.name)) return 'own';
+        if (b && b.type === 'MemberExpression' && b.identifier && b.identifier.name === 'CreateFrame') return 'own';
+        if (b && (b.type === 'MemberExpression') && originOf(b) === 'own') return 'own';
+        return 'unknown';
+      }
+      case 'LogicalExpression': {
+        const l = originOf(expr.left);
+        const r = originOf(expr.right);
+        if (l === 'foreign' || r === 'foreign') return 'foreign';
+        if (l === 'own' && r === 'own') return 'own';
+        return 'unknown';
+      }
+      default:
+        return 'unknown';
+    }
+  }
+  const srcLines = src.split(/\r?\n/);
+  const hasAllowOverride = (line) => {
+    const cur = srcLines[line - 1] || '';
+    const prev = srcLines[line - 2] || '';
+    return /kk-allow-override:/.test(cur) || /kk-allow-override:/.test(prev);
+  };
+  // 允许写入的 _G 字段：本插件自己的全局命名空间 + 暴雪约定由插件设置的少数可调变量
+  const ALLOWED_G_FIELDS = new Set(['DAMAGE_TEXT_FONT', 'ClickCastFrames']);
+  const isAllowedGField = (n) => isAllowedGlobal(n) || ALLOWED_G_FIELDS.has(n) || /^kkowoUI/.test(n);
 
   function visit(node) {
     if (!node || typeof node !== 'object') return;
@@ -209,7 +285,10 @@ function checkFile(filePath) {
         }
         // 先检查 init，再声明 variables
         visit(node.init);
-        for (const v of node.variables) declareLocal(v.name);
+        node.variables.forEach((v, i) => {
+          const init = node.init ? node.init[i] : null;
+          declareLocal(v.name, init ? originOf(init) : 'own');
+        });
         return;
 
       case 'CallExpression': {
@@ -254,7 +333,7 @@ function checkFile(filePath) {
 
       case 'FunctionDeclaration': {
         if (node.isLocal && node.identifier) {
-          declareLocal(node.identifier.name);
+          declareLocal(node.identifier.name, 'own');
         } else if (!node.isLocal && node.identifier) {
           if (node.identifier.type === 'Identifier') {
             const n = node.identifier.name;
@@ -265,10 +344,10 @@ function checkFile(filePath) {
         }
         scopes.push(new Set());
         if (node.identifier && node.identifier.type === 'MemberExpression' && node.identifier.indexer === ':') {
-          declareLocal('self');
+          declareLocal('self', 'own');
         }
         for (const p of node.parameters || []) {
-          if (p.type === 'Identifier') declareLocal(p.name);
+          if (p.type === 'Identifier') declareLocal(p.name, 'param');
         }
         visit(node.body);
         scopes.pop();
@@ -289,6 +368,28 @@ function checkFile(filePath) {
             }
             if (base && base.type === 'Identifier' && FORBIDDEN_BLIZZ_WRITES.has(base.name)) {
               errors.push(`${rel}:${v.loc.start.line}: 禁止直接向暴雪全局框体/表 ${base.name} 写字段`);
+            }
+            const line = v.loc.start.line;
+            const key = (v.type === 'MemberExpression' && v.identifier && v.identifier.type === 'Identifier')
+              ? v.identifier.name : null;
+            // 规则 11a：_G.X = ... 只允许本插件命名空间与少数约定变量（替换暴雪全局函数会污染其所有调用方）
+            if (key && v.base && v.base.type === 'Identifier' && v.base.name === '_G'
+              && !isAllowedGField(key) && !hasAllowOverride(line)) {
+              errors.push(`${rel}:${line}: 禁止改写全局 _G.${key}（替换暴雪/他人全局会污染调用链；确需如此请加注释 -- kk-allow-override: 原因）`);
+            }
+            // 规则 11b：替换外来对象（_G/他插件/暴雪框体/来源不明的参数）的大写方法：obj.Method = fn
+            const idx = node.variables.indexOf(v);
+            const rhs = node.init ? node.init[idx] : null;
+            const rhsIsFn = rhs && (rhs.type === 'FunctionDeclaration' || rhs.type === 'Identifier' || rhs.type === 'MemberExpression');
+            const baseIsG = v.base && v.base.type === 'Identifier' && v.base.name === '_G';
+            const baseIsSlash = v.base && ((v.base.type === 'Identifier' && v.base.name === 'SlashCmdList')
+              || (v.base.type === 'MemberExpression' && v.base.base && v.base.base.type === 'Identifier'
+                && v.base.base.name === '_G' && v.base.identifier && v.base.identifier.name === 'SlashCmdList'));
+            if (key && /^[A-Z]/.test(key) && rhsIsFn && v.base && !baseIsG && !baseIsSlash) {
+              const o = originOf(v.base);
+              if ((o === 'foreign' || o === 'param') && !hasAllowOverride(line)) {
+                errors.push(`${rel}:${line}: 疑似替换外来对象的方法 .${key}（会污染暴雪/他人调用链，应改用 hooksecurefunc；确需如此请加注释 -- kk-allow-override: 原因）`);
+              }
             }
             visit(v);
           }

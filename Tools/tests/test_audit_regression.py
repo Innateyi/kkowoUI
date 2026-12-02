@@ -3032,6 +3032,16 @@ def run_all():
             'floor_div_53': 'local n = 10 // 3\n',
             'goto_52': 'goto skip\n::skip::\n',
             'inverted_secret': 'local F = _G.kkowoUI\nlocal function f(x) if x and not F.IsSecret(x) then return x end end\n',
+            # 规则 11：替换暴雪/外来对象方法（含经参数传入的 sc.ResetZoom 原始写法）与改写暴雪全局函数
+            'param_method_override': 'local function Install(sc)\n    local cur = sc.ResetZoom\n    sc.ResetZoom = function(self) return cur(self) end\nend\n',
+            'alias_method_override': 'local wmf = _G.WorldMapFrame\nlocal sc = wmf.ScrollContainer\nlocal function w() end\nsc.ResetZoom = w\n',
+            'g_function_override': '_G.RaidNotice_AddMessage = function() end\n',
+        }
+        # 正向样本：自建表/本插件命名空间/斜杠命令/显式注释的包装不应被拦截
+        clean_samples = {
+            'own_tables_ok': 'local F = _G.kkowoUI\nlocal own = {}\nown.DoThing = function() end\nF.Thing = function() end\n'
+                             '_G.SLASH_KKOWOX1 = "/kkx"\n_G.SlashCmdList.KKOWOX = function() end\n'
+                             'local E = _G.EllesmereUI\n-- kk-allow-override: 测试用显式注释\nE.Foo = function() end\n',
         }
         js_runner = r'''
 const { checkFile } = require(process.argv[1]);
@@ -3049,6 +3059,12 @@ process.stdout.write(JSON.stringify(res));
                 out = subprocess.check_output(['node', '-e', js_runner, check_js, p], text=True, encoding='utf-8')
                 assert '"errors":["' in out, f'Tools/check.js 未拦截违规样本 {name}: {out}'
                 caught.append(name)
+            for name, code in clean_samples.items():
+                p = os.path.join(td, f'{name}.lua')
+                with open(p, 'w', encoding='utf-8') as f:
+                    f.write(code)
+                out = subprocess.check_output(['node', '-e', js_runner, check_js, p], text=True, encoding='utf-8')
+                assert '"errors":[]' in out, f'Tools/check.js 误报正向样本 {name}: {out}'
         return f'Tools/check.js 反向自检通过：成功拦截全部 {len(caught)} 类红线样本 ({", ".join(caught)})'
 
     check('审计回归-28：Tools/check.js 红线拦截反向自检（防门禁失效）', test_28_static_checker_negative_selftest)

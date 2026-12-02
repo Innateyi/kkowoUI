@@ -70,6 +70,7 @@ local function InstallEUISetCVarHook()
         end
         return false
     end
+    -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
     EUI.SetCVar = wrappedEUISetCVar
 end
 
@@ -77,6 +78,7 @@ local function RestoreEUISetCVarHook()
     local EUI = _G.EllesmereUI
     if not origEUISetCVar then return end
     if type(EUI) == "table" and EUI.SetCVar == wrappedEUISetCVar then
+        -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
         EUI.SetCVar = origEUISetCVar
         origEUISetCVar = nil
         wrappedEUISetCVar = nil

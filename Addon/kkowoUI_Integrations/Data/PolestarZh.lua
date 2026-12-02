@@ -571,6 +571,7 @@ local function HookNames(P)
     if C and type(C.GetMapName) == "function" and not C._kkowoZhMap then
         C._kkowoZhMap = true
         local origMap = C.GetMapName
+        -- kk-allow-override: 包装 Polestar 自身的地图名 API 做中文回退（非暴雪代码）
         C.GetMapName = function(id, ...)
             local ok, v, r2, r3 = pcall(origMap, id, ...)
             if ok and ValidStr(v) then return v, r2, r3 end

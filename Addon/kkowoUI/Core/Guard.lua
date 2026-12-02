@@ -716,6 +716,7 @@ function F.InstallBigWigsMissingPopupGuard()
     bwMissingGuardHooked = true
     if type(_G.RaidNotice_AddMessage) == "function" then
         local origRaidNotice = _G.RaidNotice_AddMessage
+        -- kk-allow-override: 可选功能（默认关闭）屏蔽 LittleWigs 缺失横幅；待改为后置钩子（审计 P2-4）
         _G.RaidNotice_AddMessage = function(noticeFrame, textString, ...)
             if mod._active and mod:GetDB().muteBigWigsMissingPopup == true and IsBigWigsMissingBannerText(textString) then
                 return
@@ -726,6 +727,7 @@ function F.InstallBigWigsMissingPopupGuard()
     local uef = _G.UIErrorsFrame
     if uef and type(uef.AddMessage) == "function" then
         local origErrAdd = uef.AddMessage
+        -- kk-allow-override: 同上，可选功能默认关闭；待改为后置钩子（审计 P2-4）
         uef.AddMessage = function(self, msg, ...)
             if mod._active and mod:GetDB().muteBigWigsMissingPopup == true and IsBigWigsMissingBannerText(msg) then
                 return

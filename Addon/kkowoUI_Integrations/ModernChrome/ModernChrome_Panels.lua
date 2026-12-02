@@ -2728,6 +2728,7 @@ HookEUICastNames = function()
         end
         return CAST_NAME_ZH[clean] or clean
     end
+    -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
     EUI.CleanCastName = wrappedCleanCastName
 end
 
@@ -2735,6 +2736,7 @@ RestoreEUICastNames = function()
     local EUI = _G.EllesmereUI
     if not origCleanCastName then return end
     if EUI and EUI.CleanCastName == wrappedCleanCastName then
+        -- kk-allow-override: 包装 EllesmereUI 自身的 Lua API（非暴雪安全代码，不产生污染），停用时还原
         EUI.CleanCastName = origCleanCastName
         origCleanCastName = nil
         wrappedCleanCastName = nil
