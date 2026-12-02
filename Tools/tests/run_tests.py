@@ -321,6 +321,54 @@ def run_all():
 
     check('Phase 2 独占 QoL 与精简频道条功能验证', t_phase2_qol)
 
+    # 8. Phase 3 ClassPack: Hunter suite (pet feed, beast tooltip, ammo, mount swap, bow/gun sounds), SoulstoneAlert, ClassEmote, WeaponProcs
+    def t_phase3_classpack():
+        F = lua.globals().kkowoUI
+        DUI = lua.globals().DaylightUI
+
+        # Beast tooltip via me.AddTooltipLines("unit")
+        beast = F.Modules.Get('hunterBeastTooltip')
+        assert beast is not None
+        sk = beast.LookupBeastSkills(beast, 113)
+        assert sk is not None and len(list(sk.values())) >= 1, '野兽可学技能查表失败'
+        assert len(list(DUI._Mock.TooltipLines.unit.values())) >= 2, '野兽技能未接入 me.AddTooltipLines("unit")'
+
+        # SpellSounds bow/gun auto-detect & test playback
+        ssnd = F.Modules.Get('spellSounds')
+        assert ssnd is not None and ssnd.TestSound(ssnd, 'aimed', 'bow') is True
+        assert ssnd.TestSound(ssnd, 'aimed', 'gun') is True
+        ssnd.StopAll(ssnd)
+
+        # SoulstoneAlert preview + TTS + Mover
+        ssa = F.Modules.Get('soulstoneAlert')
+        assert ssa is not None and DUI._Mock.Movers['plugin.kkowoUI.SoulstoneAlert'] is not None
+        ssa.ShowPreview(ssa, 'expiring')
+        assert lua.globals().kkowoUI_SoulstoneAlert.IsShown(lua.globals().kkowoUI_SoulstoneAlert), '灵魂石预览卡未显示'
+        ssa.TestVoice(ssa)
+        ssa.DismissPreview(ssa)
+
+        # ClassEmote 9-class presets + placeholder formatting + slash
+        ce = F.Modules.Get('classEmote')
+        assert ce is not None
+        presets = ce.GetPresets(ce)
+        for cls in ('HUNTER', 'PALADIN', 'WARRIOR', 'WARLOCK', 'PRIEST'):
+            assert presets[cls] is not None, f'缺少 {cls} 喊话预设'
+        formatted = ce.FormatTemplate(ce, '蓝{mana}拉{target}用{spell}', lua.table_from({'mana': 42, 'target': '小明', 'spell': '复活术'}))
+        assert formatted == '蓝42%拉小明用复活术', f'占位符替换错误: {formatted}'
+        mock.RunSlash('/kk', 'emote preview')
+
+        # WeaponProcs + WeaponProcsContainer native AuraContainer
+        wp = F.Modules.Get('weaponProcs')
+        assert wp is not None
+        st = wp.GetStatus(wp)
+        assert st.entryCount >= 10, f'武器触发预设不足: {st.entryCount}'
+        assert st.containerActive is True, f'原生 AuraContainer 未激活: {st.stopLossReason}'
+        assert DUI._Mock.Movers['plugin.kkowoUI.WeaponProcs'] is not None
+        mock.RunSlash('/kk', 'wp')
+        return f'ClassPack 6 文件全通过（五职业预设完整、原生 AuraContainer 运行中、条目 {st.entryCount}）'
+
+    check('Phase 3 ClassPack 职业套件与原生武器触发容器', t_phase3_classpack)
+
     print(f'\n汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 

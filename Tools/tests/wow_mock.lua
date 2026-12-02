@@ -889,6 +889,33 @@ function CreateFrame(frameType, name, parent, template)
                 self._appBar = bar
                 self._appOpts = opts
             end
+            function btn:SetIcon(tex) self._auraIcon = tex end
+            function btn:SetDurationBar(bar, opts)
+                self._auraDurationBar = bar
+                self._auraDurationBarOpts = opts
+            end
+            function btn:SetDurationText(fs, opts)
+                self._auraDurationText = fs
+                self._auraDurationTextOpts = opts
+            end
+            function btn:SetApplicationCount(fs, opts)
+                self._auraAppCount = fs
+                self._auraAppCountOpts = opts
+            end
+            local origSetScript = btn.SetScript
+            local origHookScript = btn.HookScript
+            function btn:SetScript(ev, fn)
+                if ev == "OnShow" or ev == "OnSizeChanged" or ev == "OnUpdate" then
+                    error("Cannot attach " .. tostring(ev) .. " script to AuraContainer engine button")
+                end
+                return origSetScript(self, ev, fn)
+            end
+            function btn:HookScript(ev, fn)
+                if ev == "OnShow" or ev == "OnSizeChanged" or ev == "OnUpdate" then
+                    error("Cannot hook " .. tostring(ev) .. " script on AuraContainer engine button")
+                end
+                return origHookScript(self, ev, fn)
+            end
             self._auraSlots[skey] = { filter = filter, spec = spec, button = btn, enabled = true }
             if spec and type(spec.initializeFrame) == "function" then
                 spec.initializeFrame(btn)
@@ -2100,10 +2127,21 @@ do
             return h
         end,
         Off = function(h)
-            if type(h) == "table" and h.ev and _duiEvents[h.ev] then
+            if type(h) ~= "table" then return end
+            if h.ev and _duiEvents[h.ev] then
                 for i = #_duiEvents[h.ev], 1, -1 do
                     if _duiEvents[h.ev][i] == h then table.remove(_duiEvents[h.ev], i) end
                 end
+            elseif h.kind and _duiPaints[h.kind] then
+                for i = #_duiPaints[h.kind], 1, -1 do
+                    if _duiPaints[h.kind][i] == h then table.remove(_duiPaints[h.kind], i) end
+                end
+            elseif h.kind and _duiTooltipLines[h.kind] then
+                for i = #_duiTooltipLines[h.kind], 1, -1 do
+                    if _duiTooltipLines[h.kind][i] == h then table.remove(_duiTooltipLines[h.kind], i) end
+                end
+            elseif h.key and _duiOverrides[h.key] then
+                _duiOverrides[h.key] = nil
             end
         end,
         GetSetting = function() return nil end,
@@ -2122,7 +2160,7 @@ do
         For = function(pluginName)
             local pfx = tostring(pluginName or "Plugin")
             return {
-                On = function(ev, fn) return API.On(ev, fn, pfx) end,
+                On = function(ev, fn) return DaylightUI.API.On(ev, fn, pfx) end,
                 RegisterMover = function(frame, key, label, default, opts)
                     if not frame or not key then return false end
                     local full = "plugin." .. pfx .. "." .. key

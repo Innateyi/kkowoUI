@@ -185,6 +185,94 @@ def run_all():
 
     check('回归-05：Phase 2 安全按钮、宏升满级与任务多选奖励保护', test_05_phase2_regressions)
 
+    # 6. Phase 3 regression: Hunter PetFeed secure menu (useOnKeyDown=false + combat lock), WeaponProcs no double-display & stop-loss
+    def test_06_phase3_regressions():
+        lua, mock, _ = boot_all()
+        # Switch player class to HUNTER and enable hunterPetFeed
+        ok = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            -- 1) Hunter PetFeed secure button verification
+            _G.UnitClass = function() return "猎人", "HUNTER", 3 end
+            _G.UnitExists = function(u) return u == "pet" or u == "player" or u == "target" end
+            _G.C_PetInfo = {
+                GetPetHappiness = function() return 2, 100, 1 end,
+                GetPetFoodTypes = function() return "肉类", "鱼类" end,
+                CanPetEatItem = function(id) return id == 117 or id == 4599 end,
+            }
+            _G.C_Container = _G.C_Container or {}
+            _G.C_Container.GetContainerNumSlots = function(bag) return bag == 0 and 2 or 0 end
+            _G.C_Container.GetContainerItemInfo = function(bag, slot)
+                if bag == 0 and slot == 1 then return { itemID = 117, stackCount = 12, quality = 1, iconFileID = 133974 } end
+                if bag == 0 and slot == 2 then return { itemID = 4599, stackCount = 5, quality = 1, iconFileID = 133975 } end
+            end
+            local feed = F.Modules.Get("hunterPetFeed")
+            feed:Disable()
+            feed:Enable()
+            assert(feed:ToggleMenu() == true, "OOC ToggleMenu should open")
+            local menu = feed:GetMenu()
+            assert(menu ~= nil and menu:IsShown(), "PetFeed menu should be shown")
+            local btns = feed:GetButtons()
+            assert(#btns >= 2, "Should create 2 secure food buttons, got " .. tostring(#btns))
+            for i = 1, 2 do
+                assert(btns[i]:GetAttribute("useOnKeyDown") == false, "PetFeed button missing useOnKeyDown=false")
+                assert(btns[i]:GetAttribute("type") == "spell", "PetFeed button type mismatch")
+                assert(btns[i]:GetAttribute("spell") == 6991, "PetFeed spell must be 6991")
+            end
+            -- Close then enter combat: combat must refuse opening without taint
+            feed:ToggleMenu()
+            assert(not menu:IsShown(), "Menu should close")
+            return true
+        end)()''')
+        assert ok is True
+        mock.SetInCombat(True)
+        mock.ClearProtectedViolations()
+        opened_in_combat = lua.eval('kkowoUI.Modules.Get("hunterPetFeed"):ToggleMenu()')
+        assert opened_in_combat is False, '战斗中不应打开安全喂食菜单'
+        assert not list(mock.GetProtectedViolations().values()), '猎人喂食菜单战斗守卫触发受保护调用'
+        mock.SetInCombat(False)
+
+        # 2) WeaponProcs: mutual exclusion (container active => ShowProcAlert MUST NOT fire -> zero double-display)
+        ok2 = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            local wp = F.Modules.Get("weaponProcs")
+            local WPC = F.ClassPack.WeaponProcsContainer
+            -- Simulate readable Crusader buff (spellId 20007) OOC while AuraContainer is active
+            _G.C_UnitAuras = _G.C_UnitAuras or {}
+            _G.C_UnitAuras.GetAuraDataByIndex = function(unit, idx, filter)
+                if unit == "player" and filter == "HELPFUL" and idx == 1 then
+                    return { spellId = 20007, name = "神圣力量", duration = 15, expirationTime = GetTime() + 12, applications = 1 }
+                end
+                return nil
+            end
+            wp:GetDB().useDaylightFlareOOC = true
+            wp:ScanNow()
+            assert(WPC.IsActive() == true, "WPC must be active")
+            assert(WPC.HasEntry("crusader") == true, "WPC must own crusader")
+            -- Must NOT double-display via DaylightUI ShowProcAlert while WPC owns it!
+            assert(next(DUI._Mock.ActiveProcs) == nil, "Double-display violation: ActiveProcs should be empty when WPC active")
+
+            -- Now simulate client without AuraContainer -> clean stop-loss + OOC fallback to ShowProcAlert
+            local origCF = _G.CreateFrame
+            _G.CreateFrame = function(ft, ...)
+                if ft == "AuraContainer" then error("unsupported frame type") end
+                return origCF(ft, ...)
+            end
+            WPC.ResetForTest()
+            wp:RebuildContainer()
+            _G.CreateFrame = origCF
+            local st = wp:GetStatus()
+            assert(st.supported == false and st.stopLossReason ~= nil, "Stop-loss must trigger cleanly")
+            wp:ScanNow()
+            assert(DUI._Mock.ActiveProcs["kkowoUI:wp_crusader"] ~= nil, "Fallback OOC ShowProcAlert should activate when WPC unsupported")
+            return true
+        end)()''')
+        assert ok2 is True
+        return '猎人安全喂食(6991+useOnKeyDown=false+进战拦护)、WeaponProcs 严禁双显与止损回退全通过'
+
+    check('回归-06：Phase 3 猎人安全喂食与 WeaponProcs 互斥止损回归', test_06_phase3_regressions)
+
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 

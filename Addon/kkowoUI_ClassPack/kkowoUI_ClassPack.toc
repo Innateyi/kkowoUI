@@ -9,3 +9,9 @@
 ## Group: kkowoUI_ClassPack
 
 Init.lua
+MountAndHunter.lua
+SpellSounds.lua
+SoulstoneAlert.lua
+ClassEmote.lua
+WeaponProcsContainer.lua
+WeaponProcs.lua

@@ -519,6 +519,9 @@ local function PrintHelp()
     _G.print("  /kk friendly [模式]  — 切换主城友方玩家名字隐藏策略")
     _G.print("  /kk perf             — 切换团本强力稳帧预设")
     _G.print("  /kk navprobe         — 运行鼠标点地插旗探针诊断")
+    _G.print("  /kk emote [分类|edit|preview] — 职业表情喊话与文案编辑")
+    _G.print("  /kk ss [preview|voice] — 术士灵魂石预览与语音试听")
+    _G.print("  /kk wp               — 查看武器触发容器与止损状态")
     _G.print("  /kk selftest         — 运行快速自检")
     _G.print("  /kk clickcheck       — 检查鼠标下方框体栈")
     _G.print("  /kk loginlog         — 回看本次登录被静音的第三方横幅")
@@ -575,6 +578,38 @@ local function HandleSlash(msg)
         if gp and type(gp.HandleSlash) == "function" then gp:HandleSlash(rest) end
     elseif cmd == "trainerdebug" then
         if F.DumpTrainerDebug then F.DumpTrainerDebug() end
+    elseif cmd == "emote" then
+        local ce = Modules.Get("classEmote")
+        if ce and type(ce.TriggerCommand) == "function" then
+            ce:TriggerCommand(rest)
+        else
+            F.Print("职业表情喊话模块未启用。")
+        end
+    elseif cmd == "ss" or cmd == "soulstone" then
+        local ss = Modules.Get("soulstoneAlert")
+        if ss then
+            local sub = (rest or ""):lower()
+            if sub == "voice" then
+                if ss.TestVoice then ss:TestVoice() end
+            elseif sub == "clear" or sub == "off" then
+                if ss.DismissPreview then ss:DismissPreview() end
+            else
+                if ss.ShowPreview then ss:ShowPreview(sub ~= "" and sub or "expiring") end
+            end
+        else
+            F.Print("灵魂石提醒模块未启用。")
+        end
+    elseif cmd == "wp" or cmd == "procs" then
+        local wp = Modules.Get("weaponProcs")
+        if wp and type(wp.GetStatus) == "function" then
+            local st = wp:GetStatus()
+            F.Print(string_format("武器触发：条目 %d · 原生容器 %s%s",
+                st.entryCount or 0,
+                st.containerActive and "运行中" or "未激活",
+                st.stopLossReason and ("（" .. tostring(st.stopLossReason) .. "）") or ""))
+        else
+            F.Print("武器触发模块未启用。")
+        end
     elseif cmd == "selftest" then
         F.RunSelfTest()
     elseif cmd == "clickcheck" then
