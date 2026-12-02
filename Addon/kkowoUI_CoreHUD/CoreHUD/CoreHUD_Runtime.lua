@@ -2400,7 +2400,7 @@ function mod:BuildOptions(W, parent, y, enableSlot, blank)
     _, h = W:DualRow(parent, y, {
         type = "toggle",
         text = "目标施法条",
-        tooltip = "在顶部目标条正下方显示目标读条：可打断为暖金色，不可打断为灰色并带锁盾，被打断时闪红。",
+        tooltip = "目标条下方显示读条：可打断金色，不可打断灰色带锁，被打断闪红。",
         disabled = function() return db.enableTopTarget == false end,
         getValue = function() return db.showTargetCastbar ~= false end,
         setValue = function(v)
