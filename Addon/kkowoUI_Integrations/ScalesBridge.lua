@@ -1,7 +1,8 @@
 ----------------------------------------------------------------------
 --  kkowoUI_Integrations — ScalesBridge.lua
---  Scales-kkowo 装备评分 × DaylightUI 背包/银行桥接：
+--  Scales-kkowo 装备评分 × DaylightUI 背包/银行桥接（接入 PR-5 _G.ScalesAPI）：
 --    • 通过 F.me.Paint("bagslot", ...) 在 DaylightUI 背包与银行格上绘制升级/降级/副天赋箭标
+--    • 直接调用 _G.ScalesAPI.ArrowFor(link) 并安全挂接 _G.ScalesAPI.Refresh 同步重绘
 --    • 贴图挂在 API.Attach(slot) 图层且状态保存在弱表，绝不污染受保护物品按钮
 --    • 通过 F.me.RegisterSkin("Scales-kkowo", ...) 统一 ScalesFrame / ScalesOptionsFrame 风格
 ----------------------------------------------------------------------
@@ -9,7 +10,7 @@ local _G = _G
 local F = _G.kkowoUI
 if not F then return end
 
-local pcall, setmetatable, type = pcall, setmetatable, type
+local pairs, pcall, setmetatable, type = pairs, pcall, setmetatable, type
 
 local mod = F.RegisterModule("scalesBridge", {
     title = "Scales 背包箭标桥接",
@@ -23,15 +24,27 @@ local mod = F.RegisterModule("scalesBridge", {
     },
 })
 
-local ARROW_UP    = "Interface\\AddOns\\Scales-kkowo\\Media\\ArrowUp.tga"
-local ARROW_DOWN  = "Interface\\AddOns\\Scales-kkowo\\Media\\ArrowDown.tga"
-local ARROW_OTHER = "Interface\\AddOns\\Scales-kkowo\\Media\\ArrowOther.tga"
 local FALLBACK_ARROW = F.MEDIA .. "Icons\\ArrowRight.tga"
 
 local arrowTexBySlot = setmetatable({}, { __mode = "k" })
+local slotInfoBySlot = setmetatable({}, { __mode = "k" })
 local paintHandle = nil
 local skinRegistered = false
+local refreshHooked = false
 local customVerdictProvider = nil
+
+local function GetArrowTexturePath(verdict)
+    local addon = F.IsAddOnLoaded("Scales-kkowo") and "Scales-kkowo" or "Scales"
+    local base = "Interface\\AddOns\\" .. addon .. "\\Media\\"
+    if verdict == "up" then
+        return base .. "ArrowUp"
+    elseif verdict == "other" then
+        return base .. "ArrowOther"
+    elseif verdict == "down" then
+        return base .. "ArrowDown"
+    end
+    return FALLBACK_ARROW
+end
 
 -- 允许外部或测试注入自定义评分函数（返回 "up" | "down" | "other" | nil）
 function mod:SetVerdictProvider(fn)
@@ -45,7 +58,7 @@ local function ResolveScalesVerdict(link)
         if ok and (v == "up" or v == "down" or v == "other") then return v end
         return nil
     end
-    -- 自动探测 Scales-kkowo / Scales 公开评分接口
+    -- 优先使用 PR-5 暴露的只读 _G.ScalesAPI.ArrowFor，兼容外部 Scales 接口
     local S = _G.ScalesAPI or _G.Scales
     if type(S) == "table" then
         local fn = S.ArrowFor or S.GetVerdict or (S.Compare and S.Compare.Verdict)
@@ -61,17 +74,10 @@ end
 
 local function ApplyArrowVisual(tex, verdict)
     if not tex then return end
-    if verdict == "up" then
-        tex:SetTexture(ARROW_UP)
-        tex:SetVertexColor(0.32, 0.94, 0.50, 1)
-        tex:Show()
-    elseif verdict == "other" then
-        tex:SetTexture(ARROW_OTHER)
-        tex:SetVertexColor(1.00, 0.82, 0.28, 1)
-        tex:Show()
-    elseif verdict == "down" then
-        tex:SetTexture(ARROW_DOWN)
-        tex:SetVertexColor(0.96, 0.34, 0.38, 1)
+    if verdict == "up" or verdict == "other" or verdict == "down" then
+        tex:SetTexture(GetArrowTexturePath(verdict))
+        -- Scales 原生箭头贴图已自带绿/金/红配色，保持原色避免二次压暗
+        tex:SetVertexColor(1, 1, 1, 1)
         tex:Show()
     else
         tex:Hide()
@@ -81,12 +87,23 @@ end
 local function PaintBagSlot(slot, _, item)
     if not slot or F.IsForbiddenFrame(slot) then return end
     local db = mod:GetDB()
+    local link = type(item) == "table" and F.PlainString(item.link, nil) or nil
+    local bag = type(item) == "table" and F.PlainNumber(item.bag, nil) or nil
+    local slotIdx = type(item) == "table" and F.PlainNumber(item.slot, nil) or nil
+    local rec = slotInfoBySlot[slot]
+    if not rec then
+        rec = {}
+        slotInfoBySlot[slot] = rec
+    end
+    rec.bag = bag
+    rec.slot = slotIdx
+    rec.link = link
+
     if not (mod._active and db.showBagArrows ~= false) then
         local old = arrowTexBySlot[slot]
         if old then old:Hide() end
         return
     end
-    local link = type(item) == "table" and F.PlainString(item.link, nil) or nil
     local verdict = link and ResolveScalesVerdict(link) or nil
     local tex = arrowTexBySlot[slot]
     if verdict and not tex then
@@ -101,6 +118,39 @@ local function PaintBagSlot(slot, _, item)
     end
     if tex then
         ApplyArrowVisual(tex, verdict)
+    end
+end
+
+local function RepaintTrackedSlots()
+    if not mod._active then return 0 end
+    local C = _G.C_Container
+    local getLink = C and C.GetContainerItemLink
+    local updated = 0
+    for slot, info in pairs(slotInfoBySlot) do
+        if slot and not F.IsForbiddenFrame(slot) and F.SafeIsShown(slot) then
+            local link = info.link
+            if type(getLink) == "function" and info.bag ~= nil and info.slot ~= nil then
+                local okL, live = pcall(getLink, info.bag, info.slot)
+                if okL then link = F.PlainString(live, nil) end
+            end
+            info.link = link
+            PaintBagSlot(slot, nil, info)
+            updated = updated + 1
+        end
+    end
+    return updated
+end
+
+local function HookScalesRefreshOnce()
+    if refreshHooked then return end
+    local S = _G.ScalesAPI
+    if type(S) == "table" and type(S.Refresh) == "function" and type(_G.hooksecurefunc) == "function" then
+        refreshHooked = true
+        pcall(_G.hooksecurefunc, S, "Refresh", function()
+            if mod._active then
+                RepaintTrackedSlots()
+            end
+        end)
     end
 end
 
@@ -132,11 +182,22 @@ function mod:PaintSlot(slot, item)
     return arrowTexBySlot[slot]
 end
 
+function mod:RefreshNow()
+    return RepaintTrackedSlots()
+end
+
 function mod:OnEnable()
     RegisterScalesSkinOnce()
+    HookScalesRefreshOnce()
     if not paintHandle and F.me and type(F.me.Paint) == "function" then
         paintHandle = F.me.Paint("bagslot", PaintBagSlot)
     end
+    self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", function()
+        RepaintTrackedSlots()
+    end)
+    self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
+        HookScalesRefreshOnce()
+    end)
 end
 
 function mod:OnDisable()

@@ -138,13 +138,13 @@ def run_all():
 
     check('5 包架构启动与 DaylightUI Plugin 注册', t_boot)
 
-    # 2. LocaleFix runtime zhCN patching & real DaylightUI zhCN cross-check (by local path, no copy)
+    # 2. LocaleFix lightweight zhCN fallback & real DaylightUI PR-1 zhCN cross-check (by local path, no copy)
     def t_localefix():
         F = lua.globals().kkowoUI
         DUI = lua.globals().DaylightUI
         stats = F.LocaleFix.GetStats()
-        assert stats.active is True and stats.appliedCount >= 80, f'LocaleFix 词条数异常: {stats.appliedCount}'
-        # 校验 4 处 show below 语义误翻已修正
+        assert stats.active is True and stats.appliedCount >= 10, f'LocaleFix 兜底词条数异常: {stats.appliedCount}'
+        # 校验 4 处 show below 语义误翻在旧版兜底模式下修正
         for k in (
             'Scrolls and elixirs show below, in minutes',
             'Sleeping bag show below, in minutes',
@@ -164,14 +164,34 @@ def run_all():
         loader_en('kkowoUI')
         assert l_en.globals().kkowoUI.LocaleFix.GetStats().active is False, '非 zhCN 下错误激活了 LocaleFix'
         assert l_en.globals().DaylightUI.L['Themes'] == 'Themes', 'enUS 下被误写覆盖'
-        # 若本地存在 DaylightUI，直接按路径校验其 zhCN.lua 未被修改且与我们的 LocaleFix 叠加后生效
+        # 按本地路径直接加载上游 DaylightUI/Locales/zhCN.lua（零复制），验证 PR-1 合入后 LocaleFix 0 重复覆盖
         zh_note = ''
         dui_zh = DAYLIGHT_DIR / 'Locales' / 'zhCN.lua'
         if dui_zh.is_file():
-            zh_note = f'（已按本地路径核验 {dui_zh.name}）'
-        return f'zhCN 运行时补齐 {stats.appliedCount} 条，enUS 严格零写入{zh_note}'
+            l_up, m_up, loader_up = create_env()
+            zh_src = dui_zh.read_text(encoding='utf-8')
+            l_up.execute(r'''
+                DaylightUI.AddLanguage = function(loc, fn)
+                    if loc == "zhCN" and type(fn) == "function" then
+                        fn(DaylightUI.L)
+                    end
+                end
+            ''')
+            res_zh = l_up.eval('function(src, name) local f, e = loadstring(src, name); return { f, e } end')(zh_src, '@DaylightUI/Locales/zhCN.lua')
+            assert res_zh[1] is not None, f'DaylightUI zhCN.lua 语法错: {res_zh[2]}'
+            res_zh[1]('DaylightUI', l_up.globals().DaylightUI)
+            loader_up('kkowoUI_Media')
+            loader_up('kkowoUI')
+            st_up = l_up.globals().kkowoUI.LocaleFix.GetStats()
+            up_L = l_up.globals().DaylightUI.L
+            assert st_up.appliedCount == 0, f'上游 zhCN.lua 已合入 PR-1，LocaleFix 不应重复覆盖（实际写入 {st_up.appliedCount}）'
+            assert st_up.skippedUpstream == st_up.totalEntries, '上游跳过计数异常'
+            assert up_L['Weapons and enchants'] == '武器与附魔', f'PR-2 词条缺失: {up_L["Weapons and enchants"]}'
+            assert up_L['Presets'] == '预设', f'PR-3 词条缺失: {up_L["Presets"]}'
+            zh_note = f'；上游 PR-1 zhCN.lua 直载核验 0 重复覆盖（跳过 {st_up.skippedUpstream}/{st_up.totalEntries}）'
+        return f'zhCN 轻量兜底 {stats.appliedCount} 条，enUS 严格零写入{zh_note}'
 
-    check('LocaleFix 运行时 zhCN 补齐与语言隔离', t_localefix)
+    check('LocaleFix 轻量兜底与上游 PR-1 zhCN 零覆盖验证', t_localefix)
 
     # 3. DB Schema v3 migration from legacy v2.0.0 SavedVariables
     def t_db_v3_migration():
@@ -357,17 +377,22 @@ def run_all():
         assert formatted == '蓝42%拉小明用复活术', f'占位符替换错误: {formatted}'
         mock.RunSlash('/kk', 'emote preview')
 
-        # WeaponProcs + WeaponProcsContainer native AuraContainer
+        # WeaponProcs: PR-2 official buffIds channel active, strictly mutually exclusive with WPC fallback
         wp = F.Modules.Get('weaponProcs')
         assert wp is not None
         st = wp.GetStatus(wp)
         assert st.entryCount >= 10, f'武器触发预设不足: {st.entryCount}'
-        assert st.containerActive is True, f'原生 AuraContainer 未激活: {st.stopLossReason}'
-        assert DUI._Mock.Movers['plugin.kkowoUI.WeaponProcs'] is not None
+        assert st.officialActive is True and st.mode == 'official', f'未接入 PR-2 官方光效通道: {st.mode}'
+        assert st.officialCount >= 8, f'官方通道注册数不足: {st.officialCount}'
+        assert st.containerActive is False, '官方通道激活时兜底容器必须严格停用，禁止双显'
+        pa = DUI._Mock.ProcAlerts['kkowoUI:wp_crusader']
+        assert pa is not None and pa.mode == 'aura' and pa.unit == 'player' and pa.buffIds[1] == 20007
+        pa_nf = DUI._Mock.ProcAlerts['kkowoUI:wp_nightfall']
+        assert pa_nf is not None and pa_nf.mode == 'aura' and pa_nf.unit == 'target' and pa_nf.filter == 'HARMFUL'
         mock.RunSlash('/kk', 'wp')
-        return f'ClassPack 6 文件全通过（五职业预设完整、原生 AuraContainer 运行中、条目 {st.entryCount}）'
+        return f'ClassPack 全通过（五职业预设完整、PR-2 官方光效通道 {st.officialCount} 项零双显、总条目 {st.entryCount}）'
 
-    check('Phase 3 ClassPack 职业套件与原生武器触发容器', t_phase3_classpack)
+    check('Phase 3 ClassPack 职业套件与 PR-2 官方武器触发通道', t_phase3_classpack)
 
     # 9. Phase 4 Integrations: PatchAndGuard, ScalesBridge, PolestarSkin, PolestarNavPlus, ThirdPartySkins, TooltipDataExt, PolestarZh/ThirdPartyZh
     def t_phase4_integrations():
@@ -413,11 +438,20 @@ def run_all():
             return on == true and ov == false
         end)()''')
         assert ok_pg is True, 'ForeverFishing 防冲突未调用 me.Override("QoL", "fishClick", false)'
-        return 'Integrations 全部模块（Skins 无 Auctionator / TooltipDataExt 3 开关+MIT / PolestarNavPlus 27 副本 / ForeverFishing Override）全通过'
 
-    check('Phase 4 Integrations 生态联动与 TooltipDataExt', t_phase4_integrations)
+        # 5) CooldownPresets (PR-3): 9 class presets registered via me.AddCooldownPreset
+        cdp = F.Modules.Get('cdPresets')
+        assert cdp is not None and cdp._active is True, 'cdPresets 模块未激活'
+        assert cdp.GetRegisteredCount(cdp) == 9, f'应注册 9 个职业 CDM 预设，实际 {cdp.GetRegisteredCount(cdp)}'
+        for cls in ('HUNTER', 'WARRIOR', 'ROGUE', 'MAGE', 'PRIEST', 'PALADIN', 'SHAMAN', 'WARLOCK', 'DRUID'):
+            pk = f'kkowoUI:cdm_{cls.lower()}'
+            pr = DUI._Mock.CooldownPresets[pk]
+            assert pr is not None and pr['class'] == cls and pr.data.shape == 'bar' and pr.data.onReady == 'hide', f'缺少职业 CDM 预设: {cls}'
+        return 'Integrations 全通过（Skins 无 Auctionator / TooltipDataExt 3 开关+MIT / PolestarNavPlus 27 副本 / ForeverFishing Override / PR-3 9 职业 CDM 预设）'
 
-    # 10. Phase 5 Slim CombatFX: HealthTrail, CastFinishFX, LowHealthVignette, GlowStyles, ExecutePulse
+    check('Phase 4 Integrations 生态联动、TooltipDataExt 与 PR-3 CDM 预设', t_phase4_integrations)
+
+    # 10. Phase 5 Slim CombatFX + PR-4 unlocked features: HealthTrail, CastFinishFX (+InterruptShake), CastManaPredict, LowHealthVignette, GlowStyles, ExecutePulse
     def t_phase5_combatfx():
         F = lua.globals().kkowoUI
         DUI = lua.globals().DaylightUI
@@ -431,14 +465,26 @@ def run_all():
         ep = F.Modules.Get('fxExecutePulse')
         assert ep is not None and ep.IsEnabled(ep) is False and ep._active is False, 'ExecutePulse 必须默认关闭'
 
-        # 3) CastFinishFX plays on player UNIT_SPELLCAST_SUCCEEDED
+        # 3) CastFinishFX plays on player UNIT_SPELLCAST_SUCCEEDED & PR-4 CastInterrupted shake
         cfx = F.Modules.Get('fxCastFinish')
         assert cfx is not None and cfx._active is True
         mock.FireEvent('UNIT_SPELLCAST_SUCCEEDED', 'player', 'cast-1', 116)
         pfx = cfx.GetPlayerFX(cfx)
         assert pfx is not None and pfx.playCount >= 1, 'CastFinishFX 未响应玩家施法完成事件'
+        DUI._Mock.FireCastInterrupted('player')
+        assert pfx.interruptCount >= 1 and pfx.shakeFrame.IsShown(pfx.shakeFrame), 'PR-4 CastInterrupted 未触发打断抖动'
 
-        # 4) LowHealthVignette activates below threshold and hides above
+        # 4) CastManaPredict reacts to PR-4 castbar info.manaCost & clears on cast stop / interrupt
+        cmp_mod = F.Modules.Get('fxCastManaPredict')
+        assert cmp_mod is not None and cmp_mod._active is True
+        DUI._Mock.FireCastBarPaint('player', lua.table_from({'unit': 'player', 'spellID': 116, 'manaCost': 450}))
+        st_mp = cmp_mod.GetState(cmp_mod)
+        assert st_mp.shown is True and st_mp.activeManaCost == 450, 'PR-4 法力消耗预测呼吸未点亮'
+        DUI._Mock.FireCastInterrupted('player')
+        st_mp2 = cmp_mod.GetState(cmp_mod)
+        assert st_mp2.shown is False and st_mp2.activeManaCost is None, 'CastInterrupted 后法力预测未收起'
+
+        # 5) LowHealthVignette activates below threshold and hides above
         ok_lh = lua.eval(r'''(function()
             local F = _G.kkowoUI
             local lh = F.Modules.Get("fxLowHealthVignette")
@@ -453,13 +499,13 @@ def run_all():
         end)()''')
         assert ok_lh is True, 'LowHealthVignette 低血量显隐逻辑异常'
 
-        # 5) HealthTrail layers attached on player/target/focus
+        # 6) HealthTrail layers attached on player/target/focus
         ht = F.Modules.Get('fxHealthTrail')
         assert ht is not None and ht.GetLayerForUnit(ht, 'player') is not None
         assert ht.GetLayerForUnit(ht, 'target') is not None
-        return 'CombatFX 5 模块全绿（kkowo_breath 已注册 / ExecutePulse 默认关 / CastFinishFX / LowHealthVignette / HealthTrail）'
+        return 'CombatFX 6 模块全绿（kkowo_breath / ExecutePulse 默认关 / CastFinishFX+打断抖动 / PR-4 法力预测呼吸 / LowHealthVignette / HealthTrail）'
 
-    check('Phase 5 精简版 CombatFX 战斗动效套件', t_phase5_combatfx)
+    check('Phase 5 战斗动效套件与 PR-4 施法法力预测/打断抖动', t_phase5_combatfx)
 
     print(f'\n汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1

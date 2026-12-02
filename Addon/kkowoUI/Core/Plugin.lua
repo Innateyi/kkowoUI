@@ -473,7 +473,7 @@ function F.RunSelfTest()
 
     chk("DaylightUI.API v1", API ~= nil and API.major == 1, API and API.major)
     chk("Plugin Handle", me ~= nil, "API.For")
-    chk("LocaleFix", F.LocaleFix ~= nil and F.LocaleFix.GetStats().totalEntries >= 80, "entries")
+    chk("LocaleFix", F.LocaleFix ~= nil and F.LocaleFix.GetStats().totalEntries >= 10, "entries")
     chk("DB Schema v3", F.db ~= nil and F.db.version == 3, F.db and F.db.version)
     chk("CLEU Blocked", not Modules.IsEventAllowed("COMBAT_LOG_EVENT_UNFILTERED"), "blocked")
     chk("Secret Guard", F.IsSecret(nil) == false and F.IsForbiddenFrame(nil) == true, "guard")
@@ -503,9 +503,9 @@ local function PrintStatus()
     for _, m in ipairs(mods) do
         if m._active then active = active + 1 end
     end
-    local lf = F.LocaleFix and F.LocaleFix.GetStats() or { appliedCount = 0, totalEntries = 0 }
-    F.Print(string_format("v%s (DaylightUI Plugin) · 模块 %d/%d 激活 · zhCN 运行时词条 %d/%d · API v%s.%s",
-        F.VERSION, active, #mods, lf.appliedCount, lf.totalEntries,
+    local lf = F.LocaleFix and F.LocaleFix.GetStats() or { appliedCount = 0, skippedUpstream = 0, totalEntries = 0 }
+    F.Print(string_format("v%s (DaylightUI Plugin) · 模块 %d/%d 激活 · zhCN 兜底 %d（上游已含 %d/%d）· API v%s.%s",
+        F.VERSION, active, #mods, lf.appliedCount, lf.skippedUpstream or 0, lf.totalEntries,
         tostring(API and API.major or "?"), tostring(API and API.minor or "?")))
 end
 
@@ -603,9 +603,11 @@ local function HandleSlash(msg)
         local wp = Modules.Get("weaponProcs")
         if wp and type(wp.GetStatus) == "function" then
             local st = wp:GetStatus()
-            F.Print(string_format("武器触发：条目 %d · 原生容器 %s%s",
+            local modeText = st.officialActive and ("DaylightUI 官方光效通道（" .. tostring(st.officialCount or 0) .. " 项）")
+                or (st.containerActive and "原生容器兜底运行中" or "未激活")
+            F.Print(string_format("武器触发：条目 %d · %s%s",
                 st.entryCount or 0,
-                st.containerActive and "运行中" or "未激活",
+                modeText,
                 st.stopLossReason and ("（" .. tostring(st.stopLossReason) .. "）") or ""))
         else
             F.Print("武器触发模块未启用。")

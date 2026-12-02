@@ -1,10 +1,12 @@
 ----------------------------------------------------------------------
 --  kkowoUI_ClassPack — WeaponProcs.lua
---  武器与饰品触发监控（DaylightUI 协作版）：
+--  武器与饰品触发监控（DaylightUI PR-2 官方战斗通道版）：
 --    • 临时武器附魔（毒药/油/磨刀石）已交由 DaylightUI_Buffs 接管，本模块不再绘附魔条
---    • 战斗内由原创 WeaponProcsContainer（原生 AuraContainer）零 taint 驱动
---    • 脱战/光环可读时，仅当原生容器未接管该条目时才通过 me.AddProcAlert/ShowProcAlert
---      驱动 DaylightUI 光效，两者严格互斥，绝不双显
+--    • 优先接入 DaylightUI PR-2 公开 API：me.AddProcAlert(..., { buffIds, unit, filter })
+--      由 DaylightUI_Procs/Game.lua 安全注册进受信任的客户端 AuraContainer 槽位，
+--      战斗内 0 taint 自动亮灯并复用 DaylightUI 12 套光效与统一车道
+--    • 与兜底 WeaponProcsContainer / 脱战手动光效严格互斥，绝不双显；
+--      若玩家在 DaylightUI_Procs 中已手动启用同名内置 GEAR 触发，也自动避让防双显
 --    • 严禁注册 COMBAT_LOG_EVENT_UNFILTERED；保留 2D 学派色飘字与脱战 C_DamageMeter
 --      直伤附魔（灼热武器/生命偷取等）本场战报汇总
 ----------------------------------------------------------------------
@@ -24,7 +26,7 @@ local WPC = F.ClassPack and F.ClassPack.WeaponProcsContainer
 
 local mod = F.RegisterModule("weaponProcs", {
     title = "武器触发监控",
-    desc = "监控十字军、恶魔之击、夜幕、风剑等武器与饰品触发，并汇总灼热武器脱战伤害。",
+    desc = "监控十字军、恶魔之击、夜幕、风剑等武器与饰品触发，优先复用 DaylightUI 官方光效通道，并汇总灼热武器脱战伤害。",
     group = "class",
     order = 12,
     defaults = {
@@ -35,7 +37,8 @@ local mod = F.RegisterModule("weaponProcs", {
         showIcon = true,
         showName = true,
         growUp = true,
-        useDaylightFlareOOC = false,  -- 仅在原生容器不可用或手动切光效模式时启用，永不与容器条双显
+        useOfficialProcs = true,      -- 优先走 DaylightUI PR-2 buffIds 官方光效通道
+        useDaylightFlareOOC = false,  -- 仅在旧版 DUI 兜底且原生容器不可用时用于脱战手动光效
         procTextEnabled = true,
         fieryCombatSummary = true,
         presetOn = {},
@@ -51,38 +54,53 @@ local INSTANT_DAMAGE_PROCS = {
     [13899] = { label = "冰寒",     school = "Frost",  color = { 0.42, 0.86, 1.00 } },
 }
 
+-- DaylightUI PR-2 已内置同键 GEAR 触发清单（默认关闭，若玩家手动启用则自动避让防双显）
+local DUI_BUILTIN_GEAR_KEYS = {
+    crusader = true,
+    felstriker = true,
+    empyrean = true,
+    untamed = true,
+    bonereaver = true,
+    eskhandar = true,
+}
+
 -- 武器/饰品触发与关键目标减益库（DUI_Procs 已覆盖职业核心触发，此处聚焦装备触发与目标减益）
 local PRESETS = {
     { key = "crusader",      cat = "weapon", ids = { 20007 }, fallback = "神圣力量",       aliases = { "神圣力量", "Holy Strength" },          source = "附魔：十字军",              learnByName = true, color = { 0.98, 0.80, 0.34 }, design = "sun",     anim = "flash" },
     { key = "sulthraze",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 11658 }, fallback = "苏萨斯", aliases = { "苏萨斯", "鞭笞者苏萨斯", "Sul'thraze" }, source = "武器：鞭笞者苏萨斯（目标减益）", learnByName = true, color = { 0.76, 0.44, 0.98 }, design = "shards", anim = "pulse" },
     { key = "felstriker",    cat = "weapon", ids = { 16551 }, fallback = "恶魔之击",       aliases = { "恶魔之击", "Felstriker" }, item = 12590, learnByName = true, color = { 0.62, 0.92, 0.36 }, design = "talons",  anim = "impact" },
     { key = "nightfall",     cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 23605 }, fallback = "法术易伤", aliases = { "法术易伤", "夜幕", "Spell Vulnerability" }, source = "武器：夜幕（目标减益）", learnByName = true, color = { 0.68, 0.46, 0.98 }, design = "sigil", anim = "pulse" },
-    { key = "thunderfury",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 21992 }, fallback = "逐风者之怒", aliases = { "逐风者之怒", "雷霆之怒", "Thunderfury" }, source = "武器：雷霆之怒（目标减益）", learnByName = true, color = { 0.36, 0.84, 0.98 }, design = "bolt", anim = "strike" },
+    { key = "thunderfury",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 21992 }, fallback = "逐风者之怒", aliases = { "逐风者之怒", "雷霆之怒", "Thunderfury" }, source = "武器：雷霆之怒（目标减益）", learnByName = true, color = { 0.36, 0.84, 0.98 }, design = "bolt", anim = "impact" },
     { key = "annihilator",   cat = "weapon", unit = "target", filter = "HARMFUL", ids = { 16928 }, fallback = "护甲削弱", aliases = { "护甲削弱", "歼灭者", "Armor Shatter" }, source = "武器：歼灭者（目标减益）", learnByName = true, color = { 0.92, 0.68, 0.38 }, design = "wave", anim = "impact" },
     { key = "empyrean",      cat = "weapon", ids = { 21165 }, fallback = "苍穹急速",       item = 17112,                                         color = { 0.98, 0.56, 0.30 }, design = "wings",   anim = "flash" },
     { key = "untamed",       cat = "weapon", ids = { 23719 }, fallback = "狂野之怒",       item = 19334,                                         learnByName = true, color = { 0.94, 0.38, 0.42 }, design = "flames", anim = "pulse" },
     { key = "bonereaver",    cat = "weapon", ids = { 21153 }, fallback = "削骨之刃",       item = 17076,                                         learnByName = true, color = { 0.78, 0.84, 0.94 }, design = "shards", anim = "pulse" },
-    { key = "eskhandar",     cat = "weapon", ids = { 22640 }, fallback = "艾斯卡达尔之怒", item = 18203,                                         learnByName = true, color = { 0.86, 0.52, 0.98 }, design = "talons", anim = "strike" },
+    { key = "eskhandar",     cat = "weapon", ids = { 22640 }, fallback = "艾斯卡达尔之怒", item = 18203,                                         learnByName = true, color = { 0.86, 0.52, 0.98 }, design = "talons", anim = "impact" },
     { key = "fiery_weapon",  cat = "weapon", instantProc = true, ids = { 13897 }, fallback = "灼热武器", aliases = { "灼热武器", "Fiery Weapon" }, source = "附魔：灼热武器（脱战战报）", learnByName = true, color = { 1.00, 0.42, 0.16 } },
     { key = "lifestealing",  cat = "weapon", instantProc = true, ids = { 20004 }, fallback = "生命偷取", aliases = { "生命偷取", "Lifestealing" }, source = "附魔：生命偷取（脱战战报）", learnByName = true, color = { 0.78, 0.44, 1.00 } },
     -- 关键团队减益（5 职业常用：术士诅咒 + 战士破甲）
-    { key = "curse_elements",cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 1490, 11721, 11722 }, fallback = "元素诅咒", classes = { WARLOCK = true }, learnByName = true, color = { 0.74, 0.44, 1.00 } },
-    { key = "curse_shadow",  cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 17862, 17937 }, fallback = "暗影诅咒", classes = { WARLOCK = true }, learnByName = true, color = { 0.62, 0.36, 0.96 } },
-    { key = "curse_reckless",cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 704, 7658, 7659, 11717 }, fallback = "鲁莽诅咒", classes = { WARLOCK = true }, learnByName = true, color = { 0.94, 0.44, 0.36 } },
-    { key = "sunderarmor",   cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 7386, 7405, 8380, 11596, 11597 }, fallback = "破甲攻击", classes = { WARRIOR = true }, learnByName = true, color = { 0.92, 0.68, 0.34 } },
+    { key = "curse_elements",cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 1490, 11721, 11722 }, fallback = "元素诅咒", classes = { WARLOCK = true }, learnByName = true, color = { 0.74, 0.44, 1.00 }, design = "sigil", anim = "pulse" },
+    { key = "curse_shadow",  cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 17862, 17937 }, fallback = "暗影诅咒", classes = { WARLOCK = true }, learnByName = true, color = { 0.62, 0.36, 0.96 }, design = "sigil", anim = "pulse" },
+    { key = "curse_reckless",cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 704, 7658, 7659, 11717 }, fallback = "鲁莽诅咒", classes = { WARLOCK = true }, learnByName = true, color = { 0.94, 0.44, 0.36 }, design = "flames", anim = "pulse" },
+    { key = "sunderarmor",   cat = "debuff", unit = "target", filter = "HARMFUL", ids = { 7386, 7405, 8380, 11596, 11597 }, fallback = "破甲攻击", classes = { WARRIOR = true }, learnByName = true, color = { 0.92, 0.68, 0.34 }, design = "wave", anim = "impact" },
 }
 
 local entries = {}
 local entryByKey = {}
 local idIndex = {}
 local nameIndex = {}
-local registeredProcs = {}
-local shownDaylightProcs = {}
+local officialMode = false
+local officialProcs = {}       -- entry.key -> procKey（由 DaylightUI PR-2 AuraContainer 接管）
+local registeredLegacyProcs = {}
+local shownDaylightProcs = {}  -- 仅旧版兜底手动光效使用，与 officialProcs 严格隔离
 local activeAuraSnapshot = {}
+local scanSeenKeys = {}
+local scanSeenFlareKeys = {}
 local lastProcFloatAt = {}
 local lastCombatSummaryAt = 0
 local floatPool = { next = 0 }
 local unlockHandle = nil
+local settingHandle = nil
 
 local function SpellName(id)
     local CS = _G.C_Spell
@@ -125,6 +143,32 @@ local function IsTargetHostileAliveSafe()
         if okF and not F.IsSecret(isFriend) and isFriend == true then return false end
     end
     return true
+end
+
+-- 通过公开 API 探测 DaylightUI 是否支持 PR-2 buffIds 官方通道（绝不触碰内部 ns）
+local function SupportsOfficialProcBuffs()
+    local db = mod:GetDB()
+    if db.useOfficialProcs == false then return false end
+    if not (F.me and type(F.me.AddProcAlert) == "function") then return false end
+    local api = F.API()
+    if api and type(api.IsModuleEnabled) == "function" then
+        local okE, en = pcall(api.IsModuleEnabled, "Procs")
+        if okE and en == false then return false end
+    end
+    -- PR-2..4 配套能力检查：AddCooldownPreset 与扩展 AddProcAlert 同批提供
+    return type(F.me.AddCooldownPreset) == "function"
+end
+
+-- 若玩家在 DaylightUI_Procs 自身选项里已手动启用同名内置 GEAR 触发，则本模块主动让位防双显
+local function IsBuiltinGearEnabledInDUI(key)
+    if not DUI_BUILTIN_GEAR_KEYS[key] then return false end
+    local api = F.API()
+    if not (api and type(api.GetSetting) == "function") then return false end
+    local ok, alerts = pcall(api.GetSetting, "Procs", "alerts")
+    if ok and type(alerts) == "table" and type(alerts[key]) == "table" and alerts[key].enabled == true then
+        return true
+    end
+    return false
 end
 
 ----------------------------------------------------------------------
@@ -221,9 +265,9 @@ local function ReportPostCombatInstantProcs()
 end
 
 ----------------------------------------------------------------------
---  条目构建 & DaylightUI ProcAlert 互斥桥接
+--  官方 PR-2 buffIds 通道管理 & 旧版兜底互斥桥接
 ----------------------------------------------------------------------
-local function HideAllDaylightFlares()
+local function HideAllLegacyFlares()
     if not (F.me and type(F.me.HideProcAlert) == "function") then return end
     for procKey in pairs(shownDaylightProcs) do
         pcall(F.me.HideProcAlert, procKey)
@@ -231,18 +275,120 @@ local function HideAllDaylightFlares()
     end
 end
 
-local function EnsureDaylightProcRegistered(e)
+local function DisableAllOfficialProcs()
+    if F.me and type(F.me.HideProcAlert) == "function" then
+        for _, pKey in pairs(officialProcs) do
+            pcall(F.me.HideProcAlert, pKey)
+        end
+    end
+    for k in pairs(officialProcs) do
+        officialProcs[k] = nil
+    end
+    officialMode = false
+end
+
+local function RegisterOfficialEntry(e, targetAllowed)
+    if not (e and not e.instantProc and e.idList and e.idList[1]) then return false end
+    if not (F.me and type(F.me.AddProcAlert) == "function") then return false end
     local pKey = "wp_" .. e.key
-    if registeredProcs[pKey] then return pKey end
+    local wantOn = e.enabled and not IsBuiltinGearEnabledInDUI(e.key)
+    if e.unit == "target" then
+        wantOn = wantOn and (targetAllowed == true)
+    end
+    local ok, added = pcall(F.me.AddProcAlert, pKey, {
+        name = e.label,
+        design = (e.preset and e.preset.design) or "sun",
+        anim = (e.preset and e.preset.anim) or "pulse",
+        buffIds = e.idList,
+        unit = e.unit or "player",
+        filter = e.filter or (e.unit == "target" and "HARMFUL" or "HELPFUL"),
+        sound = "none",
+        enabled = wantOn,
+    })
+    if ok and added == true then
+        officialProcs[e.key] = pKey
+        return true
+    end
+    return false
+end
+
+-- 战斗安全：按目标阵营切换目标减益 AuraContainer 槽位（绝不误在友方目标上亮灯）
+local function SyncOfficialTargetProcs()
+    if not officialMode then return end
+    if not (F.me and type(F.me.ShowProcAlert) == "function" and type(F.me.HideProcAlert) == "function") then return end
+    local allow = IsTargetHostileAliveSafe()
+    for _, e in ipairs(entries) do
+        if e.unit == "target" and not e.instantProc then
+            local pKey = officialProcs[e.key]
+            if pKey then
+                if allow and e.enabled and not IsBuiltinGearEnabledInDUI(e.key) then
+                    pcall(F.me.ShowProcAlert, pKey)
+                else
+                    pcall(F.me.HideProcAlert, pKey)
+                end
+            end
+        end
+    end
+end
+
+local function SyncOfficialGearYield()
+    if not officialMode then return end
+    if not (F.me and type(F.me.ShowProcAlert) == "function" and type(F.me.HideProcAlert) == "function") then return end
+    for _, e in ipairs(entries) do
+        if DUI_BUILTIN_GEAR_KEYS[e.key] and officialProcs[e.key] then
+            local pKey = officialProcs[e.key]
+            if e.enabled and not IsBuiltinGearEnabledInDUI(e.key) then
+                pcall(F.me.ShowProcAlert, pKey)
+            else
+                pcall(F.me.HideProcAlert, pKey)
+            end
+        end
+    end
+end
+
+local function SetupTrackingBackend()
+    HideAllLegacyFlares()
+    if SupportsOfficialProcBuffs() then
+        -- 优先使用 DaylightUI PR-2 官方 AuraContainer 通道，并彻底释放兜底容器（严格互斥、绝不双显）
+        if WPC then WPC.Release() end
+        local allowTarget = IsTargetHostileAliveSafe()
+        local count = 0
+        for _, e in ipairs(entries) do
+            if not e.instantProc and e.idList and e.idList[1] then
+                if RegisterOfficialEntry(e, allowTarget) then
+                    count = count + 1
+                end
+            end
+        end
+        if count > 0 then
+            officialMode = true
+            return true
+        end
+        DisableAllOfficialProcs()
+    else
+        DisableAllOfficialProcs()
+    end
+
+    -- 仅在旧版 DaylightUI 不支持 buffIds 或 Procs 模块关闭时，降级至本地 AuraContainer 兜底
+    if WPC and mod._active then
+        WPC.BuildNow(entries, mod:GetDB())
+        WPC.SetTargetActive(IsTargetHostileAliveSafe())
+    end
+    return false
+end
+
+local function EnsureLegacyProcRegistered(e)
+    local pKey = "wp_" .. e.key
+    if registeredLegacyProcs[pKey] then return pKey end
     if F.me and type(F.me.AddProcAlert) == "function" then
-        local ok = pcall(F.me.AddProcAlert, pKey, {
+        local ok, added = pcall(F.me.AddProcAlert, pKey, {
             name = e.label,
             design = (e.preset and e.preset.design) or "sun",
             anim = (e.preset and e.preset.anim) or "pulse",
             sound = "none",
         })
-        if ok then
-            registeredProcs[pKey] = true
+        if ok and added == true then
+            registeredLegacyProcs[pKey] = true
             return pKey
         end
     end
@@ -313,18 +459,23 @@ local function LearnSpellID(entry, sid)
     local db = mod:GetDB()
     db.learned[entry.key] = type(db.learned[entry.key]) == "table" and db.learned[entry.key] or {}
     db.learned[entry.key][sid] = true
-    if WPC and mod._active then
+    if not mod._active then return end
+    if officialMode then
+        RegisterOfficialEntry(entry, IsTargetHostileAliveSafe())
+    elseif WPC then
         WPC.ScheduleBuild(entries, db)
     end
 end
 
 -- 脱战/光环可读扫描：
 --   1) 识别新触发并按需弹出 2D 飘字 + 自动学习无限服新法术 ID
---   2) 仅当原生容器未接管该条目（且非战斗）时，才走 DaylightUI ShowProcAlert，绝不双显！
+--   2) 仅在非官方通道且兜底容器未接管该条目（且非战斗）时，才走旧版手动 ShowProcAlert，绝不双显！
 local function ScanReadableAuras()
     if not mod._active then return end
     if F.IsRestricted() or (InCombatLockdown and InCombatLockdown()) then
-        HideAllDaylightFlares()
+        if not officialMode then
+            HideAllLegacyFlares()
+        end
         return
     end
     local CU = _G.C_UnitAuras
@@ -333,9 +484,11 @@ local function ScanReadableAuras()
 
     local now = GetTime()
     local db = mod:GetDB()
-    local containerActive = WPC and WPC.IsActive()
-    local seenKeys = {}
-    local seenFlareKeys = {}
+    local containerActive = (not officialMode) and WPC and WPC.IsActive()
+    local seenKeys = scanSeenKeys
+    local seenFlareKeys = scanSeenFlareKeys
+    for k in pairs(seenKeys) do seenKeys[k] = nil end
+    for k in pairs(seenFlareKeys) do seenFlareKeys[k] = nil end
 
     local function scanUnit(unit, filter)
         for i = 1, 40 do
@@ -355,10 +508,11 @@ local function ScanReadableAuras()
                         if not activeAuraSnapshot[snapKey] then
                             TriggerFloat(e, snapKey)
                         end
-                        -- 严格互斥：只有当原生容器未接管该条目时，才走 DaylightUI ShowProcAlert
+                        -- 严格互斥：官方 PR-2 通道或兜底原生容器已接管时，绝不手动 ShowProcAlert
+                        local handledByOfficial = officialMode and officialProcs[e.key] ~= nil
                         local handledByContainer = containerActive and WPC.HasEntry(e.key)
-                        if not handledByContainer and (not containerActive or db.useDaylightFlareOOC == true) then
-                            local pKey = EnsureDaylightProcRegistered(e)
+                        if not handledByOfficial and not handledByContainer and (not containerActive or db.useDaylightFlareOOC == true) then
+                            local pKey = EnsureLegacyProcRegistered(e)
                             if pKey and F.me and type(F.me.ShowProcAlert) == "function" then
                                 pcall(F.me.ShowProcAlert, pKey, {
                                     left = exp - now,
@@ -385,7 +539,7 @@ local function ScanReadableAuras()
     end
     for k in pairs(seenKeys) do activeAuraSnapshot[k] = true end
 
-    if F.me and type(F.me.HideProcAlert) == "function" then
+    if not officialMode and F.me and type(F.me.HideProcAlert) == "function" then
         for pKey in pairs(shownDaylightProcs) do
             if not seenFlareKeys[pKey] then
                 pcall(F.me.HideProcAlert, pKey)
@@ -397,20 +551,24 @@ end
 
 function mod:RebuildContainer()
     BuildEntries()
-    if WPC and mod._active then
-        local db = self:GetDB()
-        WPC.BuildNow(entries, db)
-        WPC.SetTargetActive(IsTargetHostileAliveSafe())
+    if mod._active then
+        SetupTrackingBackend()
     end
 end
 
 function mod:GetStatus()
+    local officialCount = 0
+    for _ in pairs(officialProcs) do officialCount = officialCount + 1 end
     local rep = WPC and WPC.GetStopLossReport() or { supported = false, reason = "WeaponProcsContainer 未加载" }
+    local containerActive = (not officialMode) and (WPC and WPC.IsActive() or false) or false
     return {
         entryCount = #entries,
-        containerActive = WPC and WPC.IsActive() or false,
-        supported = rep.supported,
-        stopLossReason = rep.reason,
+        mode = officialMode and "official" or (containerActive and "container" or "fallback"),
+        officialActive = officialMode,
+        officialCount = officialCount,
+        containerActive = containerActive,
+        supported = officialMode or (rep.supported == true),
+        stopLossReason = officialMode and nil or rep.reason,
         shownFlares = shownDaylightProcs,
     }
 end
@@ -421,20 +579,23 @@ end
 
 function mod:OnEnable()
     BuildEntries()
-    if WPC then
-        WPC.BuildNow(entries, self:GetDB())
-        WPC.SetTargetActive(IsTargetHostileAliveSafe())
-    end
+    SetupTrackingBackend()
 
     self:RegisterUnitEvent("UNIT_AURA", "player", ScanReadableAuras)
     self:RegisterUnitEvent("UNIT_AURA", "target", ScanReadableAuras)
     self:RegisterEvent("PLAYER_TARGET_CHANGED", function()
-        if WPC then WPC.SetTargetActive(IsTargetHostileAliveSafe()) end
+        if officialMode then
+            SyncOfficialTargetProcs()
+        elseif WPC then
+            WPC.SetTargetActive(IsTargetHostileAliveSafe())
+        end
         ScanReadableAuras()
     end)
     self:RegisterEvent("PLAYER_REGEN_DISABLED", function()
-        -- 进战瞬间清除任何脱战期 DUI 光效，完全交由原生 AuraContainer 零 taint 渲染，绝不双显
-        HideAllDaylightFlares()
+        -- 仅清理旧版脱战手动光效；官方 PR-2 buffIds 通道由受信任 AuraContainer 战斗内全自动渲染
+        if not officialMode then
+            HideAllLegacyFlares()
+        end
     end)
     self:RegisterEvent("PLAYER_REGEN_ENABLED", function()
         if C_Timer and C_Timer.After then
@@ -450,7 +611,11 @@ function mod:OnEnable()
         end
     end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
-        if WPC then WPC.SetTargetActive(IsTargetHostileAliveSafe()) end
+        if officialMode then
+            SyncOfficialTargetProcs()
+        elseif WPC then
+            WPC.SetTargetActive(IsTargetHostileAliveSafe())
+        end
         ScanReadableAuras()
     end)
 
@@ -458,17 +623,23 @@ function mod:OnEnable()
         unlockHandle = F.me.On("UnlockChanged", function()
             if F.IsUnlocked() then StopFloatPool() end
         end)
+        settingHandle = F.me.On("SettingChanged", function(scope)
+            if scope == "Procs" and mod._active then
+                SyncOfficialGearYield()
+            end
+        end)
     end
     ScanReadableAuras()
 end
 
 function mod:OnDisable()
-    if unlockHandle then
-        local api = F.API()
-        if api and api.Off then pcall(api.Off, unlockHandle) end
-        unlockHandle = nil
+    local api = F.API()
+    if api and type(api.Off) == "function" then
+        if unlockHandle then pcall(api.Off, unlockHandle); unlockHandle = nil end
+        if settingHandle then pcall(api.Off, settingHandle); settingHandle = nil end
     end
     StopFloatPool()
-    HideAllDaylightFlares()
+    HideAllLegacyFlares()
+    DisableAllOfficialProcs()
     if WPC then WPC.Release() end
 end

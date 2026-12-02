@@ -232,13 +232,17 @@ def run_all():
         assert not list(mock.GetProtectedViolations().values()), '猎人喂食菜单战斗守卫触发受保护调用'
         mock.SetInCombat(False)
 
-        # 2) WeaponProcs: mutual exclusion (container active => ShowProcAlert MUST NOT fire -> zero double-display)
+        # 2) WeaponProcs: PR-2 official buffIds mutual exclusion, built-in GEAR yield, combat safety, and legacy fallback stop-loss
         ok2 = lua.eval(r'''(function()
             local F = _G.kkowoUI
             local DUI = _G.DaylightUI
             local wp = F.Modules.Get("weaponProcs")
             local WPC = F.ClassPack.WeaponProcsContainer
-            -- Simulate readable Crusader buff (spellId 20007) OOC while AuraContainer is active
+
+            -- A) Official PR-2 mode: WPC must stay inactive, manual ActiveProcs must stay empty (0 double-display)
+            local st0 = wp:GetStatus()
+            assert(st0.officialActive == true and st0.containerActive == false, "Official mode must suppress WPC")
+            assert(WPC.IsActive() == false, "WPC must not run when official buffIds channel active")
             _G.C_UnitAuras = _G.C_UnitAuras or {}
             _G.C_UnitAuras.GetAuraDataByIndex = function(unit, idx, filter)
                 if unit == "player" and filter == "HELPFUL" and idx == 1 then
@@ -246,14 +250,30 @@ def run_all():
                 end
                 return nil
             end
+            wp:ScanNow()
+            assert(next(DUI._Mock.ActiveProcs) == nil, "Official mode must never double-fire manual ShowProcAlert")
+
+            -- Entering combat must NOT turn off official buffIds AuraContainer slots
+            local paCru = DUI._Mock.ProcAlerts["kkowoUI:wp_crusader"]
+            assert(paCru ~= nil and paCru.off == false, "Official crusader proc should stay enabled")
+            -- Built-in GEAR yield: if player enables DaylightUI built-in crusader, kkowoUI yields automatically
+            DUI._Mock.SetSetting("Procs", "alerts", { crusader = { enabled = true } })
+            DUI._Mock.Fire("SettingChanged", "Procs")
+            assert(paCru.off == true, "kkowoUI must yield wp_crusader when built-in GEAR crusader is enabled")
+            DUI._Mock.SetSetting("Procs", "alerts", {})
+            DUI._Mock.Fire("SettingChanged", "Procs")
+            assert(paCru.off == false, "kkowoUI should restore wp_crusader when built-in GEAR crusader is off")
+
+            -- B) Legacy fallback mode (useOfficialProcs = false): WPC activates cleanly and blocks manual double-display
+            wp:GetDB().useOfficialProcs = false
+            wp:RebuildContainer()
             wp:GetDB().useDaylightFlareOOC = true
             wp:ScanNow()
-            assert(WPC.IsActive() == true, "WPC must be active")
-            assert(WPC.HasEntry("crusader") == true, "WPC must own crusader")
-            -- Must NOT double-display via DaylightUI ShowProcAlert while WPC owns it!
+            assert(WPC.IsActive() == true, "Fallback WPC must activate when official channel disabled")
+            assert(WPC.HasEntry("crusader") == true, "Fallback WPC must own crusader")
             assert(next(DUI._Mock.ActiveProcs) == nil, "Double-display violation: ActiveProcs should be empty when WPC active")
 
-            -- Now simulate client without AuraContainer -> clean stop-loss + OOC fallback to ShowProcAlert
+            -- C) Legacy client without AuraContainer -> clean stop-loss + OOC fallback to manual ShowProcAlert
             local origCF = _G.CreateFrame
             _G.CreateFrame = function(ft, ...)
                 if ft == "AuraContainer" then error("unsupported frame type") end
@@ -264,14 +284,16 @@ def run_all():
             _G.CreateFrame = origCF
             local st = wp:GetStatus()
             assert(st.supported == false and st.stopLossReason ~= nil, "Stop-loss must trigger cleanly")
+            -- Clear official aura stub so manual fallback registers fresh without buffIds
+            DUI._Mock.ProcAlerts["kkowoUI:wp_crusader"] = nil
             wp:ScanNow()
             assert(DUI._Mock.ActiveProcs["kkowoUI:wp_crusader"] ~= nil, "Fallback OOC ShowProcAlert should activate when WPC unsupported")
             return true
         end)()''')
         assert ok2 is True
-        return '猎人安全喂食(6991+useOnKeyDown=false+进战拦护)、WeaponProcs 严禁双显与止损回退全通过'
+        return '猎人安全喂食(6991+useOnKeyDown=false+进战拦护)、WeaponProcs PR-2 官方互斥/内置避让/兜底止损全通过'
 
-    check('回归-06：Phase 3 猎人安全喂食与 WeaponProcs 互斥止损回归', test_06_phase3_regressions)
+    check('回归-06：Phase 3 猎人安全喂食与 WeaponProcs 官方通道/互斥/止损回归', test_06_phase3_regressions)
 
     # 7. Phase 4 regression: TooltipDataExt (Disenchant + World node drops w/o duplicate skill + Spell coeff toggle), ScalesBridge bagslot, PolestarSkin API v2
     def test_07_phase4_regressions():
@@ -323,14 +345,19 @@ def run_all():
             assert(#l3_on.rows >= 1, "Spell coefficients should output rows when enabled")
             tt:GetDB().spellCoefficients = false
 
-            -- 4) ScalesBridge bagslot painter + weak table safety
+            -- 4) ScalesBridge bagslot painter + PR-5 _G.ScalesAPI.ArrowFor & Refresh hook
             local sb = F.Modules.Get("scalesBridge")
             local slot = CreateFrame("Button", "MockBagSlot1", UIParent)
-            sb:SetVerdictProvider(function(lnk) return lnk == "item:999" and "up" or nil end)
+            _G.ScalesAPI._SetVerdict("item:999", "up")
             local tex = sb:PaintSlot(slot, { link = "item:999" })
-            assert(tex ~= nil and tex:IsShown(), "ScalesBridge upgrade arrow not shown")
-            sb:PaintSlot(slot, { link = "item:100" })
-            assert(not tex:IsShown(), "ScalesBridge arrow should hide on non-upgrade")
+            assert(tex ~= nil and tex:IsShown(), "ScalesBridge upgrade arrow not shown via ScalesAPI.ArrowFor")
+            -- Update verdict in ScalesAPI and fire ScalesAPI.Refresh -> hooked repaint must hide arrow
+            _G.ScalesAPI._SetVerdict("item:999", nil)
+            _G.ScalesAPI.Refresh()
+            assert(not tex:IsShown(), "ScalesBridge arrow should hide after ScalesAPI.Refresh repaint")
+            _G.ScalesAPI._SetVerdict("item:999", "other")
+            _G.ScalesAPI.Refresh()
+            assert(tex:IsShown(), "ScalesBridge arrow should reappear on other-spec verdict")
 
             -- 5) PolestarSkin API v2 registration
             local regScheme, regSkin = nil, nil
@@ -413,9 +440,49 @@ def run_all():
             return lhShown == false and epShown == false
         end)()''')
         assert ok_sec is True, '机密血量通路或 MotionOn(false) 全局静默失败'
-        return 'HealthTrail 追平零 OnUpdate / 三模块 12.x 机密血量零报错 / MotionOn(false) 全静默全部通过'
 
-    check('回归-08：Phase 5 战斗动效机密值安全、零常驻轮询与 MotionOn 静默', test_08_phase5_combatfx_regressions)
+        # 3) PR-4 CastManaPredict secret safety & /dui unlock silence for CastManaPredict + CastFinishFX interrupt shake
+        s_mp = mock.NewSecret('secretMana')
+        s_mc = mock.NewSecret('secretManaCost')
+        lua.globals().__TEST_S_MP = s_mp
+        lua.globals().__TEST_S_MC = s_mc
+        ok_pr4 = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            local mp = F.Modules.Get("fxCastManaPredict")
+            local cfx = F.Modules.Get("fxCastFinish")
+            -- Secret manaCost -> must hide safely with zero error
+            DUI._Mock.FireCastBarPaint("player", { unit = "player", spellID = 116, manaCost = _G.__TEST_S_MC })
+            assert(mp:GetState().shown == false, "Secret manaCost must hide band")
+            -- Plain manaCost + secret UnitPower -> must hide safely with zero error
+            local origUP = _G.UnitPower
+            _G.UnitPower = function() return _G.__TEST_S_MP end
+            DUI._Mock.FireCastBarPaint("player", { unit = "player", spellID = 116, manaCost = 400 })
+            assert(mp:GetState().shown == false, "Secret UnitPower must hide band")
+            _G.UnitPower = origUP
+            -- Plain manaCost + plain UnitPower -> shows cleanly
+            DUI._Mock.FireCastBarPaint("player", { unit = "player", spellID = 116, manaCost = 400 })
+            assert(mp:GetState().shown == true, "Plain manaCost should show breathing band")
+            -- /dui unlock -> must silence both mana prediction and interrupt shake
+            DUI._Mock.SetUnlocked(true)
+            assert(mp:GetState().shown == false, "/dui unlock must silence CastManaPredict")
+            local prevInt = cfx:GetPlayerFX() and cfx:GetPlayerFX().interruptCount or 0
+            DUI._Mock.FireCastInterrupted("player")
+            local afterInt = cfx:GetPlayerFX() and cfx:GetPlayerFX().interruptCount or 0
+            assert(afterInt == prevInt, "/dui unlock must block interrupt shake")
+            DUI._Mock.SetUnlocked(false)
+            -- After unlock ends, interrupt shake works again and never translates bar itself
+            local bar = DUI._Mock.CastBars.player
+            local ptsBefore = bar:GetNumPoints()
+            DUI._Mock.FireCastInterrupted("player")
+            assert(cfx:GetPlayerFX().interruptCount == prevInt + 1, "Interrupt shake should resume after unlock")
+            assert(bar:GetNumPoints() == ptsBefore, "Interrupt shake must never move castbar itself")
+            return true
+        end)()''')
+        assert ok_pr4 is True, 'PR-4 法力预测保密值安全或 /dui unlock 静默失败'
+        return 'HealthTrail 追平零 OnUpdate / 三模块机密血量 / PR-4 法力预测机密安全+打断抖动+解锁静默全部通过'
+
+    check('回归-08：Phase 5 战斗动效机密值安全、零常驻轮询、PR-4 与解锁静默', test_08_phase5_combatfx_regressions)
 
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1

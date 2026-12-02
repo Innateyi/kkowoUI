@@ -20,8 +20,10 @@ Data\TooltipExt\NodeNames.lua
 Data\TooltipExt\Skinning.lua
 Data\TooltipExt\Schools.lua
 Data\TooltipExt\SpellParts.lua
+Data\CooldownPresets.lua
 PatchAndGuard.lua
 ScalesBridge.lua
+CooldownPresets.lua
 PolestarSkin.lua
 PolestarNavPlus.lua
 ThirdPartySkins.lua

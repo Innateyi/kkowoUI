@@ -32,6 +32,7 @@ QoL\MacroAndSocial.lua
 QoL\PolishAndAudio.lua
 CombatFX\HealthTrail.lua
 CombatFX\CastFinishFX.lua
+CombatFX\CastManaPredict.lua
 CombatFX\LowHealthVignette.lua
 CombatFX\GlowStyles.lua
 CombatFX\ExecutePulse.lua

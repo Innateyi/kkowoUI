@@ -1958,10 +1958,25 @@ do
     local _duiGlowStyles = {}
     local _duiProcAlerts = {}
     local _duiActiveProcs = {}
+    local _duiCooldownPresets = {}
+    local _duiSettings = {}
+    local _duiModuleEnabled = {}
     local _duiSkins = {}
     local _duiOverrides = {}
     local _duiChatFormatters = {}
     local _duiAttachMap = setmetatable({}, { __mode = "k" })
+
+    local VALID_PROC_DESIGNS = {
+        wings = true, talons = true, pillars = true, shards = true, flames = true, bolt = true,
+        comet = true, crown = true, sigil = true, sun = true, ring = true, wave = true,
+    }
+    local VALID_PROC_ANIMS = {
+        strike = true, breathe = true, pulse = true, impact = true, flash = true, still = true,
+    }
+    local VALID_PRESET_CLASSES = {
+        WARRIOR = true, PALADIN = true, HUNTER = true, ROGUE = true, PRIEST = true,
+        SHAMAN = true, MAGE = true, WARLOCK = true, DRUID = true, ALL = true,
+    }
 
     local function makeUnitFrame(unit)
         local f = CreateFrame("Button", "DaylightUIUnit_" .. unit, UIParent)
@@ -2144,8 +2159,14 @@ do
                 _duiOverrides[h.key] = nil
             end
         end,
-        GetSetting = function() return nil end,
-        IsModuleEnabled = function() return true end,
+        GetSetting = function(scope, path)
+            if type(scope) ~= "string" or type(path) ~= "string" then return nil end
+            return _duiSettings[scope .. "." .. path]
+        end,
+        IsModuleEnabled = function(name)
+            if _duiModuleEnabled[name] ~= nil then return _duiModuleEnabled[name] == true end
+            return true
+        end,
         GlowStyles = function()
             local out = {
                 { key = "circle", label = "Circling" }, { key = "comet", label = "Comet" },
@@ -2210,19 +2231,72 @@ do
                     return true
                 end,
                 AddProcAlert = function(key, spec)
-                    _duiProcAlerts[pfx .. ":" .. key] = spec
+                    if type(key) ~= "string" or key == "" or type(spec) ~= "table" then return false end
+                    local design, anim = spec.design or "sun", spec.anim or "pulse"
+                    if not (VALID_PROC_DESIGNS[design] and VALID_PROC_ANIMS[anim]) then return false end
+                    local unit = spec.unit or "player"
+                    if unit ~= "player" and unit ~= "target" then return false end
+                    local filter = spec.filter
+                    if filter ~= nil and filter ~= "HELPFUL" and filter ~= "HARMFUL" then return false end
+                    local buffIds = nil
+                    if spec.buffIds ~= nil then
+                        if type(spec.buffIds) ~= "table" then return false end
+                        buffIds = {}
+                        for _, id in ipairs(spec.buffIds) do
+                            if type(id) == "number" and id > 0 then buffIds[#buffIds + 1] = math.floor(id) end
+                        end
+                        if #buffIds == 0 then return false end
+                    end
+                    local full = pfx .. ":" .. key
+                    _duiProcAlerts[full] = {
+                        key = full, owner = pfx, name = spec.name or key,
+                        design = design, anim = anim, sound = spec.sound or (buffIds and "none" or nil),
+                        mode = buffIds and "aura" or nil, buffIds = buffIds,
+                        unit = unit, filter = filter or (unit == "target" and "HARMFUL" or "HELPFUL"),
+                        off = spec.enabled == false,
+                    }
                     return true
                 end,
                 ShowProcAlert = function(key, info)
-                    _duiActiveProcs[pfx .. ":" .. key] = info or {}
-                    _duiFire("ProcShown", pfx .. ":" .. key, info and info.stacks or 1)
+                    local full = pfx .. ":" .. key
+                    local p = _duiProcAlerts[full]
+                    if not p then return false end
+                    if p.mode == "aura" and p.buffIds and #p.buffIds > 0 then
+                        if _duiModuleEnabled.Procs == false then return false end
+                        p.off = false
+                        return true
+                    end
+                    _duiActiveProcs[full] = info or {}
+                    _duiFire("ProcShown", full, info and info.stacks or 1)
                     return true
                 end,
                 HideProcAlert = function(key)
-                    local had = _duiActiveProcs[pfx .. ":" .. key] ~= nil
-                    _duiActiveProcs[pfx .. ":" .. key] = nil
-                    if had then _duiFire("ProcHidden", pfx .. ":" .. key) end
+                    local full = pfx .. ":" .. key
+                    local p = _duiProcAlerts[full]
+                    if p and p.mode == "aura" and p.buffIds and #p.buffIds > 0 then
+                        if p.off then return false end
+                        p.off = true
+                        return true
+                    end
+                    local had = _duiActiveProcs[full] ~= nil
+                    _duiActiveProcs[full] = nil
+                    if had then _duiFire("ProcHidden", full) end
                     return had
+                end,
+                AddCooldownPreset = function(key, spec)
+                    if type(key) ~= "string" or key == "" or type(spec) ~= "table" then return false end
+                    if type(spec.label) ~= "string" or spec.label == "" then return false end
+                    local cls = type(spec.class) == "string" and string.upper(spec.class) or "ALL"
+                    if not VALID_PRESET_CLASSES[cls] then return false end
+                    if type(spec.data) ~= "table" and (type(spec.data) ~= "string" or spec.data == "") then return false end
+                    local full = pfx .. ":" .. key
+                    _duiCooldownPresets[full] = {
+                        key = full, owner = pfx, class = cls, label = spec.label,
+                        desc = spec.desc, data = spec.data,
+                    }
+                    _duiFire("CooldownPresetsChanged")
+                    _duiFire("OptionsChanged")
+                    return true
                 end,
                 FormatChat = function(fn)
                     _duiChatFormatters[#_duiChatFormatters + 1] = fn
@@ -2267,6 +2341,8 @@ do
             GlowStyles = _duiGlowStyles,
             ProcAlerts = _duiProcAlerts,
             ActiveProcs = _duiActiveProcs,
+            CooldownPresets = _duiCooldownPresets,
+            Settings = _duiSettings,
             Skins = _duiSkins,
             Overrides = _duiOverrides,
             ChatFormatters = _duiChatFormatters,
@@ -2274,6 +2350,21 @@ do
             CastBars = _duiCastBars,
             NamedFrames = _duiNamedFrames,
             Fire = _duiFire,
+            SetSetting = function(scope, path, val) _duiSettings[scope .. "." .. path] = val end,
+            SetModuleEnabled = function(name, on) _duiModuleEnabled[name] = on == true end,
+            FireCastBarPaint = function(unit, info)
+                local fr = _duiCastBars[unit]
+                if not fr then return end
+                local payload = type(info) == "table" and info or { unit = unit }
+                if payload.unit == nil then payload.unit = unit end
+                for _, h in ipairs(_duiPaints.castbar or {}) do
+                    h.fn(fr, fr._parts, payload)
+                end
+            end,
+            FireCastInterrupted = function(unit)
+                local fr = _duiCastBars[unit]
+                _duiFire("CastInterrupted", unit, fr)
+            end,
             SetMotionOn = function(v) _duiMotionOn = v == true end,
             SetUnlocked = function(v) _duiUnlocked = v == true; _duiFire("UnlockChanged") end,
             SetTestActive = function(v) _duiTestActive = v == true; _duiFire("TestModeChanged") end,
@@ -2286,6 +2377,18 @@ do
             _duiCommands[w].fn(arg)
         end
     end
+end
+
+-- PR-5 Scales-kkowo 只读全局接口模拟层
+do
+    local _scalesVerdicts = {}
+    local _scalesRefreshCount = 0
+    _G.ScalesAPI = {
+        ArrowFor = function(link) return _scalesVerdicts[link] end,
+        Refresh = function() _scalesRefreshCount = _scalesRefreshCount + 1 end,
+        _SetVerdict = function(link, verdict) _scalesVerdicts[link] = verdict end,
+        _GetRefreshCount = function() return _scalesRefreshCount end,
+    }
 end
 
 Polestar = {

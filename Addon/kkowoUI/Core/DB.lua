@@ -153,7 +153,6 @@ local RETIRED_MODULE_KEYS = {
     "questXP",
     "questAuto",
     "euiRuntimeFixes",
-    "cdPresets",
     "damageMeterSkin",
     "modernChrome",
     "immersiveHUD",
@@ -218,6 +217,10 @@ local MIGRATIONS = {
             if type(m.modernChrome.damageFont) == "string" then pa.damageFont = m.modernChrome.damageFont end
             if m.modernChrome.muteHitGroan ~= nil then pa.muteHitGroan = m.modernChrome.muteHitGroan == true end
             if m.modernChrome.muteBowPull ~= nil then pa.muteBowPull = m.modernChrome.muteBowPull == true end
+        end
+        -- 4.5) 从旧 cdPresets 仅保留 enabled，清理废弃字段
+        if type(m.cdPresets) == "table" then
+            m.cdPresets.v1SmoothCooldownsSeeded = nil
         end
         -- 5) 清理旧版残留主题表与退役模块配置键
         db.theme = nil
