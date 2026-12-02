@@ -51,9 +51,7 @@ DEAD_FOLDERS = {
     'BigWigs_TheUnbindingOfKithix',
     'BigWigs_TheVenomousAbyss',
     'BigWigs_TheVoidspire',
-    # LittleWigs 非无限服资料片死目录（含无限服下加载 0 文件的 LittleWigs 与空壳 LittleWigs_Forever）
-    'LittleWigs',
-    'LittleWigs_Forever',
+    # LittleWigs 非无限服资料片死目录（保留支持 16001 的 LittleWigs 与 LittleWigs_Forever）
     'LittleWigs_BattleForAzeroth',
     'LittleWigs_BurningCrusade',
     'LittleWigs_Cataclysm',
@@ -65,8 +63,10 @@ DEAD_FOLDERS = {
     'LittleWigs_TheWarWithin',
     'LittleWigs_WarlordsOfDraenor',
     'LittleWigs_WrathOfTheLichKing',
-    # 仅英文客户端使用的 DungeonsForever 强制中文开关（国服 zhCN 原生无用）
+    # 仅英文客户端使用的 DungeonsForever 强制中文开关及已退役的重叠子包（交由 DaylightRecipes / Questie+RXP）
     'DF_CNLocale',
+    'DungeonsForeverProf',
+    'DungeonsForeverQuest',
     # Polestar 小游戏（25.6MB）与 8 个非简体中文外语包（35.6MB）
     'Polestar_Arcade',
     'Polestar_deDE',
@@ -92,16 +92,7 @@ UPSTREAM_SPECS = [
         'exclude_glob': None,
         'primary_folder': 'DaylightUI',
         'allow_folders': None,
-        'mode': 'addon',
-    },
-    {
-        'key': 'Polestar',
-        'repo': 'fitzforge/polestar',
-        'asset_glob': 'Polestar-*.zip',
-        'exclude_glob': 'Polestar_Recorder*',
-        'primary_folder': 'Polestar',
-        'allow_folders': None,
-        'mode': 'addon',
+        'mode': 'vendor_diff',
     },
     {
         'key': 'BigWigs',
@@ -152,15 +143,12 @@ UPSTREAM_SPECS = [
         'exclude_glob': None,
         'primary_folder': 'DungeonsForever',
         'allow_folders': {
-            'DF_CNLocale',
             'DungeonsForever',
             'DungeonsForeverClass',
             'DungeonsForeverExplore',
             'DungeonsForeverFaction',
             'DungeonsForeverGear',
-            'DungeonsForeverProf',
             'DungeonsForeverPvP',
-            'DungeonsForeverQuest',
             'DungeonsForeverSpell',
         },
         'mode': 'addon',
@@ -188,9 +176,9 @@ UPSTREAM_SPECS = [
         'repo': 'openmap-world/openmap',
         'asset_glob': 'OpenMap-*.zip',
         'exclude_glob': None,
-        'primary_folder': 'OpenMap-kkowo',
+        'primary_folder': 'OpenMap',
         'allow_folders': {'OpenMap'},
-        # 已标准化重建为 OpenMap-kkowo（带 v2 深层性能补丁与非 zhCN 精简），只拉取做 Diff 审核，不盲目覆盖
+        # 已还原为标准名 OpenMap（保留 v2 深层性能补丁与非 zhCN 精简），只拉取做 Diff 审核，不盲目覆盖
         'mode': 'vendor_diff',
     },
 ]
@@ -209,12 +197,12 @@ def load_tool(name):
 def wow_running():
     try:
         res = subprocess.run(
-            ['tasklist', '/FI', 'IMAGENAME eq Wow.exe'],
+            ['tasklist', '/FO', 'CSV', '/NH'],
             capture_output=True, text=True, encoding='mbcs', errors='replace', timeout=10,
         )
         if res.returncode != 0:
             return True
-        return 'wow.exe' in res.stdout.lower()
+        return any(line.lower().startswith('"wow') for line in res.stdout.splitlines())
     except Exception:
         return True
 
