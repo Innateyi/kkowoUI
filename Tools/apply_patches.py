@@ -13,11 +13,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATCH_DIR = os.path.join(ROOT, 'Patches')
 PATCH_LIST = [
-    'polestar_nav_optimize.py',
-    'openmap_kkowo_rename.py',
     'openmap_perf_optimize.py',
-    'foreverfishing_kkowo_rename.py',
-    'polestar_extras_kkowo_rename.py',
     'scales_kkowo_rename.py',
 ]
 

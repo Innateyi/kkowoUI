@@ -5,7 +5,7 @@
 --    2) 职业训练师 & 猎人「训练野兽」(Enum.TrainerType.Pet) 零污染 C-API 智能过滤
 --    3) 鸿蒙字体全界面防顶部裁切 + GossipFrame / 任务对话防文字重叠
 --    4) 无限服「世界刷新」倒计时横幅去重美化与 Shift+左键记忆拖动
---    5) 战伤字体偏好同步 + 战斗飘字智能分级（受伤放大 / 经验缩小）
+--    5) 战斗飘字智能分级（受伤放大 / 经验缩小；伤害数字字体交由 DaylightUI 原生接管）
 ----------------------------------------------------------------------
 local _G = _G
 local F = _G.kkowoUI
@@ -31,7 +31,6 @@ local mod = F.RegisterModule("polishAndAudio", {
         trainerHideUnavailable = true,
         harmonyFontGuard = true,
         skinWorldRefresh = true,
-        damageFont = "youshe",
         smartCombatText = true,
         worldTextScale = 1.00,
         damageArcMode = "keep",
@@ -548,7 +547,7 @@ local wrList = setmetatable({}, { __mode = "v" })
 local wrTicker = nil
 
 local SKIP_PREFIXES = {
-    "kkowoUI", "DaylightUI", "Polestar", "Questie", "BigWigs",
+    "kkowoUI", "DaylightUI", "Questie", "BigWigs", "RXP",
     "ChatFrame", "ActionBar", "MultiBar", "GameTooltip", "WorldMap",
     "CharacterFrame", "SpellBook", "FriendsFrame", "BugSack", "WorldFrame",
     "ContainerFrame", "PlayerFrame", "TargetFrame", "Minimap", "BuffFrame", "DebuffFrame",
@@ -669,7 +668,7 @@ local function RefreshWorldRefreshBanner()
 end
 
 ----------------------------------------------------------------------
---  5. 战伤字体与战斗飘字智能分级
+--  5. 战斗飘字智能分级（伤害数字字体交由 DaylightUI 原生设置接管）
 ----------------------------------------------------------------------
 local combatTextHooked = false
 
@@ -755,8 +754,6 @@ local function HookCombatTextSizing()
 end
 
 function mod:OnEnable()
-    local db = self:GetDB()
-    if F.ApplyDamageFont then F.ApplyDamageFont(db.damageFont or "youshe") end
     ApplyCombatSoundMute()
     ApplyWorldTextScale()
     HookCombatTextSizing()
@@ -819,5 +816,4 @@ function mod:OnDisable()
     ApplyCombatSoundMute()
     RestoreWorldTextScale()
     ApplyFontClipGuard()
-    if F.ApplyDamageFont then F.ApplyDamageFont("default") end
 end

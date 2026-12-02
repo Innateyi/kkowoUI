@@ -1,11 +1,10 @@
 ----------------------------------------------------------------------
 --  kkowoUI_Integrations — ThirdPartySkins.lua
 --  第三方保留插件克制皮肤（纯 DaylightUI me.RegisterSkin 公开接口）：
---    • BugSack（错误日志窗）
---    • ForeverFishing-kkowo / ForeverFishing（仅设置/诊断/图鉴窗口，严禁碰受保护钓鱼条）
---    • OpenMap-kkowo / OpenMap（仅菜单/图钉/笔记弹窗，绝不触碰地图画布）
 --    • DungeonsForever（地下城面板克制外框与字体）
---    • 注：按决策不写 Auctionator 皮肤（由 DaylightUI_AuctionHouse 接管拍卖行）
+--    • BugSack（错误日志窗；若检测到 DaylightAddonSkins 活跃则自动让路）
+--    • 注：OpenMap 已还原标准名直享 DaylightAddonSkins 完整皮肤；
+--          ForeverFishing 已退役，Auctionator 由 DaylightUI_AuctionHouse 接管
 ----------------------------------------------------------------------
 local _G = _G
 local F = _G.kkowoUI
@@ -15,7 +14,7 @@ local ipairs, pcall = ipairs, pcall
 
 local mod = F.RegisterModule("thirdPartySkins", {
     title = "第三方插件克制皮肤",
-    desc = "通过 DaylightUI 皮肤框架统一 BugSack、ForeverFishing、OpenMap 与 DungeonsForever 窗口风格。",
+    desc = "通过 DaylightUI 皮肤框架统一 DungeonsForever 与 BugSack 窗口风格（安装 Addon Skins 时自动让路 BugSack）。",
     group = "integrations",
     order = 25,
     defaults = {
@@ -23,26 +22,9 @@ local mod = F.RegisterModule("thirdPartySkins", {
     },
 })
 
--- 严禁触碰受保护的钓鱼施法条与世界地图画布
+-- 严禁触碰受保护窗口与世界地图画布
 local PROTECTED_SKIP = {
-    ForeverFishingBar = true,
-    ForeverFishingTools = true,
-    ForeverFishingCastActionButton = true,
     WorldMapFrame = true,
-}
-
-local OPENMAP_FRAMES = {
-    "OpenMapMenu", "OpenMapPins", "OpenMapPinEditor", "OpenMapPinsCode",
-    "OpenMapNoteEditor", "OpenMapNotesExport", "OpenMapNews",
-    "OpenMapReport", "OpenMapDungeonChooser",
-}
-
-local FISHING_FULL_FRAMES = {
-    "ForeverFishingSettings", "ForeverFishingScanDiagnostics",
-}
-
-local FISHING_LIGHT_FRAMES = {
-    "ForeverFishingJournal", "ForeverFishingJournalRoutePicker",
 }
 
 local DUNGEONS_FRAMES = {
@@ -67,7 +49,6 @@ local function DressWindow(Kit, frame, lightOnly)
         if Kit.Window then pcall(Kit.Window, frame) end
         if Kit.Auto then pcall(Kit.Auto, frame) end
     else
-        -- 羊皮纸插画类页面只统一字体与按钮，保留原底图
         if Kit.Auto then pcall(Kit.Auto, frame, { controlsOnly = true }) end
     end
     return true
@@ -78,51 +59,15 @@ local function RegisterAllSkinsOnce()
     if not (F.me and type(F.me.RegisterSkin) == "function") then return end
     skinsRegistered = true
 
-    -- 1) BugSack
+    -- 1) BugSack（DaylightAddonSkins 活跃时自动让路）
     pcall(F.me.RegisterSkin, "BugSack", function(Kit)
+        if F.IsPluginActive and F.IsPluginActive("DaylightAddonSkins") then return false end
         local f = _G.BugSackFrame
         if not IsSafe(f, "BugSackFrame") then return false end
         return DressWindow(Kit, f, false)
     end)
 
-    -- 2) ForeverFishing（严禁碰受保护钓鱼条）
-    local function skinFishing(Kit)
-        local hit = false
-        for _, nm in ipairs(FISHING_FULL_FRAMES) do
-            local f = _G[nm]
-            if IsSafe(f, nm) then
-                DressWindow(Kit, f, false)
-                hit = true
-            end
-        end
-        for _, nm in ipairs(FISHING_LIGHT_FRAMES) do
-            local f = _G[nm]
-            if IsSafe(f, nm) then
-                DressWindow(Kit, f, true)
-                hit = true
-            end
-        end
-        return hit
-    end
-    pcall(F.me.RegisterSkin, "ForeverFishing-kkowo", skinFishing)
-    pcall(F.me.RegisterSkin, "ForeverFishing", skinFishing)
-
-    -- 3) OpenMap（仅弹窗，不碰世界地图画布）
-    local function skinOpenMap(Kit)
-        local hit = false
-        for _, nm in ipairs(OPENMAP_FRAMES) do
-            local f = _G[nm]
-            if IsSafe(f, nm) then
-                DressWindow(Kit, f, false)
-                hit = true
-            end
-        end
-        return hit
-    end
-    pcall(F.me.RegisterSkin, "OpenMap-kkowo", skinOpenMap)
-    pcall(F.me.RegisterSkin, "OpenMap", skinOpenMap)
-
-    -- 4) DungeonsForever
+    -- 2) DungeonsForever
     pcall(F.me.RegisterSkin, "DungeonsForever", function(Kit)
         local hit = false
         for _, nm in ipairs(DUNGEONS_FRAMES) do

@@ -1,6 +1,6 @@
 ----------------------------------------------------------------------
 --  kkowoUI — Core/DB.lua
---  账号级 / 角色级存档管理与 Schema v3 迁移（清洗旧版废弃键，保留有效偏好）
+--  账号级 / 角色级存档管理与 Schema v4 迁移（清洗旧版废弃键，恢复退役 CVar，保留有效偏好）
 ----------------------------------------------------------------------
 local _, F = ...
 
@@ -11,7 +11,7 @@ local DB = {}
 F.DB = DB
 
 local ACCOUNT_DEFAULTS = {
-    version = 3,
+    version = 4,
     modules = {},
     positions = {},
 }
@@ -213,10 +213,9 @@ local MIGRATIONS = {
             local np = DB.GetModule("nameplateAndPerf")
             if m.perfAutoTier.enabled ~= nil then np.perfAutoTier = m.perfAutoTier.enabled == true end
         end
-        -- 4) 从旧 modernChrome 保留音频/训练师/战伤字体偏好
+        -- 4) 从旧 modernChrome 保留音频偏好（伤害字体已改由 DaylightUI 原生接管）
         if type(m.modernChrome) == "table" then
             local pa = DB.GetModule("polishAndAudio")
-            if type(m.modernChrome.damageFont) == "string" then pa.damageFont = m.modernChrome.damageFont end
             if m.modernChrome.muteHitGroan ~= nil then pa.muteHitGroan = m.modernChrome.muteHitGroan == true end
             if m.modernChrome.muteBowPull ~= nil then pa.muteBowPull = m.modernChrome.muteBowPull == true end
         end
@@ -233,10 +232,79 @@ local MIGRATIONS = {
             m[rk] = nil
         end
     end,
+    [4] = function(db)
+        if type(db.modules) ~= "table" then db.modules = {} end
+        local m = db.modules
+
+        -- 1) 一次性恢复已退役 nodeReminder 接管的软交互与拾取闪光 CVar
+        if type(m.nodeReminder) == "table" then
+            local nr = m.nodeReminder
+            local savedCVars = type(nr.savedCVars) == "table" and F.DeepCopy(nr.savedCVars) or nil
+            local savedSparkle = nr.savedSparkleCVar
+            if savedCVars ~= nil or savedSparkle ~= nil then
+                F.RunOutOfCombat("kkowoUI_DBv4_RestoreNodeReminderCVars", function()
+                    local setCV = (_G.C_CVar and type(_G.C_CVar.SetCVar) == "function" and _G.C_CVar.SetCVar)
+                        or (type(_G.SetCVar) == "function" and _G.SetCVar)
+                    if type(setCV) ~= "function" then return end
+                    if type(savedCVars) == "table" then
+                        for cvarName, origVal in pairs(savedCVars) do
+                            if type(cvarName) == "string" and origVal ~= nil then
+                                pcall(setCV, cvarName, tostring(origVal))
+                            end
+                        end
+                    end
+                    if savedSparkle ~= nil then
+                        pcall(setCV, "outlineModeShowLootEffectWhenDisabled", tostring(savedSparkle))
+                    end
+                end)
+            end
+        end
+
+        -- 2) 清理 v4 退役模块键（已下线 Polestar 集成 / 采集提醒 / 猎人喂食）
+        m["polestarSkin"] = nil -- kk-allow-migration: DB v4 retired module cleanup
+        m["polestarNav"] = nil -- kk-allow-migration: DB v4 retired module cleanup
+        m.nodeReminder = nil
+        m.hunterPetFeed = nil
+
+        -- 3) 清理各保留模块内已废弃子键
+        if type(m.polishAndAudio) == "table" then
+            local toDrop = {}
+            for k in pairs(m.polishAndAudio) do
+                if type(k) == "string" and k:sub(1, 10) == "damageFont" then
+                    toDrop[#toDrop + 1] = k
+                end
+            end
+            for _, k in ipairs(toDrop) do
+                m.polishAndAudio[k] = nil
+            end
+        end
+        if type(m.thirdPartySkins) == "table" then
+            m.thirdPartySkins.skinForeverFishing = nil
+            m.thirdPartySkins.skinOpenMap = nil
+        end
+        if type(m.waypointBridge) == "table" then
+            m.waypointBridge["syncPinToPolestar"] = nil -- kk-allow-migration: DB v4 retired key cleanup
+            m.waypointBridge["syncPolestarBeam"] = nil -- kk-allow-migration: DB v4 retired key cleanup
+            m.waypointBridge["dedupPolestarPin"] = nil -- kk-allow-migration: DB v4 retired key cleanup
+        end
+        if type(m.patchAndGuard) == "table" then
+            if m.patchAndGuard.fishingOverride == nil and m.patchAndGuard.foreverFishingOverride ~= nil then
+                m.patchAndGuard.fishingOverride = m.patchAndGuard.foreverFishingOverride == true
+            end
+            m.patchAndGuard.foreverFishingOverride = nil
+        end
+        if type(db.positions) == "table" then
+            db.positions.HunterPetFeed = nil
+        end
+
+        -- 4) 将 MarkBar 默认切换为目标头像圆环模式（"ring"）
+        local mb = DB.GetModule("markBar")
+        mb.mode = "ring"
+    end,
 }
 
 DB.MIGRATIONS = MIGRATIONS
-DB.SCHEMA_VERSION = 3
+DB.SCHEMA_VERSION = 4
 
 function DB.RunMigrations()
     if not F.db then DB.Init() end

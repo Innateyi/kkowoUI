@@ -514,83 +514,6 @@ function F.RGBToHex(r, g, b)
 end
 
 ----------------------------------------------------------------------
---  战斗伤害字体与 LSM 注册（由 DaylightUI 原生 DamageText + LSM 接管）
-----------------------------------------------------------------------
-F.DAMAGE_FONTS = {
-    youshe = {
-        smName = "kkowoUI 战伤·优设标题黑",
-        path = F.MEDIA .. "Fonts\\YouSheBiaoTiHei.ttf",
-    },
-    smiley = {
-        smName = "kkowoUI 战伤·得意黑",
-        path = F.MEDIA .. "Fonts\\SmileySans.ttf",
-    },
-}
-
-local function ResolveBlizzDefaultDamageFont()
-    local cur = _G.DAMAGE_TEXT_FONT
-    local lc = type(cur) == "string" and cur:lower() or ""
-    if lc ~= "" and not lc:find("kkowoui", 1, true) and not lc:find("foreverui", 1, true) then
-        return cur
-    end
-    local loc = _G.GetLocale and _G.GetLocale() or ""
-    if loc == "zhCN" then
-        return "Fonts\\ARKai_C.ttf"
-    elseif loc == "zhTW" then
-        return "Fonts\\bKAI00M.ttf"
-    elseif loc == "koKR" then
-        return "Fonts\\2002B.TTF"
-    end
-    return "Fonts\\FRIZQT__.TTF"
-end
-
-F._DEFAULT_DAMAGE_FONT = ResolveBlizzDefaultDamageFont()
-
-do
-    local LSM = _G.LibStub and _G.LibStub("LibSharedMedia-3.0", true)
-    if LSM and LSM.Register then
-        for _, spec in pairs(F.DAMAGE_FONTS) do
-            pcall(LSM.Register, LSM, "font", spec.smName, spec.path, 255)
-        end
-        pcall(LSM.Register, LSM, "statusbar", "MerfinMain", F.MEDIA .. "Textures\\MerfinMain.tga")
-    end
-
-    local probeFS = nil
-    local function IsFontAssetReady(path)
-        if type(path) ~= "string" or path == "" then return false end
-        if not probeFS and _G.UIParent then
-            probeFS = _G.UIParent:CreateFontString(nil, "BACKGROUND")
-            probeFS:Hide()
-        end
-        if not probeFS then return true end
-        local ok, applied = pcall(probeFS.SetFont, probeFS, path, 16, "")
-        return ok and applied ~= false
-    end
-
-    function F.ApplyDamageFont(presetKey)
-        local key = presetKey or "youshe"
-        if key == "default" or key == "off" then
-            if F._DEFAULT_DAMAGE_FONT then
-                _G.DAMAGE_TEXT_FONT = F._DEFAULT_DAMAGE_FONT
-                if _G.CombatTextFont and _G.CombatTextFont.SetFont then
-                    pcall(_G.CombatTextFont.SetFont, _G.CombatTextFont, F._DEFAULT_DAMAGE_FONT, 64, "")
-                end
-            end
-            return true, true
-        end
-        local spec = F.DAMAGE_FONTS[key] or F.DAMAGE_FONTS.youshe
-        if not IsFontAssetReady(spec.path) then
-            return false, false
-        end
-        _G.DAMAGE_TEXT_FONT = spec.path
-        if _G.CombatTextFont and _G.CombatTextFont.SetFont then
-            pcall(_G.CombatTextFont.SetFont, _G.CombatTextFont, spec.path, 64, "")
-        end
-        return true, true
-    end
-end
-
-----------------------------------------------------------------------
 --  登录聊天横幅静音（零框体 hooksecurefunc 污染；支持 /kk loginlog 回看）
 ----------------------------------------------------------------------
 do
@@ -614,9 +537,9 @@ do
     }
 
     local ADDON_BANNER_KEYWORDS = {
-        "polestar", "极星", "questie", "bigwigs", "littlewigs",
+        "questie", "bigwigs", "littlewigs", "rxpguides",
         "dungeonsforever", "无限副本手册", "gtfo", "scales", "openmap",
-        "foreverfishing", "汉化已启用", "已过期", "out of date", "out-of-date",
+        "汉化已启用", "已过期", "out of date", "out-of-date",
         "已加载", "加载成功", "加载完成", " loaded", "type /", "for options",
         "for help", "输入 /",
     }

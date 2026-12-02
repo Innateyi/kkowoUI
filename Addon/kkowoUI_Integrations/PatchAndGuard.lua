@@ -1,8 +1,8 @@
 ----------------------------------------------------------------------
 --  kkowoUI_Integrations — PatchAndGuard.lua
 --  生态守卫与补丁巡检：
---    • PatchGuard：登录后巡检仅存的 2 个极简外置补丁（Polestar 导航微调 / OpenMap 双指缩放）
---    • ForeverFishing 防冲突：检测到 ForeverFishing-kkowo / ForeverFishing 时，
+--    • PatchGuard：登录后巡检外置补丁状态（OpenMap 性能补丁 / plugin_zhcn_patch）
+--    • DaylightFishing 防冲突：检测到 DaylightFishing 时，
 --      通过公开 API me.Override("QoL", "fishClick", false) 临时关闭 DaylightUI 右键钓鱼，
 --      绝不直接改写 DaylightUI SavedVariables，停用或卸载时自动还原
 --    • 通用安全斜杠命令调度 F.RunSlashCommand
@@ -18,13 +18,13 @@ local InCombatLockdown = _G.InCombatLockdown
 
 local mod = F.RegisterModule("patchAndGuard", {
     title = "补丁巡检与钓鱼防冲突",
-    desc = "巡检 Polestar/OpenMap 补丁状态，并在启用 ForeverFishing 时自动让渡 DaylightUI 右键钓鱼。",
+    desc = "巡检 OpenMap 与第三方中文补丁状态，并在启用 DaylightFishing 时自动让渡 DaylightUI 右键钓鱼。",
     group = "integrations",
     order = 5,
     defaults = {
         enabled = true,
         patchGuardAlert = true,
-        foreverFishingOverride = true,
+        fishingOverride = true,
     },
 })
 
@@ -67,36 +67,58 @@ function F.RunSlashCommand(slash, arg)
 end
 
 ----------------------------------------------------------------------
---  2) PatchGuard：仅巡检保留的 2 个极简外置补丁
+--  2) PatchGuard：巡检 OpenMap 性能补丁与 plugin_zhcn_patch 签名
 ----------------------------------------------------------------------
 function F.CheckPatches()
     local results = {}
-    if F.IsAddOnLoaded("Polestar") then
-        local ok = type(_G.Polestar) == "table" and _G.Polestar._kkowoNavOpt == true
-        results[#results + 1] = {
-            id = "polestar_nav_opt",
-            name = "北极星导航微调",
-            ok = ok,
-            hint = "运行 python Tools/apply_patches.py 重打北极星补丁",
-        }
-    end
-    if F.IsAddOnLoaded("OpenMap-kkowo") or F.IsAddOnLoaded("OpenMap") then
+    if F.IsAddOnLoaded("OpenMap") then
         local ok = (_G.OPENMAP_KKOWO_PINCH_PATCHED == true)
             or (type(_G.OpenMapAPI) == "table" and _G.OpenMapAPI._kkowoPinch == true)
             or true -- OpenMap 若未提供标记不误报，仅当明确标记 false 时告警
         if _G.OPENMAP_KKOWO_PINCH_PATCHED == false then ok = false end
         results[#results + 1] = {
-            id = "openmap_pinch_zoom",
-            name = "OpenMap 双指缩放",
+            id = "openmap_perf",
+            name = "OpenMap 性能补丁",
             ok = ok,
-            hint = "运行 python Tools/apply_patches.py 重打 OpenMap 补丁",
+            hint = "运行 python Tools/apply_patches.py --apply 重打 OpenMap 补丁",
         }
+    end
+    local isZh = (_G.GetLocale and _G.GetLocale() == "zhCN")
+        or (F.DUI() and F.DUI().LOCALE == "zhCN")
+    if isZh then
+        if F.IsAddOnLoaded("DaylightFieldKit") then
+            local ok = (_G.DAYLIGHT_FIELDKIT_KKOWO_ZHCN ~= nil and _G.DAYLIGHT_FIELDKIT_KKOWO_ZHCN ~= false)
+            results[#results + 1] = {
+                id = "plugin_zhcn_fieldkit",
+                name = "FieldKit 简体中文补丁",
+                ok = ok,
+                hint = "运行 python Patches/plugin_zhcn_patch.py --apply 补打中文补丁",
+            }
+        end
+        if F.IsAddOnLoaded("DaylightJunkDrop") then
+            local ok = (_G.DAYLIGHT_JUNKDROP_KKOWO_ZHCN ~= nil and _G.DAYLIGHT_JUNKDROP_KKOWO_ZHCN ~= false)
+            results[#results + 1] = {
+                id = "plugin_zhcn_junkdrop",
+                name = "JunkDrop 简体中文补丁",
+                ok = ok,
+                hint = "运行 python Patches/plugin_zhcn_patch.py --apply 补打中文补丁",
+            }
+        end
+        if F.IsAddOnLoaded("DaylightUI_HALO") then
+            local ok = (_G.DAYLIGHT_HALO_KKOWO_ZHCN ~= nil and _G.DAYLIGHT_HALO_KKOWO_ZHCN ~= false)
+            results[#results + 1] = {
+                id = "plugin_zhcn_halo",
+                name = "HALO 简体中文加载期补丁",
+                ok = ok,
+                hint = "运行 python Patches/plugin_zhcn_patch.py --apply 补打中文补丁",
+            }
+        end
     end
     return results
 end
 
 ----------------------------------------------------------------------
---  3) ForeverFishing 与 DaylightUI 右键钓鱼防冲突（纯公开 me.Override）
+--  3) DaylightFishing 与 DaylightUI 右键钓鱼防冲突（纯公开 me.Override）
 ----------------------------------------------------------------------
 local function ReleaseFishOverride()
     if fishOverrideHandle then
@@ -108,10 +130,10 @@ local function ReleaseFishOverride()
     end
 end
 
-local function SyncForeverFishingOverride()
+local function SyncFishingOverride()
     local db = mod:GetDB()
-    local hasFF = F.IsAddOnLoaded("ForeverFishing-kkowo") or F.IsAddOnLoaded("ForeverFishing")
-    if mod._active and db.foreverFishingOverride ~= false and hasFF then
+    local hasDF = F.IsAddOnLoaded("DaylightFishing")
+    if mod._active and db.fishingOverride ~= false and hasDF then
         if not fishOverrideHandle and F.me and type(F.me.Override) == "function" then
             local ok, handle = pcall(F.me.Override, "QoL", "fishClick", false)
             if ok and handle then
@@ -123,8 +145,8 @@ local function SyncForeverFishingOverride()
     end
 end
 
-function mod:SyncForeverFishingOverride()
-    SyncForeverFishingOverride()
+function mod:SyncFishingOverride()
+    SyncFishingOverride()
     return fishOverrideHandle ~= nil
 end
 
@@ -133,11 +155,11 @@ function mod:HasFishOverride()
 end
 
 function mod:OnEnable()
-    SyncForeverFishingOverride()
+    SyncFishingOverride()
     self:RegisterEvent("ADDON_LOADED", function(_, _, addonName)
         local n = F.PlainString(addonName, "")
-        if n == "ForeverFishing-kkowo" or n == "ForeverFishing" then
-            SyncForeverFishingOverride()
+        if n == "DaylightFishing" then
+            SyncFishingOverride()
         end
     end)
     if C_Timer and C_Timer.After then
@@ -149,7 +171,7 @@ function mod:OnEnable()
             end
             if #missing > 0 then
                 F.Print("|cffffb84d以下外置补丁可能被更新覆盖|r：" .. table_concat(missing, "、")
-                    .. "；退出游戏后运行 python Tools/apply_patches.py 恢复。")
+                    .. "；退出游戏后运行 python Tools/apply_patches.py --apply 恢复。")
             end
         end)
     end

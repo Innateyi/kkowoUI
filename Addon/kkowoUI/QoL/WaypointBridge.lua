@@ -1,45 +1,38 @@
 ----------------------------------------------------------------------
 --  kkowoUI — QoL/WaypointBridge.lua
---  大地图 / 小地图 Ctrl/Shift+左键快捷插旗 + 聊天坐标链接自动追踪 + Polestar 单标去重桥接
+--  大地图 / 小地图 Ctrl/Shift+左键快捷插旗 + 聊天坐标链接自动追踪（直连 DaylightUI 导航）
 --  • 3D 光柱直接复用 DaylightUI_Quests 原生 Nav 渲染器，零冗余图形开销
 --  • 绝不拦截暴雪原生 Ctrl+左键放点/移除；空地 Shift+左键直接插旗，黄标旁 Shift+左键保持分享链接
 --  • 小地图 Ctrl/Shift+左键支持方形/旋转小地图零污染放点
---  • 与 Polestar.Nav.API 双向联动并通过 Pins.SetLayerVisible("nav.target", false) 消除双标重合
 --  • 为 QoL/GroundPin.lua 提供 IsReadyForGroundPin / SetGroundSolving / CommitManualPin 接口
 ----------------------------------------------------------------------
 local _G = _G
 local F = _G.kkowoUI
 if not F then return end
 
-local ipairs, math_abs, math_cos, math_sin, pcall, tonumber, type =
-    ipairs, math.abs, math.cos, math.sin, pcall, tonumber, type
-local string_format = string.format
+local math_abs, math_cos, math_sin, pcall, tonumber, type =
+    math.abs, math.cos, math.sin, pcall, tonumber, type
 local CreateFrame = CreateFrame
 local C_Timer = C_Timer
 local GetTime = GetTime
 local InCombatLockdown = InCombatLockdown
 
 local mod = F.RegisterModule("waypointBridge", {
-    title = "地图标点与北极星联动",
-    desc = "大地图/小地图 Shift+左键插旗、聊天坐标自动追踪，并与 Polestar 路线联动去重。",
+    title = "地图标点与坐标导航",
+    desc = "大地图/小地图 Shift+左键插旗、聊天坐标链接自动追踪，并直连 DaylightUI 3D 导航。",
     group = "qol",
     order = 20,
     yieldIfLoaded = "WaypointUI",
     defaults = {
         enabled = true,
         autoTrackPlacedPin = true,
-        syncPinToPolestar = true,
-        syncPolestarBeam = false,
         shiftClickPlacePin = true,
         beamSound = true,
-        dedupPolestarPin = true,
         autoTrackChatLink = true,
     },
 })
 
-local FOLLOW_OWNER = "kkowoUI"
 local PIN_EPS = 0.0008
-local DEDUP_EPS = 0.015
 local SHIFT_SHARE_DIST = 0.025
 
 local MINIMAP_RADIUS_OUTDOOR = { [0] = 700 / 3, 200, 500 / 3, 400 / 3, 100, 200 / 3 }
@@ -50,17 +43,11 @@ local insertLinkHooked = false
 local worldMapShareHooked = false
 local worldMapShareWaiter = nil
 local minimapPinHooked = false
-local polestarFollowed = false
 local userWpQueued = false
-local polestarSyncQueued = false
 local suppressOwnPinEvent = false
 local groundSolving = false
-local polestarPinHidden = false
-local manualNavActive = false
-local ignoreNextPolestarUntil = 0
 local lastOpenedLinkAt = 0
 local openingChatLink = false
-local polestarPin = nil
 local manualPin = nil
 local lastManualPinIntentAt = 0
 local lastPinSoundAt = -10
@@ -73,25 +60,6 @@ local function PlayPinPlaceSound()
     if type(_G.PlaySound) ~= "function" then return end
     local kit = (_G.SOUNDKIT and (_G.SOUNDKIT.UI_MAP_WAYPOINT_SUPER_TRACK_ON or _G.SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)) or 170270
     pcall(_G.PlaySound, kit, "Master")
-end
-
-local function GetPolestarAPI()
-    local ps = _G.Polestar
-    local api = type(ps) == "table" and type(ps.Nav) == "table" and ps.Nav.API
-    return type(api) == "table" and api or nil
-end
-
-local function SetPolestarTargetPinHidden(hide)
-    hide = hide == true
-    if hide == polestarPinHidden then return end
-    local ps = _G.Polestar
-    local pins = type(ps) == "table" and ps.Pins
-    if type(pins) == "table" and type(pins.SetLayerVisible) == "function" then
-        pcall(pins.SetLayerVisible, "nav.target", not hide)
-        polestarPinHidden = hide
-    elseif not hide then
-        polestarPinHidden = false
-    end
 end
 
 local function MakeUiMapPoint(mapID, x, y)
@@ -134,15 +102,6 @@ local function GetCurrentUserWaypointCoords()
     return m, x, y
 end
 
-local function IsCurrentPinPolestarOwned()
-    if not polestarPin then return false end
-    local m, x, y = GetCurrentUserWaypointCoords()
-    if not m then return false end
-    return m == polestarPin.map
-        and math_abs(x - polestarPin.x) < PIN_EPS
-        and math_abs(y - polestarPin.y) < PIN_EPS
-end
-
 local function EnsureNavigationCVar()
     if InCombatLockdown and InCombatLockdown() then
         F.RunOutOfCombat("kkowoUI_NavCVar", EnsureNavigationCVar)
@@ -157,77 +116,8 @@ local function EnsureNavigationCVar()
     end
 end
 
-local function GetMapDisplayName(mapID)
-    local CM = _G.C_Map
-    if CM and type(CM.GetMapInfo) == "function" then
-        local ok, info = pcall(CM.GetMapInfo, mapID)
-        local name = ok and type(info) == "table" and F.PlainString(info.name, nil)
-        if name and name ~= "" then return name end
-    end
-    return "地图标记"
-end
-
-local function UpdatePolestarPinDedup(target, wpMap, wpX, wpY)
-    if not (mod._active and mod:GetDB().dedupPolestarPin ~= false) then
-        SetPolestarTargetPinHidden(false)
-        return
-    end
-    if not wpMap then
-        wpMap, wpX, wpY = GetCurrentUserWaypointCoords()
-    end
-    if not wpMap then
-        SetPolestarTargetPinHidden(false)
-        return
-    end
-    if not target then
-        local api = GetPolestarAPI()
-        if api and type(api.Target) == "function" then
-            local okT, t = pcall(api.Target)
-            if okT and type(t) == "table" then target = t end
-        end
-    end
-    if type(target) ~= "table" then
-        SetPolestarTargetPinHidden(false)
-        return
-    end
-    local tm = F.PlainNumber(target.map, nil)
-    local tx = F.PlainNumber(target.x, nil)
-    local ty = F.PlainNumber(target.y, nil)
-    if not (tm and tx and ty) then
-        SetPolestarTargetPinHidden(false)
-        return
-    end
-    if tx > 1 or ty > 1 then
-        tx = tx / 100
-        ty = ty / 100
-    end
-    local sameSpot = (tm == wpMap) and (math_abs(tx - wpX) < DEDUP_EPS) and (math_abs(ty - wpY) < DEDUP_EPS)
-    SetPolestarTargetPinHidden(sameSpot)
-end
-
-local function ClearPolestarPinIfOwned()
-    if not polestarPin then return end
-    local owned = IsCurrentPinPolestarOwned()
-    polestarPin = nil
-    if not owned then return end
-    if InCombatLockdown and InCombatLockdown() then return end
-    local CM = _G.C_Map
-    local ST = _G.C_SuperTrack
-    if ST and type(ST.IsSuperTrackingUserWaypoint) == "function" and type(ST.SetSuperTrackedUserWaypoint) == "function" then
-        local ok, isUT = pcall(ST.IsSuperTrackingUserWaypoint)
-        if ok and not F.IsSecret(isUT) and isUT == true then
-            pcall(ST.SetSuperTrackedUserWaypoint, false)
-        end
-    end
-    if CM and type(CM.ClearUserWaypoint) == "function" then
-        suppressOwnPinEvent = true
-        local ok = pcall(CM.ClearUserWaypoint)
-        if not ok then suppressOwnPinEvent = false end
-    end
-end
-
 ----------------------------------------------------------------------
---  1. 暴雪地图标记事件同步
+--  1. 暴雪地图标记事件同步（直连 C_SuperTrack / DaylightUI Nav）
 ----------------------------------------------------------------------
 local function HandleUserWaypointChanged()
     userWpQueued = false
@@ -237,31 +127,14 @@ local function HandleUserWaypointChanged()
     local db = mod:GetDB()
     local wpMap, wpX, wpY = GetCurrentUserWaypointCoords()
     local ST = _G.C_SuperTrack
-    local api = GetPolestarAPI()
 
     if wpMap then
         local now = GetTime()
         local isManual = ((now - lastManualPinIntentAt) <= 0.85)
             or F.SafeIsShown(_G.WorldMapFrame)
             or (manualPin ~= nil and manualPin.map == wpMap and math_abs(manualPin.x - wpX) < PIN_EPS and math_abs(manualPin.y - wpY) < PIN_EPS)
-        if not isManual and api and type(api.Target) == "function" then
-            local okT, pt = pcall(api.Target)
-            if okT and type(pt) == "table" then
-                local tm = F.PlainNumber(pt.map, nil)
-                local tx = F.PlainNumber(pt.x, nil)
-                local ty = F.PlainNumber(pt.y, nil)
-                if tx and ty and (tx > 1 or ty > 1) then tx, ty = tx / 100, ty / 100 end
-                if not (tm == wpMap and tx and ty and math_abs(tx - wpX) < DEDUP_EPS and math_abs(ty - wpY) < DEDUP_EPS) then
-                    isManual = true
-                end
-            else
-                isManual = true
-            end
-        end
-
         if isManual then
             manualPin = { map = wpMap, x = wpX, y = wpY }
-            polestarPin = nil
             PlayPinPlaceSound()
             if db.autoTrackPlacedPin ~= false and ST and type(ST.SetSuperTrackedUserWaypoint) == "function" then
                 if type(ST.SetSuperTrackedQuestID) == "function" then
@@ -269,21 +142,8 @@ local function HandleUserWaypointChanged()
                 end
                 pcall(ST.SetSuperTrackedUserWaypoint, true)
             end
-            if db.syncPinToPolestar ~= false and api and type(api.Navigate) == "function" then
-                local label = string_format("%s %.1f, %.1f", GetMapDisplayName(wpMap), wpX * 100, wpY * 100)
-                local okNav, started = pcall(api.Navigate, FOLLOW_OWNER, wpMap, wpX, wpY, label)
-                if okNav and started then
-                    manualNavActive = true
-                    SetPolestarTargetPinHidden(db.dedupPolestarPin ~= false)
-                else
-                    UpdatePolestarPinDedup(nil, wpMap, wpX, wpY)
-                end
-            else
-                UpdatePolestarPinDedup(nil, wpMap, wpX, wpY)
-            end
         else
             manualPin = nil
-            UpdatePolestarPinDedup(nil, wpMap, wpX, wpY)
         end
     else
         manualPin = nil
@@ -293,20 +153,6 @@ local function HandleUserWaypointChanged()
                 pcall(ST.SetSuperTrackedUserWaypoint, false)
             end
         end
-        if manualNavActive then
-            manualNavActive = false
-            ignoreNextPolestarUntil = GetTime() + 0.6
-            if api and type(api.Cancel) == "function" then
-                pcall(api.Cancel, FOLLOW_OWNER)
-            end
-        elseif polestarPin ~= nil then
-            polestarPin = nil
-            ignoreNextPolestarUntil = GetTime() + 0.6
-            if api and type(api.Dismiss) == "function" then
-                pcall(api.Dismiss, FOLLOW_OWNER)
-            end
-        end
-        SetPolestarTargetPinHidden(false)
     end
 end
 
@@ -317,124 +163,7 @@ local function QueueUserWaypointChanged()
 end
 
 ----------------------------------------------------------------------
---  2. Polestar 目标变化联动与去重
-----------------------------------------------------------------------
-local function HandlePolestarTargetChanged()
-    polestarSyncQueued = false
-    if not mod._active then return end
-    if InCombatLockdown and InCombatLockdown() then return end
-
-    local api = GetPolestarAPI()
-    if not (api and type(api.Target) == "function") then
-        SetPolestarTargetPinHidden(false)
-        return
-    end
-
-    if type(api.Active) == "function" then
-        local okA, isActive, owner = pcall(api.Active)
-        if okA and isActive and owner == FOLLOW_OWNER then
-            local okT, target = pcall(api.Target)
-            UpdatePolestarPinDedup(okT and target or nil)
-            return
-        end
-    end
-    manualNavActive = false
-
-    local okT, target = pcall(api.Target)
-    if not okT or type(target) ~= "table" then
-        ClearPolestarPinIfOwned()
-        SetPolestarTargetPinHidden(false)
-        return
-    end
-
-    if GetTime() < ignoreNextPolestarUntil then
-        UpdatePolestarPinDedup(target)
-        return
-    end
-
-    local db = mod:GetDB()
-    if db.syncPolestarBeam ~= true then
-        ClearPolestarPinIfOwned()
-        UpdatePolestarPinDedup(target)
-        return
-    end
-
-    local leg = (type(target.next) == "table" and target.next.map and target.next.x and target.next.y)
-        and target.next or target
-    local mapID = F.PlainNumber(leg.map, nil)
-    local x = F.PlainNumber(leg.x, nil)
-    local y = F.PlainNumber(leg.y, nil)
-    if not (mapID and x and y) then
-        ClearPolestarPinIfOwned()
-        SetPolestarTargetPinHidden(false)
-        return
-    end
-    if x > 1 or y > 1 then x, y = x / 100, y / 100 end
-    if x < 0 or x > 1 or y < 0 or y > 1 then return end
-
-    local CM = _G.C_Map
-    local ST = _G.C_SuperTrack
-    if not (CM and type(CM.SetUserWaypoint) == "function" and ST and type(ST.SetSuperTrackedUserWaypoint) == "function") then
-        return
-    end
-    if type(CM.CanSetUserWaypointOnMap) == "function" then
-        local okCan, can = pcall(CM.CanSetUserWaypointOnMap, mapID)
-        if not (okCan and not F.IsSecret(can) and can == true) then
-            ClearPolestarPinIfOwned()
-            SetPolestarTargetPinHidden(false)
-            return
-        end
-    end
-
-    local pt = MakeUiMapPoint(mapID, x, y)
-    if not pt then return end
-    suppressOwnPinEvent = true
-    local okSet = pcall(CM.SetUserWaypoint, pt)
-    if okSet then
-        polestarPin = { map = mapID, x = x, y = y }
-        pcall(ST.SetSuperTrackedUserWaypoint, true)
-        UpdatePolestarPinDedup(target, mapID, x, y)
-    else
-        suppressOwnPinEvent = false
-    end
-end
-
-local function QueuePolestarSync()
-    if polestarSyncQueued or not mod._active then return end
-    polestarSyncQueued = true
-    C_Timer.After(0, HandlePolestarTargetChanged)
-end
-
-local function EnsurePolestarFollower()
-    if polestarFollowed or not mod._active then return end
-    local api = GetPolestarAPI()
-    if api and type(api.Follow) == "function" then
-        local ok = pcall(api.Follow, FOLLOW_OWNER, QueuePolestarSync, { pin = true })
-        if ok then
-            polestarFollowed = true
-            QueuePolestarSync()
-        end
-    end
-end
-
-local function DetachPolestarFollower()
-    local api = GetPolestarAPI()
-    if manualNavActive and api and type(api.Cancel) == "function" then
-        pcall(api.Cancel, FOLLOW_OWNER)
-    end
-    manualNavActive = false
-    if polestarFollowed then
-        polestarFollowed = false
-        if api and type(api.Unfollow) == "function" then
-            pcall(api.Unfollow, FOLLOW_OWNER)
-        end
-    end
-    ClearPolestarPinIfOwned()
-    SetPolestarTargetPinHidden(false)
-end
-
-----------------------------------------------------------------------
---  3. 大地图 / 小地图快捷插旗 + 聊天坐标链接自动追踪
+--  2. 大地图 / 小地图快捷插旗 + 聊天坐标链接自动追踪
 ----------------------------------------------------------------------
 local function GetActiveChatEditBox()
     local fn = (_G.ChatFrameUtil and _G.ChatFrameUtil.GetActiveWindow) or _G.ChatEdit_GetActiveWindow
@@ -663,7 +392,7 @@ local function OnSetItemRef(link)
 end
 
 ----------------------------------------------------------------------
---  4. 供 GroundPin.lua 调用的桥接接口
+--  3. 供 GroundPin.lua 调用的桥接接口
 ----------------------------------------------------------------------
 function mod:IsReadyForGroundPin()
     EnsureNavigationCVar()
@@ -701,20 +430,9 @@ function mod:OnEnable()
         end
         QueueUserWaypointChanged()
     end)
-    self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
-        EnsureNavigationCVar()
-        EnsurePolestarFollower()
-    end)
-    self:RegisterEvent("ADDON_LOADED", function(_, _, name)
-        if name == "Polestar" then
-            C_Timer.After(0.5, EnsurePolestarFollower)
-        end
-    end)
-
-    EnsurePolestarFollower()
+    self:RegisterEvent("PLAYER_ENTERING_WORLD", EnsureNavigationCVar)
 end
 
 function mod:OnDisable()
     groundSolving = false
-    DetachPolestarFollower()
 end

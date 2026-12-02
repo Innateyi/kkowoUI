@@ -335,7 +335,7 @@ local function BuildOptionsPages()
         {
             id = "qol",
             label = "总览与日常",
-            desc = "kkowoUI 独占便利模块（频道条、地面标点、采集提醒、爆本统计、团队标记条等）。",
+            desc = "kkowoUI 独占便利模块（频道条、地面标点、大地图坐标、爆本与击杀估算、目标标记圆环等）。",
             groups = {
                 { label = "模块开关与工具", items = qolItems },
             },
@@ -353,7 +353,7 @@ local function BuildOptionsPages()
         {
             id = "integrations",
             label = "生态联动",
-            desc = "Polestar 主题与导航、Scales 背包箭头、第三方皮肤与鼠标提示数据扩展。",
+            desc = "Scales 背包箭头、冷却预设、第三方皮肤、补丁巡检与鼠标提示数据扩展。",
             groups = {
                 { label = "联动模块", items = #integItems > 0 and integItems or {
                     { type = "text", label = "提示", desc = "请确认已启用 kkowoUI_Integrations 子插件。" },
@@ -452,7 +452,7 @@ function F.RunSelfTest()
     chk("DaylightUI.API v1", API ~= nil and API.major == 1, API and API.major)
     chk("Plugin Handle", me ~= nil, "API.For")
     chk("LocaleFix", F.LocaleFix ~= nil and F.LocaleFix.GetStats().totalEntries >= 10, "entries")
-    chk("DB Schema v3", F.db ~= nil and F.db.version == 3, F.db and F.db.version)
+    chk("DB Schema v4", F.db ~= nil and F.db.version == 4, F.db and F.db.version)
     chk("CLEU Blocked", not Modules.IsEventAllowed("COMBAT_LOG_EVENT_UNFILTERED"), "blocked")
     chk("Secret Guard", F.IsSecret(nil) == false and F.IsForbiddenFrame(nil) == true, "guard")
 

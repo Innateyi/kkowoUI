@@ -61,15 +61,12 @@ local _loadedAddons = {
     DaylightUI_QoL = true,
     DaylightUI_Procs = true,
     DaylightUI_AuctionHouse = true,
-    Polestar = true,
-    Polestar_zhCN = true,
     Questie = true,
     BigWigs = true,
     BugSack = true,
     GTFO = true,
     ["Scales-kkowo"] = true,
-    ["OpenMap-kkowo"] = true,
-    ["ForeverFishing-kkowo"] = true,
+    OpenMap = true,
     DungeonsForever = true,
 }
 local _addonEnabled = {}
@@ -2325,35 +2322,6 @@ do
     }
 end
 
-Polestar = {
-    _kkowoNavOpt = true,
-    L = setmetatable({}, { __index = function(_, k) return k end }),
-    Compat = { GetMapName = function() return nil end },
-    Names = {
-        Language = function() return "zhCN" end,
-        Localised = function() return true end,
-        Native = function() return true end,
-        Quest = function() return nil end,
-        Item = function() return nil end,
-        Npc = function() return nil end,
-        Object = function() return nil end,
-        Spell = function() return nil end,
-        Area = function() return nil end,
-        Instance = function() return nil end,
-        Get = function() return nil end,
-        Cached = function() return nil end,
-    },
-    GuideTexts = {
-        PackText = function(_, s) return s end,
-        Prepare = function() end,
-        PrepareSteps = function() end,
-        DropSteps = function() end,
-        Refresh = function() return false end,
-    },
-    Codex = { Npc = function(id) return { id = id, subName = "Auctioneer" } end },
-    Fire = function() end,
-}
-PolestarDB = { settings = { gear = { enabled = false }, nav = { mapPlan = true } } }
 BugGrabberDB = { session = 1, errors = {} }
 BugGrabber = {
     GetDB = function() return BugGrabberDB.errors end,

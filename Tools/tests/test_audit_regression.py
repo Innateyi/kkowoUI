@@ -165,57 +165,12 @@ def run_all():
 
     check('回归-05：Phase 2 安全按钮、宏升满级与任务多选奖励保护', test_05_phase2_regressions)
 
-    # 6. Phase 3 regression: Hunter PetFeed secure menu (useOnKeyDown=false + combat lock), WeaponProcs no double-display & stop-loss
+    # 6. Phase 3 regression: WeaponProcs no double-display & stop-loss (hunterPetFeed retired to DaylightFieldKit)
     def test_06_phase3_regressions():
         lua, mock, _ = boot_all()
-        # Switch player class to HUNTER and enable hunterPetFeed
-        ok = lua.eval(r'''(function()
-            local F = _G.kkowoUI
-            local DUI = _G.DaylightUI
-            -- 1) Hunter PetFeed secure button verification
-            _G.UnitClass = function() return "猎人", "HUNTER", 3 end
-            _G.UnitExists = function(u) return u == "pet" or u == "player" or u == "target" end
-            _G.C_PetInfo = {
-                GetPetHappiness = function() return 2, 100, 1 end,
-                GetPetFoodTypes = function() return "肉类", "鱼类" end,
-                CanPetEatItem = function(id) return id == 117 or id == 4599 end,
-            }
-            _G.C_Container = _G.C_Container or {}
-            _G.C_Container.GetContainerNumSlots = function(bag) return bag == 0 and 2 or 0 end
-            _G.C_Container.GetContainerItemInfo = function(bag, slot)
-                if bag == 0 and slot == 1 then return { itemID = 117, stackCount = 12, quality = 1, iconFileID = 133974 } end
-                if bag == 0 and slot == 2 then return { itemID = 4599, stackCount = 5, quality = 1, iconFileID = 133975 } end
-            end
-            local feed = F.Modules.Get("hunterPetFeed")
-            feed:Disable()
-            feed:Enable()
-            assert(feed:ToggleMenu() == true, "OOC ToggleMenu should open")
-            local menu = feed:GetMenu()
-            assert(menu ~= nil and menu:IsShown(), "PetFeed menu should be shown")
-            local btns = feed:GetButtons()
-            assert(#btns >= 2, "Should create 2 secure food buttons, got " .. tostring(#btns))
-            for i = 1, 2 do
-                assert(btns[i]:GetAttribute("useOnKeyDown") == false, "PetFeed button missing useOnKeyDown=false")
-                assert(btns[i]:GetAttribute("type") == "spell", "PetFeed button type mismatch")
-                assert(btns[i]:GetAttribute("spell") == 6991, "PetFeed spell must be 6991")
-            end
-            -- Close then enter combat: combat must refuse opening without taint
-            feed:ToggleMenu()
-            assert(not menu:IsShown(), "Menu should close")
-            return true
-        end)()''')
-        assert ok is True
-        mock.SetInCombat(True)
-        mock.ClearProtectedViolations()
-        opened_in_combat = lua.eval('kkowoUI.Modules.Get("hunterPetFeed"):ToggleMenu()')
-        assert opened_in_combat is False, '战斗中不应打开安全喂食菜单'
-        # 战斗中触发 StyleChanged 绝不可对带 RegisterStateDriver 的 petFeedMenu 直接调用 API.Skin
-        lua.eval('DaylightUI._Mock.Fire("StyleChanged")')
-        assert not list(mock.GetProtectedViolations().values()), f'猎人喂食菜单战斗守卫触发受保护调用: {list(mock.GetProtectedViolations().values())}'
-        mock.SetInCombat(False)
-        mock.FireEvent('PLAYER_REGEN_ENABLED')
+        assert lua.eval('kkowoUI.Modules.Get("hunterPetFeed") == nil') is True, 'hunterPetFeed 应已下线'
 
-        # 2) WeaponProcs: PR-2 official buffIds mutual exclusion, built-in GEAR yield, combat safety, and legacy fallback stop-loss
+        # WeaponProcs: PR-2 official buffIds mutual exclusion, built-in GEAR yield, combat safety, and legacy fallback stop-loss
         ok2 = lua.eval(r'''(function()
             local F = _G.kkowoUI
             local DUI = _G.DaylightUI
@@ -274,9 +229,9 @@ def run_all():
             return true
         end)()''')
         assert ok2 is True
-        return '猎人安全喂食(6991+useOnKeyDown=false+进战拦护)、WeaponProcs PR-2 官方互斥/内置避让/兜底止损全通过'
+        return 'hunterPetFeed 已下线；WeaponProcs PR-2 官方互斥/内置避让/兜底止损全通过'
 
-    check('回归-06：Phase 3 猎人安全喂食与 WeaponProcs 官方通道/互斥/止损回归', test_06_phase3_regressions)
+    check('回归-06：Phase 3 WeaponProcs 官方通道/互斥/止损回归', test_06_phase3_regressions)
 
     # 7. Phase 4 regression: TooltipDataExt (Disenchant + World node drops w/o duplicate skill + Spell coeff toggle), ScalesBridge bagslot, PolestarSkin API v2
     def test_07_phase4_regressions():
@@ -343,28 +298,15 @@ def run_all():
             _G.ScalesAPI._NotifyInternalFullRefresh()
             assert(tex:IsShown(), "ScalesBridge arrow should reappear on internal Scales-kkowo full refresh via OnRefresh")
 
-            -- 5) PolestarSkin API v2 registration
-            local regScheme, regSkin = nil, nil
-            _G.Polestar.Theme = {
-                RegisterScheme = function(id, spec) regScheme = { id = id, spec = spec }; return true end,
-                RegisterSkin = function(id, spec) regSkin = { id = id, spec = spec }; return true end,
-                Apply = function() end,
-            }
-            local ps = F.Modules.Get("polestarSkin")
-            assert(ps:RegisterNow() == true, "PolestarSkin RegisterNow failed")
-            assert(regScheme and regScheme.id == "kkowo_daylight" and regScheme.spec.api == 2)
-            assert(regSkin and regSkin.id == "kkowo_daylight" and regSkin.spec.scheme == "kkowo_daylight")
-
-            -- 6) ThirdPartySkins skips protected ForeverFishing bars
+            -- 5) ThirdPartySkins skips WorldMapFrame
             local tps = F.Modules.Get("thirdPartySkins")
-            assert(tps:IsProtectedSkipName("ForeverFishingBar") == true)
-            assert(tps:IsProtectedSkipName("ForeverFishingCastActionButton") == true)
+            assert(tps:IsProtectedSkipName("WorldMapFrame") == true)
             return true
         end)()''')
         assert ok is True
-        return 'TooltipDataExt(分解/采集不重复技能/法伤默认关) / ScalesBridge / PolestarSkin v2 / 钓鱼条跳过全部通过'
+        return 'TooltipDataExt(分解/采集不重复技能/法伤默认关) / ScalesBridge / WorldMapFrame 跳过全部通过'
 
-    check('回归-07：Phase 4 TooltipDataExt、ScalesBridge 与 PolestarSkin v2 回归', test_07_phase4_regressions)
+    check('回归-07：Phase 4 TooltipDataExt 与 ScalesBridge 回归', test_07_phase4_regressions)
 
     # 8. Phase 5 regression: Secret-safe HealthTrail / LowHealthVignette / ExecutePulse + zero idle OnUpdate + MotionOn(false) silence
     def test_08_phase5_combatfx_regressions():

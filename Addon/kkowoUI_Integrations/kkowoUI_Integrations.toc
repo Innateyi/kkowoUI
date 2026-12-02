@@ -1,18 +1,15 @@
 ## Interface: 16001
 ## Title: kkowoUI Integrations (DaylightUI Plugin)
-## Notes: 生态联动与扩展：Polestar 皮肤与导航、Scales 背包箭标桥接、第三方皮肤、汉化补齐与鼠标提示数据扩展
+## Notes: 生态联动与扩展：Scales 背包箭标桥接、第三方皮肤、冷却预设、补丁巡检与鼠标提示数据扩展
 ## Author: Mei
 ## Version: 3.0.0
 ## IconTexture: Interface\AddOns\kkowoUI_Media\Media\Icons\kkowoUI
 ## Dependencies: DaylightUI, kkowoUI
-## OptionalDeps: Polestar, Questie, BugSack, GTFO, BigWigs, Scales-kkowo, Scales, OpenMap-kkowo, OpenMap, ForeverFishing-kkowo, ForeverFishing, DungeonsForever
+## OptionalDeps: Questie, BugSack, GTFO, BigWigs, Scales-kkowo, Scales, OpenMap, DungeonsForever, DaylightAddonSkins, DaylightEssentials, DaylightFishing, DaylightRecipes, DaylightUI_HALO, DaylightFieldKit, DaylightJunkDrop, RXPGuides
 ## Category: DaylightUI Plugins
 ## Group: kkowoUI_Integrations
 
 Init.lua
-Data\PolestarNamesData.lua
-Data\PolestarGuideData.lua
-Data\PolestarZh.lua
 Data\ThirdPartyZh.lua
 Data\TooltipExt\Disenchant.lua
 Data\TooltipExt\Nodes.lua
@@ -24,7 +21,5 @@ Data\CooldownPresets.lua
 PatchAndGuard.lua
 ScalesBridge.lua
 CooldownPresets.lua
-PolestarSkin.lua
-PolestarNavPlus.lua
 ThirdPartySkins.lua
 TooltipDataExt.lua

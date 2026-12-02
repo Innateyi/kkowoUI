@@ -51,11 +51,11 @@ def wow_running():
 
 def resolve_default_dir(wow_root=None):
     addons = os.path.join(wow_root or os.environ.get('WOW_FOREVER_DIR', WOW_ROOT), 'Interface', 'AddOns')
-    for name in ('OpenMap-kkowo', 'OpenMap'):
+    for name in ('OpenMap', 'OpenMap-kkowo'):
         cand = os.path.join(addons, name)
         if os.path.isdir(cand):
             return cand
-    return os.path.join(addons, 'OpenMap-kkowo')
+    return os.path.join(addons, 'OpenMap')
 
 
 FILE_PATCHES = [

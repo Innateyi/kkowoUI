@@ -127,14 +127,20 @@ def run_all():
         F = lua.globals().kkowoUI
         DUI = lua.globals().DaylightUI
         assert F is not None and F.VERSION == '3.0.0', 'kkowoUI 核心未初始化'
+        assert lua.globals().Polestar is None, '测试环境应严格无 Polestar'
+        assert lua.globals().DAMAGE_TEXT_FONT == 'Fonts\\ARKai_C.ttf', 'kkowoUI 严禁改写 DAMAGE_TEXT_FONT'
+        assert F.ApplyDamageFont is None, 'F.ApplyDamageFont 应已下线'
         assert DUI._Mock.Plugins.kkowoUI is not None, '未调用 DaylightUI:RegisterPlugin("kkowoUI")'
         assert DUI._Mock.Modules.kkowoUI is not None, '未调用 DaylightUI:RegisterModule("kkowoUI")'
         prints = list(mock.GetPrints().values())
         errs = [p for p in prints if '启动失败' in str(p)]
         assert not errs, f'模块启动报错: {errs}'
         mods = list(F.Modules.All().values())
+        mod_keys = {m.key for m in mods}
+        for retired in ('polestarSkin', 'polestarNav', 'nodeReminder', 'hunterPetFeed'):
+            assert retired not in mod_keys, f'已下线模块仍被注册: {retired}'
         active = sum(1 for m in mods if m._active)
-        return f'已加载 {len(LOAD_ORDER)} 常驻包，注册 {len(mods)} 模块，激活 {active} 个，Plugin/Options 就绪'
+        return f'无 Polestar 加载 {len(LOAD_ORDER)} 常驻包，注册 {len(mods)} 模块，激活 {active} 个，DAMAGE_TEXT_FONT 零写入'
 
     check('5 包架构启动与 DaylightUI Plugin 注册', t_boot)
 
@@ -193,9 +199,9 @@ def run_all():
 
     check('LocaleFix 轻量兜底与上游 PR-1 zhCN 零覆盖验证', t_localefix)
 
-    # 3. DB Schema v3 migration from legacy v2.0.0 SavedVariables
-    def t_db_v3_migration():
-        old_sv = r'''
+    # 3. DB Schema v4 migration from legacy v2 & v3 SavedVariables
+    def t_db_v4_migration():
+        old_sv_v2 = r'''
         KkowoUIDB = {
             version = 2,
             migratedFromHaaland = true,
@@ -215,21 +221,59 @@ def run_all():
         }
         KkowoUICharDB = { xpSession = { gainedXP = 500 } }
         '''
-        l2, m2, _ = boot_all(pre_sv_lua=old_sv)
-        db = l2.globals().kkowoUIDB
-        assert db is not None and db.version == 3, f'DB 未升至 v3: {db and db.version}'
+        l2, m2, _ = boot_all(pre_sv_lua=old_sv_v2)
+        db2 = l2.globals().kkowoUIDB
+        assert db2 is not None and db2.version == 4, f'v2 DB 未升至 v4: {db2 and db2.version}'
         assert l2.globals().KkowoUIDB is None, '旧全局 KkowoUIDB 未清空'
-        assert db.theme is None, '废弃 theme 表未清理'
-        assert db.positions.MarkBar.x == 10 and db.positions.BadPos is None, '坐标清洗异常'
-        assert db.modules.coreHUD is None and db.modules.systemBar is None and db.modules.tooltipStyle is None, '废弃模块键未清理'
-        assert db.modules.markBar.iconSize == 26, '有效模块设置丢失'
-        assert db.modules.channelBar.worldChannelName == '自定义世界', 'chatBar 偏好未迁至 channelBar'
-        assert db.modules.macroAndSocial.autoPickBestReward is True, 'questAuto.pickBestReward 未迁移'
-        # 校验 DB.lua 受损表恢复与移除旧 whisperSound 迁移
-        assert db.modules.channelBar.whisperSound is None, '废弃 whisperSound 不应再从旧 chatBar 迁移'
-        return 'v2 存档无缝升至 Schema v3：废弃键已清洗，有效偏好已继承'
+        assert db2.theme is None, '废弃 theme 表未清理'
+        assert db2.positions.MarkBar.x == 10 and db2.positions.BadPos is None, '坐标清洗异常'
+        assert db2.modules.coreHUD is None and db2.modules.systemBar is None and db2.modules.tooltipStyle is None, '废弃模块键未清理'
+        assert db2.modules.markBar.iconSize == 26 and db2.modules.markBar.mode == 'ring', 'markBar 偏好丢失或 mode 未初始化为 ring'
+        assert db2.modules.channelBar.worldChannelName == '自定义世界', 'chatBar 偏好未迁至 channelBar'
+        assert db2.modules.macroAndSocial.autoPickBestReward is True, 'questAuto.pickBestReward 未迁移'
+        assert db2.modules.channelBar.whisperSound is None, '废弃 whisperSound 不应再从旧 chatBar 迁移'
 
-    check('Schema v3 存档迁移与废弃键清理', t_db_v3_migration)
+        # v3 -> v4 专项迁移：nodeReminder CVar 恢复 + 废弃键清理 + markBar.mode="ring"
+        old_sv_v3 = r'''
+        kkowoUIDB = {
+            version = 3,
+            positions = {
+                HunterPetFeed = { point = "CENTER", relPoint = "CENTER", x = 0, y = 0 },
+            },
+            modules = {
+                polestarSkin = { enabled = true },
+                polestarNav = { enabled = true },
+                hunterPetFeed = { enabled = true },
+                nodeReminder = {
+                    enabled = true,
+                    savedCVars = { softTargetInteract = "1", SoftTargetInteractRange = "15" },
+                    savedSparkleCVar = "0",
+                },
+                polishAndAudio = { enabled = true, damageFont = "youshe", damageFontCustom = "x", muteHitGroan = false },
+                thirdPartySkins = { enabled = true, skinForeverFishing = true, skinOpenMap = true },
+                waypointBridge = { enabled = true, syncPinToPolestar = true, syncPolestarBeam = false, dedupPolestarPin = true },
+                markBar = { enabled = true, iconSize = 24 },
+            },
+        }
+        '''
+        l3, m3, _ = boot_all(pre_sv_lua=old_sv_v3)
+        db3 = l3.globals().kkowoUIDB
+        assert db3.version == 4, f'v3 DB 未升至 v4: {db3.version}'
+        assert db3.modules.polestarSkin is None and db3.modules.polestarNav is None, 'Polestar 废弃模块键未清理'
+        assert db3.modules.nodeReminder is None and db3.modules.hunterPetFeed is None, 'nodeReminder/hunterPetFeed 未清理'
+        assert db3.modules.polishAndAudio.damageFont is None and db3.modules.polishAndAudio.damageFontCustom is None, 'damageFont* 未清理'
+        assert db3.modules.polishAndAudio.muteHitGroan is False, '有效静音偏好不应丢失'
+        assert db3.modules.thirdPartySkins.skinForeverFishing is None and db3.modules.thirdPartySkins.skinOpenMap is None, '废弃皮肤子键未清理'
+        assert db3.modules.waypointBridge.syncPinToPolestar is None and db3.modules.waypointBridge.dedupPolestarPin is None, 'WaypointBridge Polestar 子键未清理'
+        assert db3.modules.markBar.mode == 'ring' and db3.modules.markBar.iconSize == 24, 'v4 迁移 markBar.mode 未初始化为 ring'
+        assert db3.positions.HunterPetFeed is None, 'HunterPetFeed 坐标残留未清理'
+        assert m3.GetCVarValue('softTargetInteract') == '1', f'softTargetInteract 未恢复: {m3.GetCVarValue("softTargetInteract")}'
+        assert m3.GetCVarValue('SoftTargetInteractRange') == '15', 'SoftTargetInteractRange 未恢复'
+        assert m3.GetCVarValue('outlineModeShowLootEffectWhenDisabled') == '0', 'savedSparkleCVar 未恢复'
+        assert l3.globals().DAMAGE_TEXT_FONT == 'Fonts\\ARKai_C.ttf', '迁移过程不应触碰 DAMAGE_TEXT_FONT'
+        return 'v2/v3 存档无缝升至 Schema v4：nodeReminder CVar 已恢复、废弃键全清理、markBar.mode="ring"'
+
+    check('Schema v4 存档迁移与废弃键清理', t_db_v4_migration)
 
     # 4. Combat LoD load of KeybindBoard + combat lock protection
     def t_keybind_board():
@@ -295,7 +339,7 @@ def run_all():
                     end
                 end
             end
-            return found >= 25
+            return found >= 20
         end)()''')
         assert ok_opts is True, '/dui 插件设置页未采用 get/set/default 单一数据源'
         return f'/kk 与 /dui 路由全通过，selftest {F.db.selftest.passed} 项全绿，test edge {rep["pass"]}/{rep["pass"]} 通过'
@@ -359,12 +403,11 @@ def run_all():
         assert len(list(tg_mod.ROUTES.keys())) >= 15, 'TransportGuide 航线区域不足 15 个'
         assert len(list(DUI._Mock.TooltipLines.unit.values())) >= 1, 'TransportGuide 未接入 me.AddTooltipLines("unit")'
 
-        # WorldNames & NodeReminder
+        # WorldNames
         wn_mod = F.Modules.Get('worldNames')
         assert wn_mod.Translate("Portal to Grom'gol") == '传送门：格罗姆高', 'WorldNames 翻译失败'
         assert wn_mod.Translate('已汉化传送门') is None, 'WorldNames 不应改动中文名'
-        nr_mod = F.Modules.Get('nodeReminder')
-        assert nr_mod.ClassifyName('宁神花') == 'herbs' and nr_mod.ClassifyName('富瑟银矿') == 'ore', 'NodeReminder 分类失败'
+        assert F.Modules.Get('nodeReminder') is None, 'nodeReminder 应已下线'
 
         # MarkBar: SecureActionButtonTemplate & Mover
         mb_fr = lua.globals().kkowoUI_MarkBar
@@ -375,7 +418,7 @@ def run_all():
         mock.RunSlash('/kk', 'friendly city')
         mock.RunSlash('/kk', 'perf')
         mock.RunSlash('/kk', 'perf')
-        return 'ChannelBar / DataTexts(instances+xprate) / TransportGuide / WorldNames / NodeReminder / MarkBar / NameplateAndPerf 全部通过'
+        return 'ChannelBar / DataTexts(instances+xprate) / TransportGuide / WorldNames / MarkBar / NameplateAndPerf 全部通过'
 
     check('Phase 2 独占 QoL 与精简频道条功能验证', t_phase2_qol)
 
@@ -432,18 +475,18 @@ def run_all():
 
     check('Phase 3 ClassPack 职业套件与 PR-2 官方武器触发通道', t_phase3_classpack)
 
-    # 9. Phase 4 Integrations: PatchAndGuard, ScalesBridge, PolestarSkin, PolestarNavPlus, ThirdPartySkins, TooltipDataExt, PolestarZh/ThirdPartyZh
+    # 9. Phase 4 Integrations: PatchAndGuard, ScalesBridge, ThirdPartySkins, TooltipDataExt, CooldownPresets
     def t_phase4_integrations():
         F = lua.globals().kkowoUI
         DUI = lua.globals().DaylightUI
 
-        # 1) ThirdPartySkins: BugSack, ForeverFishing, OpenMap, DungeonsForever registered; NO Auctionator skin
+        # 1) ThirdPartySkins: ONLY BugSack & DungeonsForever (+ ScalesBridge); NO ForeverFishing/OpenMap/Auctionator skins
         skins = DUI._Mock.Skins
         assert skins['BugSack'] is not None, 'BugSack 皮肤未注册'
-        assert skins['ForeverFishing-kkowo'] is not None, 'ForeverFishing 皮肤未注册'
-        assert skins['OpenMap-kkowo'] is not None, 'OpenMap 皮肤未注册'
         assert skins['DungeonsForever'] is not None, 'DungeonsForever 皮肤未注册'
         assert skins['Scales-kkowo'] is not None, 'Scales 皮肤未注册'
+        assert skins['ForeverFishing-kkowo'] is None and skins['ForeverFishing'] is None, 'ForeverFishing 皮肤应已移除'
+        assert skins['OpenMap-kkowo'] is None and skins['OpenMap'] is None, 'OpenMap 皮肤应已交由 Addon Skins 接管'
         assert skins['Auctionator'] is None, '决策已明确停用 Auctionator 皮肤，严禁注册'
 
         # 2) TooltipDataExt: all 4 tooltip kinds registered + MIT license preserved
@@ -455,29 +498,32 @@ def run_all():
         assert tt_mod.GetDB(tt_mod).gatheringDrops is True
         assert tt_mod.GetDB(tt_mod).spellCoefficients is False
 
-        # 3) PolestarNavPlus: 27 dungeon maps & nearby mob bridge
-        pn = F.Modules.Get('polestarNav')
-        assert pn is not None and len(list(pn.ZONE_DUNGEON_MAPS.keys())) == 27
-        assert lua.globals().kkowoUI_PolestarHasNearbyQuestMob is not None
-
-        # 4) PatchAndGuard: ForeverFishing me.Override("QoL", "fishClick", false)
+        # 3) PatchAndGuard: DaylightFishing me.Override("QoL", "fishClick", false) + OpenMap (not OpenMap-kkowo) + plugin_zhcn_patch check
         ok_pg = lua.eval(r'''(function()
             local F = _G.kkowoUI
             local DUI = _G.DaylightUI
             local origLoaded = F.IsAddOnLoaded
             F.IsAddOnLoaded = function(n)
-                if n == "ForeverFishing-kkowo" then return true end
+                if n == "DaylightFishing" or n == "OpenMap" or n == "DaylightFieldKit" or n == "DaylightJunkDrop" then return true end
                 return origLoaded(n)
             end
             local pg = F.Modules.Get("patchAndGuard")
-            local on = pg:SyncForeverFishingOverride()
+            local on = pg:SyncFishingOverride()
             local ov = DUI._Mock.Overrides["QoL.fishClick"]
+            local patches = F.CheckPatches()
+            local ids = {}
+            for _, p in ipairs(patches) do ids[p.id] = p.ok end
             F.IsAddOnLoaded = origLoaded
+            pg:SyncFishingOverride()
             return on == true and ov == false
+                and ids["openmap_perf"] == true
+                and ids["plugin_zhcn_fieldkit"] == false
+                and ids["plugin_zhcn_junkdrop"] == false
+                and ids["polestar_nav_opt"] == nil
         end)()''')
-        assert ok_pg is True, 'ForeverFishing 防冲突未调用 me.Override("QoL", "fishClick", false)'
+        assert ok_pg is True, 'PatchAndGuard DaylightFishing Override 或 OpenMap/plugin_zhcn_patch 巡检异常'
 
-        # 5) CooldownPresets (PR-3): 9 class presets registered via me.AddCooldownPreset
+        # 4) CooldownPresets (PR-3): 9 class presets registered via me.AddCooldownPreset
         cdp = F.Modules.Get('cdPresets')
         assert cdp is not None and cdp._active is True, 'cdPresets 模块未激活'
         assert cdp.GetRegisteredCount(cdp) == 9, f'应注册 9 个职业 CDM 预设，实际 {cdp.GetRegisteredCount(cdp)}'
@@ -485,7 +531,7 @@ def run_all():
             pk = f'kkowoUI:cdm_{cls.lower()}'
             pr = DUI._Mock.CooldownPresets[pk]
             assert pr is not None and pr['class'] == cls and pr.data.shape == 'bar' and pr.data.onReady == 'hide', f'缺少职业 CDM 预设: {cls}'
-        return 'Integrations 全通过（Skins 无 Auctionator / TooltipDataExt 3 开关+MIT / PolestarNavPlus 27 副本 / ForeverFishing Override / PR-3 9 职业 CDM 预设）'
+        return 'Integrations 全通过（Skins 仅留 DF+BugSack / TooltipDataExt 3 开关+MIT / DaylightFishing Override+补丁巡检 / PR-3 9 职业 CDM 预设）'
 
     check('Phase 4 Integrations 生态联动、TooltipDataExt 与 PR-3 CDM 预设', t_phase4_integrations)
 
