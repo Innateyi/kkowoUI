@@ -1957,7 +1957,7 @@ def run(addons_dir=None, check_only=False, wow_root=None, backup_root=None):
         if not os.path.isdir(addon_dir):
             continue
         found_any = True
-        ver = get_version(addon_dir, toc_name)
+        ver = get_version(addon_dir, toc_name).lstrip('v')
         safe_ver = re.sub(r'[<>:"/\\|?*]', '_', ver)
         bdir = os.path.join(broot, f'{addon_name}_{safe_ver}_原版')
 

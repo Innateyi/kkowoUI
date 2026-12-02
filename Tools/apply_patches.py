@@ -16,6 +16,7 @@ PATCH_LIST = [
     'openmap_restore_name.py',
     'openmap_perf_optimize.py',
     'plugin_zhcn_patch.py',
+    'bigwigs_classic_forever_toc.py',
     'scales_kkowo_rename.py',
 ]
 

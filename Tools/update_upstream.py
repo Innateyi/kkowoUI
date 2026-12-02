@@ -164,12 +164,14 @@ UPSTREAM_SPECS = [
     },
     {
         'key': 'BugGrabber',
-        'repo': 'funkydude/BugGrabber',
+        'source': 'manual',
+        'repo': 'CurseForge / WowAce',
         'asset_glob': 'BugGrabber-*.zip',
         'exclude_glob': None,
         'primary_folder': '!BugGrabber',
         'allow_folders': {'!BugGrabber'},
-        'mode': 'addon',
+        'mode': 'manual',
+        'note': '仅在 CurseForge / WowAce 发布（无 GitHub Releases）',
     },
     {
         'key': 'OpenMap',
@@ -178,7 +180,7 @@ UPSTREAM_SPECS = [
         'exclude_glob': None,
         'primary_folder': 'OpenMap',
         'allow_folders': {'OpenMap'},
-        # 已还原为标准名 OpenMap（保留 v2 深层性能补丁与非 zhCN 精简），只拉取做 Diff 审核，不盲目覆盖
+        # 已还原为标准名 OpenMap（保留 v3 深层性能补丁与非 zhCN 精简），只拉取做 Diff 审核，不盲目覆盖
         'mode': 'vendor_diff',
     },
 ]
@@ -345,6 +347,9 @@ def cmd_check(specs):
     updates = []
     for s in specs:
         loc = local_version(s['primary_folder']) or '(未安装)'
+        if s.get('source') == 'manual':
+            print(f'{s["key"]:<24} | {loc:<16} | {"(手动/CurseForge)":<20} | {"-":<10} | {s.get("note", "需手动检查")}')
+            continue
         try:
             rel = fetch_latest_meta(s)
             tag = rel.get('tag_name') or ''
@@ -495,6 +500,9 @@ def cmd_fetch(specs, force=False):
     fetched = []
     for s in specs:
         loc = local_version(s['primary_folder']) or '(未安装)'
+        if s.get('source') == 'manual':
+            print(f'[SKIP] {s["key"]}: 本地 {loc}，{s.get("note", "仅支持手动更新")}')
+            continue
         try:
             rel = fetch_latest_meta(s)
         except Exception as e:
