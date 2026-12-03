@@ -31,12 +31,12 @@
     {
       "id": "DaylightEssentials",
       "category": "new_third_party",
-      "version": "1.17.0",
+      "version": "1.17.1",
       "enabled": true,
       "includeInFriendPack": true,
-      "sourceRoot": "pluginsPool",
+      "sourceRoot": "upstreamDownloads",
       "layout": "unwrap",
-      "source": "DaylightEssentials-v1.17.0-forever",
+      "source": "DaylightEssentials-v1.17.1-forever",
       "targets": [
         "DaylightEssentials"
       ],
@@ -69,12 +69,12 @@
     {
       "id": "DaylightRecipes",
       "category": "new_third_party",
-      "version": "5.0.0",
+      "version": "5.0.1",
       "enabled": true,
       "includeInFriendPack": true,
-      "sourceRoot": "pluginsPool",
+      "sourceRoot": "upstreamDownloads",
       "layout": "expand",
-      "source": "DaylightRecipes-v5.0.0-forever",
+      "source": "DaylightRecipes-v5.0.1-forever",
       "targets": [
         "DaylightRecipes",
         "DaylightRecipes_Data",
@@ -226,12 +226,12 @@
     {
       "id": "GTFO",
       "category": "upstream_cache",
-      "version": "6.12.4",
+      "version": "6.12.5",
       "enabled": true,
       "includeInFriendPack": true,
       "sourceRoot": "upstreamDownloads",
       "layout": "unwrap",
-      "source": "GTFO-6.12.4",
+      "source": "GTFO-6.12.5",
       "targets": [
         "GTFO"
       ],

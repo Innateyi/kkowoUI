@@ -203,14 +203,11 @@ UPSTREAM_SPECS = [
         # 已还原为标准名 OpenMap（保留 v3 深层性能补丁与非 zhCN 精简），只拉取做 Diff 审核，不盲目覆盖
         'mode': 'vendor_diff',
     },
-    # CurseForge 官方 API v1 受控清单（自动筛选无限服 1.60.1 正式版）
+    # 上游作者在 CurseForge 关闭第三方 API 分发（allowModDistribution=false），但均在官方 GitHub Releases 同步发布 *-forever.zip
     {
         'key': 'DaylightAddonSkins',
-        'source_type': 'curseforge',
-        'mod_id': 1799579,
-        'slug': 'daylightui-addon-skins',
-        'game_version': CF_FOREVER_GAME_VERSION,
-        'asset_glob': '*.zip',
+        'repo': 'Glowey-Glow/DaylightAddonSkins',
+        'asset_glob': 'DaylightAddonSkins-*-forever.zip',
         'exclude_glob': None,
         'primary_folder': 'DaylightAddonSkins',
         'allow_folders': {'DaylightAddonSkins'},
@@ -218,11 +215,8 @@ UPSTREAM_SPECS = [
     },
     {
         'key': 'DaylightEssentials',
-        'source_type': 'curseforge',
-        'mod_id': 1802092,
-        'slug': 'daylight-essentials',
-        'game_version': CF_FOREVER_GAME_VERSION,
-        'asset_glob': '*.zip',
+        'repo': 'Glowey-Glow/DaylightEssentials',
+        'asset_glob': 'DaylightEssentials-*-forever.zip',
         'exclude_glob': None,
         'primary_folder': 'DaylightEssentials',
         'allow_folders': {'DaylightEssentials'},
@@ -230,11 +224,8 @@ UPSTREAM_SPECS = [
     },
     {
         'key': 'DaylightFishing',
-        'source_type': 'curseforge',
-        'mod_id': 1799572,
-        'slug': 'daylight-fishing',
-        'game_version': CF_FOREVER_GAME_VERSION,
-        'asset_glob': '*.zip',
+        'repo': 'Glowey-Glow/DaylightFishing',
+        'asset_glob': 'DaylightFishing-*-forever.zip',
         'exclude_glob': None,
         'primary_folder': 'DaylightFishing',
         'allow_folders': {'DaylightFishing'},
@@ -242,11 +233,8 @@ UPSTREAM_SPECS = [
     },
     {
         'key': 'DaylightRecipes',
-        'source_type': 'curseforge',
-        'mod_id': 1801403,
-        'slug': 'daylight-recipes',
-        'game_version': CF_FOREVER_GAME_VERSION,
-        'asset_glob': '*.zip',
+        'repo': 'Glowey-Glow/DaylightRecipes',
+        'asset_glob': 'DaylightRecipes-*-forever.zip',
         'exclude_glob': None,
         'primary_folder': 'DaylightRecipes',
         'allow_folders': {'DaylightRecipes', 'DaylightRecipes_Data', 'DaylightRecipes_GatherData'},
@@ -254,16 +242,14 @@ UPSTREAM_SPECS = [
     },
     {
         'key': 'DaylightJunkDrop',
-        'source_type': 'curseforge',
-        'mod_id': 1815891,
-        'slug': 'junk-drop-daylightui-plugin',
-        'game_version': CF_FOREVER_GAME_VERSION,
-        'asset_glob': '*.zip',
+        'repo': 'codewithbjim/DaylightJunkDrop',
+        'asset_glob': 'DaylightJunkDrop-*-forever.zip',
         'exclude_glob': None,
         'primary_folder': 'DaylightJunkDrop',
         'allow_folders': {'DaylightJunkDrop'},
         'mode': 'addon',
     },
+    # CurseForge 官方 API v1 受控清单（allowModDistribution=true，自动筛选无限服 1.60.1 正式版）
     {
         'key': 'LFGFilters_DUI',
         'source_type': 'curseforge',
@@ -734,15 +720,15 @@ def cmd_check(specs):
                 elif loc == '(未安装)':
                     st = '未安装' if dl_url else '未安装（需手动或配 Key）'
                     updates.append((s, rel, aname))
-                    if not dl_url and page_url:
-                        manual_links.append((s['key'], tag, page_url))
+                    if not dl_url and (rel.get('download_blocked_reason') or page_url):
+                        manual_links.append((s['key'], tag, rel.get('download_blocked_reason') or page_url))
                 elif norm_ver(loc) == norm_ver(tag):
                     st = '已是最新'
                 else:
                     st = '有新版可更' if dl_url else '有新版可更（只读）'
                     updates.append((s, rel, aname))
-                    if not dl_url and page_url:
-                        manual_links.append((s['key'], tag, page_url))
+                    if not dl_url and (rel.get('download_blocked_reason') or page_url):
+                        manual_links.append((s['key'], tag, rel.get('download_blocked_reason') or page_url))
                 print(f'{s["key"]:<22} | {src_lbl:<10} | {loc:<16} | {tag:<20} | {dt:<10} | {st}')
             except Exception as e:
                 print(f'{s["key"]:<22} | {src_hint:<10} | {loc:<16} | {"(查询失败)":<20} | {"":<10} | {e}')
@@ -750,9 +736,9 @@ def cmd_check(specs):
         _CF_STATE['defer_warn'] = False
     _flush_cf_notice()
     if manual_links:
-        print('\n以下可更新插件当前无法直接通过 API 下载（配好 Core API Key 后可自动拉取，或手动下载后用 --import-zip 导入）：')
-        for k, tag, url in manual_links:
-            print(f'  - {k} ({tag}): {url}')
+        print('\n以下可更新插件当前无法直接通过 API 下载：')
+        for k, tag, reason in manual_links:
+            print(f'  - {k} ({tag}): {reason}')
     return updates
 
 
