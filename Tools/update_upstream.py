@@ -298,6 +298,16 @@ UPSTREAM_SPECS = [
         'allow_folders': {'GTFO'},
         'mode': 'addon',
     },
+    {
+        'key': 'Scales',
+        'repo': 'Rottgar85/Scales',
+        'asset_glob': 'Scales-*.zip',
+        'exclude_glob': None,
+        'primary_folder': 'Scales-kkowo',
+        'allow_folders': {'Scales'},
+        # 本地为脱钩改名仓 D:\code\wow\Scales-kkowo，只拉取上游做 Diff 审核，不盲目覆盖
+        'mode': 'vendor_diff',
+    },
 ]
 
 SPEC_BY_KEY = {s['key'].lower(): s for s in UPSTREAM_SPECS}
@@ -1072,7 +1082,8 @@ def main():
         applied = []
         for s, tag, zp in fetched:
             if s['mode'] == 'vendor_diff':
-                print(f'[INFO] {s["key"]} 为人工审核基准包，已下载至 {zp} 并生成 Diff 报告，需人工审核后再同步。')
+                extra = '（可用 python -I Tools/sync_daylight_pr.py --analyze / --apply 同步到 DaylightUI-PR）' if s['key'] == 'DaylightUI' else ''
+                print(f'[INFO] {s["key"]} 为人工审核基准包，已下载至 {zp} 并生成 Diff 报告，需人工审核后再同步。{extra}')
                 continue
             install_zip_clean(
                 zp,
