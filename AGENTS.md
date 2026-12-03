@@ -78,7 +78,7 @@ Addon/
 Patches/
 ├── openmap_restore_name.py        # OpenMap-kkowo 还原标准名 OpenMap（含 SV 表名迁移）
 ├── openmap_perf_optimize.py       # OpenMap 开图/缩放/关图性能优化补丁（v3，含全局签名）
-├── polestar_nav_optimize.py       # Polestar 0.4.4.2 导航/怪区优化补丁（v6，跳过官方已修复的 MobMarkers）
+├── polestar_nav_optimize.py       # Polestar 0.4.4.2 导航/怪区优化 + DaylightUI 拍卖行桥接补丁（v7，跳过官方已修复的 MobMarkers）
 ├── plugin_zhcn_patch.py           # FieldKit / JunkDrop / HALO 加载期与运行时简体中文补丁（层 2）
 ├── bigwigs_classic_forever_toc.py # BigWigs_Classic v12.1.3+ Forever 16001/camelot TOC 补丁
 └── scales_kkowo_rename.py         # Scales 可选脱钩改名脚本

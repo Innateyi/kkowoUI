@@ -622,23 +622,104 @@ DaylightUIAuctionDB = { [1] = 2 }
             with tempfile.TemporaryDirectory(prefix='kk_s3_stage_') as tmp:
                 overlays = mfp.stage_patched_overlays(plan, tmp)
 
-                # 1) Polestar v6 nav patch verified on staged copy + MobMarkers.lua untouched + original zip untouched
+                # 1) Polestar v7 nav + DUI AH search patch verified on staged copy + MobMarkers.lua untouched + original zip untouched
                 ps_dir = pathlib.Path(overlays['Polestar']['dir'])
                 ps_toc = (ps_dir / 'Polestar.toc').read_text(encoding='utf-8')
                 ps_walk = (ps_dir / 'Nav' / 'Walk.lua').read_text(encoding='utf-8')
                 ps_follow = (ps_dir / 'Nav' / 'Follow.lua').read_text(encoding='utf-8')
                 ps_engine = (ps_dir / 'Core' / 'Engine.lua').read_text(encoding='utf-8')
-                assert '[kkowo-polestar-nav v6]' in ps_toc, 'Polestar.toc 暂存副本缺少 v6 补丁标记'
-                assert '[kkowo-polestar-nav v6]' in ps_walk, 'Polestar Nav/Walk.lua 缺少 v6 补丁标记'
+                ps_materials = (ps_dir / 'Core' / 'Materials.lua').read_text(encoding='utf-8')
+                assert '[kkowo-polestar-nav v7]' in ps_toc, 'Polestar.toc 暂存副本缺少 v7 补丁标记'
+                assert '[kkowo-polestar-nav v7]' in ps_walk, 'Polestar Nav/Walk.lua 缺少 v7 补丁标记'
                 assert 'ns._kkowoNavOpt = true' in ps_engine, 'Polestar Core/Engine.lua 缺少 _kkowoNavOpt 签名'
-                assert 'kkowoUI_PolestarHasNearbyQuestMob' not in ps_engine and 'kkowoUI_PolestarHasNearbyQuestMob' not in ps_walk, 'Polestar v6 不应再残留旧版 kkowoUI_PolestarHasNearbyQuestMob'
-                assert '[kkowo-polestar-nav v6]' in ps_follow and '[kkowo-polestar-nav v6]' in ps_engine
+                assert 'kkowoUI_PolestarHasNearbyQuestMob' not in ps_engine and 'kkowoUI_PolestarHasNearbyQuestMob' not in ps_walk, 'Polestar v7 不应再残留旧版 kkowoUI_PolestarHasNearbyQuestMob'
+                assert '[kkowo-polestar-nav v7]' in ps_follow and '[kkowo-polestar-nav v7]' in ps_engine
+                assert '[kkowo-polestar-nav v7]' in ps_materials and 'D.AuctionHouseSearch' in ps_materials, 'Polestar Core/Materials.lua 缺少 DaylightUI 拍卖行桥接补丁'
                 import zipfile as _zf
                 with _zf.ZipFile(plan['third_party_specs']['Polestar']['src'], 'r') as _pz:
                     orig_ps_toc = _pz.read('Polestar/Polestar.toc').decode('utf-8', 'replace')
                     orig_mob = _pz.read('Polestar/Maps/MobMarkers.lua')
-                assert '[kkowo-polestar-nav v6]' not in orig_ps_toc, '严禁修改 Upstream/downloads 中的原始 Polestar zip'
-                assert (ps_dir / 'Maps' / 'MobMarkers.lua').read_bytes() == orig_mob, 'v6 补丁不应修改已由 0.4.4.2 原生修复的 Maps/MobMarkers.lua'
+                assert '[kkowo-polestar-nav v7]' not in orig_ps_toc, '严禁修改 Upstream/downloads 中的原始 Polestar zip'
+                assert (ps_dir / 'Maps' / 'MobMarkers.lua').read_bytes() == orig_mob, 'v7 补丁不应修改已由 0.4.4.2 原生修复的 Maps/MobMarkers.lua'
+
+                # 1.2) Lua 5.1 functional regression: Polestar Materials.Search bridges into DaylightUI AH and falls back to native AH when swapped
+                from lupa.lua51 import LuaRuntime
+                _plua = LuaRuntime(unpack_returned_tuples=True)
+                _plua.globals()._MAT_SRC = ps_materials
+                _plua.execute(r'''
+                    local events = {}
+                    local cached = { [2589] = "Linen Cloth" }
+                    local requested = {}
+                    local ns = {
+                        Compat = {
+                            Now = function() return 1000 end,
+                            Readable = function(v) return v end,
+                            GetItemName = function(id) return cached[id] end,
+                        },
+                        RegisterDefaults = function() end,
+                        RegisterMigration = function() end,
+                        RegisterEvent = function(ev, fn) events[ev] = fn end,
+                        On = function() end,
+                        OnLogin = function() end,
+                        After = function(_, fn) fn() end,
+                        Fire = function() end,
+                        GamepadUI = function() return false end,
+                    }
+                    local duiOpen = true
+                    local blizzCalls, duiCalls = {}, {}
+                    AuctionHouseFrame = {
+                        name = "AuctionHouseFrame",
+                        IsShown = function() return true end,
+                        CommoditiesBuyFrame = { IsShown = function() return false end },
+                        ItemBuyFrame = { IsShown = function() return false end },
+                        SelectBrowseResult = function(_, res) blizzCalls[#blizzCalls + 1] = res end,
+                    }
+                    DaylightUIAuctionHouse = {
+                        name = "DaylightUIAuctionHouse",
+                        IsShown = function() return duiOpen end,
+                    }
+                    DaylightUI = {
+                        AuctionHouseShown = function() return duiOpen end,
+                        AuctionHouseSearch = function(text, itemID, count)
+                            duiCalls[#duiCalls + 1] = { text = text, itemID = itemID, count = count }
+                            return true
+                        end,
+                    }
+                    C_Item = {
+                        RequestLoadItemDataByID = function(id) requested[#requested + 1] = id end,
+                    }
+                    C_AuctionHouse = {
+                        MakeItemKey = function(id) return { itemID = id } end,
+                        GetItemKeyInfo = function(key)
+                            local n = cached[key.itemID]
+                            return n and { itemName = n, isCommodity = true } or nil
+                        end,
+                        IsThrottledMessageSystemReady = function() return true end,
+                    }
+                    local chunk, err = loadstring(_MAT_SRC, "@Polestar/Core/Materials.lua")
+                    assert(chunk, err)
+                    chunk("Polestar", ns)
+                    local M = ns.Materials
+                    assert(M.AuctionFrame() == DaylightUIAuctionHouse, "DUI AH open -> anchor to DaylightUIAuctionHouse")
+                    assert(M.CanSearch() == true, "DUI AH searchable")
+                    assert(M.SearchWait() == false, "DUI AH does not stall Search button")
+                    assert(M.Search(2589, 15) == true, "DUI AH search succeeded")
+                    assert(#duiCalls == 1 and duiCalls[1].text == "Linen Cloth" and duiCalls[1].itemID == 2589 and duiCalls[1].count == 15)
+                    assert(#blizzCalls == 0, "must not poke parked Blizzard AuctionHouseFrame while DUI AH is active")
+                    -- Uncached item waits for ITEM_DATA_LOAD_RESULT then triggers DaylightUI search once
+                    assert(M.Search(4306, 20) == true)
+                    assert(#requested == 1 and requested[1] == 4306)
+                    assert(#duiCalls == 1)
+                    cached[4306] = "Silk Cloth"
+                    events.ITEM_DATA_LOAD_RESULT("ITEM_DATA_LOAD_RESULT", 4306, true)
+                    assert(#duiCalls == 2 and duiCalls[2].text == "Silk Cloth" and duiCalls[2].itemID == 4306 and duiCalls[2].count == 20)
+                    -- Swap to Blizzard AH -> falls back cleanly to native SelectBrowseResult
+                    duiOpen = false
+                    assert(M.AuctionFrame() == AuctionHouseFrame, "native AH open -> anchor to AuctionHouseFrame")
+                    assert(M.Search(2589, 5) == true)
+                    assert(#blizzCalls == 1 and blizzCalls[1].itemKey.itemID == 2589)
+                    assert(#duiCalls == 2)
+                ''')
 
                 # 1.5) KkowoGuides non-LoD Format 12 pack & Defaults.lua verified
                 kkg_src = pathlib.Path(plan['third_party_specs']['KkowoGuides']['src'])
@@ -682,7 +763,7 @@ DaylightUIAuctionDB = { [1] = 2 }
                 orig_jd = (pool_root / 'DaylightJunkDrop-v1.3.0-forever' / 'DaylightJunkDrop' / 'JunkDrop.lua').read_text(encoding='utf-8')
                 assert 'kkowo-plugin-zhcn' not in orig_fk, '严禁修改 DaylightUI-Plugins 中的 FieldKit 源码'
                 assert 'kkowo-plugin-zhcn' not in orig_jd, '严禁修改 DaylightUI-Plugins 中的 JunkDrop 源码'
-                checked.append('Polestar v6 补丁 + KkowoGuides + FieldKit/JunkDrop/HALO 中文补丁 + 上游零改动')
+                checked.append('Polestar v7 补丁 + KkowoGuides + FieldKit/JunkDrop/HALO 中文补丁 + 上游零改动')
 
         # 5) Sandbox test of Patches/openmap_restore_name.py including SV table rename restoration + old OpenMap.lua archiving
         om_spec = importlib.util.spec_from_file_location('om_restore_test', REPO / 'Patches' / 'openmap_restore_name.py')
@@ -738,7 +819,7 @@ DaylightUIAuctionDB = { [1] = 2 }
             at = (ch_dir / 'AddOns.txt').read_text(encoding='utf-8')
             assert 'OpenMap: enabled' in at and 'OpenMap-kkowo' not in at
 
-        return 'Polestar v6 补丁+原 zip 零改动 / KkowoGuides / OpenMap 还原+表名回写+性能补丁 / FieldKit+JunkDrop+HALO 中文补丁全通过'
+        return 'Polestar v7 补丁(含DUI拍卖行桥接)+原 zip 零改动 / KkowoGuides / OpenMap 还原+表名回写+性能补丁 / FieldKit+JunkDrop+HALO 中文补丁全通过'
 
     check('回归-11：暂存补丁校验、OpenMap 还原（含 SV 表名回写）与上游源码零改动', test_11_staged_patches_and_openmap_restore)
 

@@ -217,7 +217,7 @@
       "savedVariables": [
         "Polestar.lua"
       ],
-      "notes": "Polestar v0.4.4.2 净包（仅 14 目录，剔除 Polestar_Arcade 与 8 个非 zhCN 外语包；经 polestar_nav_optimize v6 补丁优化）"
+      "notes": "Polestar v0.4.4.2 净包（仅 14 目录，剔除 Polestar_Arcade 与 8 个非 zhCN 外语包；经 polestar_nav_optimize v7 补丁优化）"
     },
     {
       "id": "BigWigs_Classic",
