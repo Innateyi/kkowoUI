@@ -8,7 +8,7 @@ local _G = _G
 local type, tostring, tonumber = type, tostring, tonumber
 local pairs, ipairs, pcall, xpcall, select = pairs, ipairs, pcall, xpcall, select
 local math_floor, math_abs, math_huge = math.floor, math.abs, math.huge
-local string_format = string.format
+local string_byte, string_format = string.byte, string.format
 local CreateFrame = CreateFrame
 local InCombatLockdown = InCombatLockdown
 local GetTime = GetTime
@@ -99,6 +99,12 @@ function F.GetCardColors()
     }
 end
 
+local CJK_CLIENT_FONTS = {
+    zhCN = "Fonts\\ARKai_T.ttf",
+    zhTW = "Fonts\\blei00d.TTF",
+    koKR = "Fonts\\2002.ttf",
+}
+
 function F.GetFont()
     local api = F.API()
     if api and type(api.Font) == "function" then
@@ -108,6 +114,41 @@ function F.GetFont()
         end
     end
     return "Fonts\\ARKai_T.ttf"
+end
+
+-- 面向 EditBox 与裸 SetFont 的 CJK 安全字体：避免西文字体直接 SetFont 导致中文变方块
+function F.GetSafeFont()
+    local f = F.GetFont()
+    local loc = (_G.GetLocale and _G.GetLocale()) or (F.DUI() and F.DUI().LOCALE) or ""
+    local cjk = CJK_CLIENT_FONTS[loc]
+    if cjk and type(f) == "string" then
+        local low = f:lower():gsub("/", "\\")
+        if low:find("daylightui\\media\\fonts\\", 1, true) then
+            return cjk
+        end
+    end
+    return f
+end
+
+function F.ApplyInputFont(region, size, flags)
+    if not region or type(region.SetFont) ~= "function" then return false end
+    return pcall(region.SetFont, region, F.GetSafeFont(), size or 12, flags or "") == true
+end
+
+function F.TruncateUTF8(s, maxBytes)
+    if type(s) ~= "string" then return "" end
+    local limit = tonumber(maxBytes) or 260
+    if limit <= 0 then return "" end
+    if #s <= limit then return s end
+    local pos, lastGood, len = 1, 0, #s
+    while pos <= len do
+        local b = string_byte(s, pos)
+        local step = (b >= 240 and 4) or (b >= 224 and 3) or (b >= 192 and 2) or 1
+        if pos + step - 1 > limit then break end
+        lastGood = pos + step - 1
+        pos = pos + step
+    end
+    return s:sub(1, lastGood)
 end
 
 function F.MotionOn()
@@ -151,7 +192,7 @@ function F.CreateText(parent, size, justify)
     end
     local fs = parent:CreateFontString(nil, "OVERLAY")
     local szMap = { tiny = 10, small = 12, body = 13, head = 15, title = 18 }
-    pcall(fs.SetFont, fs, F.GetFont(), szMap[size] or 13, "")
+    F.ApplyInputFont(fs, szMap[size] or 13, "")
     if justify and fs.SetJustifyH then
         pcall(fs.SetJustifyH, fs, justify)
     end

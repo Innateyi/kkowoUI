@@ -442,7 +442,7 @@ local function EnsureWorldMapCoordBar()
         eb:SetPoint("LEFT", lbl, "RIGHT", 6, 0)
         eb:SetAutoFocus(false)
         if eb.SetMaxLetters then pcall(eb.SetMaxLetters, eb, 24) end
-        if eb.SetFont then pcall(eb.SetFont, eb, F.GetFont(), 12, "") end
+        F.ApplyInputFont(eb, 12, "")
         if eb.SetTextInsets then pcall(eb.SetTextInsets, eb, 5, 5, 0, 0) end
         local ebBg = eb:CreateTexture(nil, "BACKGROUND", nil, -1)
         ebBg:SetAllPoints()

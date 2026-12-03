@@ -594,7 +594,7 @@ local function OpenTextEditor(catKey)
         eb:SetAutoFocus(false)
         eb:SetSize(396, 150)
         eb:SetMaxLetters(1200)
-        if eb.SetFont then pcall(eb.SetFont, eb, F.GetFont(), 12, "") end
+        F.ApplyInputFont(eb, 12, "")
         if eb.SetTextColor then eb:SetTextColor(0.96, 0.97, 0.99, 1) end
         if eb.SetTextInsets then eb:SetTextInsets(2, 2, 3, 2) end
         eb:SetScript("OnEscapePressed", function()

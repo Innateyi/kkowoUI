@@ -349,9 +349,9 @@ local function EnsureMacroHelperBar()
             for _, item in ipairs(list) do
                 local parts = {}
                 for _, f in ipairs(item.findings) do
-                    parts[#parts + 1] = string_format("%s(%d→%d)", f.spell, f.cur, f.max)
+                    parts[#parts + 1] = string_format("%s(%d->%d)", f.spell, f.cur, f.max)
                 end
-                _G.print(string_format("  • [%s] %s：%s", item.scope, item.name, table_concat(parts, "、")))
+                _G.print(string_format("  - [%s] %s：%s", item.scope, item.name, table_concat(parts, "、")))
             end
         end)
         makeBtn("一键升满级", 88, 102, -6, "脱战后将低等级法术宏批量升至当前满级。", function()
@@ -414,13 +414,23 @@ local function ShowCopyDialog(text)
         closeBtn:SetPoint("TOPRIGHT", -8, -7)
 
         local api = F.API()
-        local eb = (api and type(api.Input) == "function" and select(2, pcall(api.Input, copyBoxFrame, 272, 26)))
-            or CreateFrame("EditBox", nil, copyBoxFrame)
-        eb:SetSize(272, 26)
+        local eb = nil
+        if api and type(api.Input) == "function" then
+            local okI, made = pcall(api.Input, copyBoxFrame, { height = 26 })
+            if okI and (type(made) == "table" or type(made) == "userdata") and type(made.SetText) == "function" then
+                eb = made
+            end
+        end
+        if eb then
+            eb:SetWidth(272)
+        else
+            eb = CreateFrame("EditBox", nil, copyBoxFrame)
+            eb:SetSize(272, 26)
+            F.ApplyInputFont(eb, 13, "")
+            if eb.SetTextInsets then pcall(eb.SetTextInsets, eb, 6, 6, 0, 0) end
+        end
         eb:SetPoint("BOTTOM", 0, 12)
         eb:SetAutoFocus(true)
-        if eb.SetFont then pcall(eb.SetFont, eb, F.GetFont(), 13, "") end
-        if eb.SetTextInsets then pcall(eb.SetTextInsets, eb, 6, 6, 0, 0) end
         eb:SetScript("OnEscapePressed", function() eb:ClearFocus(); copyBoxFrame:Hide() end)
         eb:SetScript("OnEnterPressed", function() eb:ClearFocus(); copyBoxFrame:Hide() end)
         copyBoxFrame:SetScript("OnHide", function(self)
@@ -602,6 +612,7 @@ local function PickBestVendorReward()
     return best
 end
 
+mod.ShowCopyDialog = ShowCopyDialog
 mod.PickBestVendorReward = PickBestVendorReward
 
 function mod:OnEnable()

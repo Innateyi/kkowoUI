@@ -246,7 +246,8 @@ local function CleanLogText(v, maxLen)
     if t ~= "string" and t ~= "number" and t ~= "boolean" then return nil end
     local s = tostring(v)
     s = s:gsub("[\r\n\t]", " ")
-    if #s > (maxLen or 260) then s = s:sub(1, maxLen or 260) .. "…" end
+    local limit = maxLen or 260
+    if #s > limit then s = F.TruncateUTF8(s, limit) .. "…" end
     return s
 end
 

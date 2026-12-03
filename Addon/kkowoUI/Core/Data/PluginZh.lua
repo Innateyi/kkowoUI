@@ -35,7 +35,7 @@ local PLUGIN_ENTRIES = {
     ["One key press deletes the cheapest junk stack in your bags."] = "按一次快捷键即可删除背包中最便宜的一组垃圾物品。",
     ["One key press deletes the cheapest junk stack."] = "一键删除背包中最便宜的一组垃圾物品。",
     ["Safety"] = "安全选项",
-    ["Set the key under Esc > Options > Keybindings > Daylight UI > Drop cheapest junk. Each press deletes one stack. /dui dropjunk does the same."] = "请在 Esc › 选项 › 按键设置 › Daylight UI › 丢弃最便宜的垃圾物品 中绑定按键。每次按键删除一组，输入 /dui dropjunk 效果相同。",
+    ["Set the key under Esc > Options > Keybindings > Daylight UI > Drop cheapest junk. Each press deletes one stack. /dui dropjunk does the same."] = "请在 Esc > 选项 > 按键设置 > Daylight UI > 丢弃最便宜的垃圾物品 中绑定按键。每次按键删除一组，输入 /dui dropjunk 效果相同。",
     ["What counts"] = "判定规则",
     ["Your junk lists"] = "自定义垃圾清单",
 
@@ -278,7 +278,7 @@ local PLUGIN_ENTRIES = {
     ["Greater Blessing of Salvation"] = "强效拯救祝福",
     ["Greater Blessing of Sanctuary"] = "强效庇护祝福",
     ["Greater Blessing of Wisdom"] = "强效智慧祝福",
-    ["Group > Icon arrangement"] = "分组 › 图标排列",
+    ["Group > Icon arrangement"] = "分组 > 图标排列",
     ["Group Finder class filter"] = "组队查找器职业过滤",
     ["Group Finder window options"] = "组队查找器窗口选项",
     ["Group Invite Extended Information"] = "组队邀请扩展信息",
@@ -673,7 +673,7 @@ local PLUGIN_ENTRIES = {
     ["ago"] = "前",
     ["class assignment"] = "按职业分配",
     ["personal assignment"] = "按个人分配",
-    ["‹ All classes"] = "‹ 全部职业",
+    ["‹ All classes"] = "< 全部职业",
 }
 
 F.LocaleFix.ApplyPlugin(PLUGIN_ENTRIES)

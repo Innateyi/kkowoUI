@@ -681,19 +681,21 @@ DaylightUIAuctionDB = { [1] = 2 }
                     orig_bwc_toc = _z.read('BigWigs_Classic/BigWigs_Classic.toc').decode('utf-8', 'replace')
                 assert '[kkowo-bigwigs-classic-forever v1]' not in orig_bwc_toc, '严禁修改 Upstream/downloads 中的原始 BigWigs_Classic zip'
 
-                # 3) FieldKit / JunkDrop / HALO zhCN patch markers verified on staged copies
+                # 3) FieldKit / JunkDrop / HALO zhCN + glyph patch markers verified on staged copies
                 fk_loc = (pathlib.Path(overlays['DaylightFieldKit']['dir']) / 'Locale.lua').read_text(encoding='utf-8')
+                fk_util = (pathlib.Path(overlays['DaylightFieldKit']['dir']) / 'UtilityBar.lua').read_text(encoding='utf-8')
                 jd_lua = (pathlib.Path(overlays['DaylightJunkDrop']['dir']) / 'JunkDrop.lua').read_text(encoding='utf-8')
                 halo_lua = (pathlib.Path(overlays['DaylightUI_HALO']['dir']) / 'Core.lua').read_text(encoding='utf-8')
-                for lbl, body in (('FieldKit', fk_loc), ('JunkDrop', jd_lua), ('HALO', halo_lua)):
-                    assert '[kkowo-plugin-zhcn v1]' in body, f'{lbl} 暂存副本缺少中文补丁标记'
+                for lbl, body in (('FieldKit', fk_loc), ('FieldKit/UtilityBar', fk_util), ('JunkDrop', jd_lua), ('HALO', halo_lua)):
+                    assert '[kkowo-plugin-zhcn v2]' in body, f'{lbl} 暂存副本缺少中文/字形补丁标记'
+                assert '✓' not in fk_util and 'ReadyCheck-Ready' in fk_util, 'FieldKit UtilityBar 暂存副本仍含易缺字 ✓'
 
                 # 4) Source DaylightUI-Plugins MUST remain 100% untouched (no patch markers in pool)
                 pool_root = pathlib.Path(plan['sources']['pluginsPool'])
                 orig_fk = (pool_root / 'DaylightFieldKit-0.5.124' / 'DaylightFieldKit' / 'Locale.lua').read_text(encoding='utf-8')
                 orig_jd = (pool_root / 'DaylightJunkDrop-v1.3.0-forever' / 'DaylightJunkDrop' / 'JunkDrop.lua').read_text(encoding='utf-8')
-                assert '[kkowo-plugin-zhcn v1]' not in orig_fk, '严禁修改 DaylightUI-Plugins 中的 FieldKit 源码'
-                assert '[kkowo-plugin-zhcn v1]' not in orig_jd, '严禁修改 DaylightUI-Plugins 中的 JunkDrop 源码'
+                assert 'kkowo-plugin-zhcn' not in orig_fk, '严禁修改 DaylightUI-Plugins 中的 FieldKit 源码'
+                assert 'kkowo-plugin-zhcn' not in orig_jd, '严禁修改 DaylightUI-Plugins 中的 JunkDrop 源码'
                 checked.append('RXPGuides/dd_author.toc + FieldKit/JunkDrop/HALO 中文补丁 + 上游零改动')
 
         # 5) Sandbox test of Patches/openmap_restore_name.py including SV table rename restoration + old OpenMap.lua archiving
@@ -1101,6 +1103,76 @@ DaylightAddonSkinsDB = {
         return 'AceDB 活跃->Default 同步 / RXP defaultProfile 镜像 / 账号级冲突标记保留 / 7 类第三方 SV 隐私 0 残留全通过'
 
     check('回归-12：AceDB 基线同步、账号级冲突弹窗标记保留与 7 类第三方 SV 零泄露脱敏', test_12_acedb_sync_conflict_flags_and_7_sv_privacy)
+
+    # 13. Anti-tofu / missing-glyph / CJK font / UTF-8 truncation / API.Input regression
+    def test_13_anti_tofu_glyph_font_utf8_and_api_input():
+        lua, _, _ = boot_all()
+
+        ok_lua = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            -- 1) MarkBar 边缘触发按钮使用贴图 ArrowRight.tga，不含 ▸ 文本
+            local mb = F.Modules.Get("markBar")
+            local rf = mb:GetRingFrames()
+            assert(rf.toggle ~= nil and rf.toggle._arrowTex ~= nil, "MarkBar toggle 必须具备 _arrowTex")
+            assert(rf.toggle._arrowText == nil, "MarkBar toggle 不应残留 _arrowText")
+            local texPath = rf.toggle._arrowTex._texture or ""
+            assert(texPath:find("ArrowRight.tga", 1, true), "MarkBar toggle 应使用 ArrowRight.tga，实际: " .. tostring(texPath))
+
+            -- 2) F.GetSafeFont / F.ApplyInputFont 在 zhCN + DaylightUI 西文字体下必须回退 ARKai_T.ttf
+            local origFont = DUI.API.Font
+            DUI.API.Font = function() return "Interface\\AddOns\\DaylightUI\\Media\\fonts\\ExpresswayFree.ttf" end
+            local safe = F.GetSafeFont()
+            assert(safe == "Fonts\\ARKai_T.ttf", "zhCN 下西文字体应回退 ARKai_T.ttf，实际: " .. tostring(safe))
+            local appliedPath = nil
+            local fakeEB = { SetFont = function(_, p) appliedPath = p end }
+            assert(F.ApplyInputFont(fakeEB, 12, "") == true and appliedPath == "Fonts\\ARKai_T.ttf", "ApplyInputFont 未生效")
+            DUI.API.Font = origFont
+
+            -- 3) F.TruncateUTF8 任意字节上限绝不截断多字节中文 UTF-8 字符
+            local zhSample = "石窟断骨者：测试中文日志截断ABC123边界"
+            for lim = 1, #zhSample do
+                local cut = F.TruncateUTF8(zhSample, lim)
+                assert(#cut <= lim, "TruncateUTF8 超长: " .. tostring(#cut) .. " > " .. tostring(lim))
+                -- 若下一字节在原串中存在，不得是 UTF-8 续字节 (0x80..0xBF)
+                if #cut < #zhSample then
+                    local nextByte = string.byte(zhSample, #cut + 1)
+                    assert(nextByte < 0x80 or nextByte >= 0xC0, "TruncateUTF8 在 lim=" .. lim .. " 处劈断了多字节 UTF-8 字符")
+                end
+            end
+
+            -- 4) MacroAndSocial ShowCopyDialog 必须按表参数调用 API.Input(parent, opts) 且不报错
+            local origInput = DUI.API.Input
+            local gotOptsType = nil
+            DUI.API.Input = function(parent, opts)
+                assert(type(opts) == "table", "API.Input 第二个参数必须为 opts 表，实际为 " .. type(opts))
+                gotOptsType = type(opts)
+                return CreateFrame("EditBox", nil, parent)
+            end
+            local ms = F.Modules.Get("macroAndSocial")
+            ms.ShowCopyDialog("石窟断骨者 测试姓氏")
+            DUI.API.Input = origInput
+            assert(gotOptsType == "table", "ShowCopyDialog 未通过表参数调用 API.Input")
+            assert(_G.kkowoUI_CopyBox ~= nil and _G.kkowoUI_CopyBox.editBox ~= nil, "CopyBox 未创建 editBox")
+            assert(_G.kkowoUI_CopyBox.editBox:GetText() == "石窟断骨者 测试姓氏", "CopyBox 文本未写入")
+
+            -- 5) PluginZh 译文值不含 ‹ / › / ▸ / ✓ / → / •
+            for k, v in pairs(F.LocaleFix.pluginEntries) do
+                assert(not v:find("›", 1, true) and not v:find("‹", 1, true), "PluginZh 译文含易缺字尖引号: " .. k)
+                assert(not v:find("▸", 1, true) and not v:find("✓", 1, true), "PluginZh 译文含易缺字图标符: " .. k)
+            end
+            return true
+        end)()''')
+        assert ok_lua is True, '防方块乱码与安全字体/UTF-8截断/API.Input 回归失败'
+
+        # 6) Verify zero truncated UTF-8 bytes from F.TruncateUTF8 via Python strict UTF-8 decoder
+        for lim in range(1, 50):
+            s = lua.eval(f'kkowoUI.TruncateUTF8("石窟断骨者：战斗日志测试😀结束", {lim})')
+            s.encode('utf-8').decode('utf-8')  # must not raise
+
+        return 'MarkBar贴图箭头 / GetSafeFont中文回退 / TruncateUTF8零截断 / API.Input表参防崩 / PluginZh零缺字全通过'
+
+    check('回归-13：防方块乱码与安全字体/UTF-8截断/API.Input 回归', test_13_anti_tofu_glyph_font_utf8_and_api_input)
 
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1

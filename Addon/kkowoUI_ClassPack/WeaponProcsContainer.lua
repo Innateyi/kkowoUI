@@ -100,23 +100,17 @@ local function BuildSlotVisual(btn, entry, cfg)
     bar:SetMinMaxValues(0, 1)
     bar:SetValue(1)
 
-    local nameFS = bar:CreateFontString(nil, "OVERLAY")
-    if nameFS.SetFont then pcall(nameFS.SetFont, nameFS, F.GetFont(), 11, "OUTLINE") end
+    local nameFS = F.CreateText(bar, "small", "LEFT")
     nameFS:SetPoint("LEFT", bar, "LEFT", 5, 0)
-    nameFS:SetJustifyH("LEFT")
     nameFS:SetTextColor(0.96, 0.97, 0.99, 1)
     nameFS:SetText(cfg.showName ~= false and (entry.label or "") or "")
 
-    local timeFS = bar:CreateFontString(nil, "OVERLAY")
-    if timeFS.SetFont then pcall(timeFS.SetFont, timeFS, F.GetFont(), 11, "OUTLINE") end
+    local timeFS = F.CreateText(bar, "small", "RIGHT")
     timeFS:SetPoint("RIGHT", bar, "RIGHT", -5, 0)
-    timeFS:SetJustifyH("RIGHT")
     timeFS:SetTextColor(0.98, 0.98, 1.00, 1)
 
-    local countFS = bar:CreateFontString(nil, "OVERLAY")
-    if countFS.SetFont then pcall(countFS.SetFont, countFS, F.GetFont(), 10, "OUTLINE") end
+    local countFS = F.CreateText(bar, "tiny", "RIGHT")
     countFS:SetPoint("RIGHT", timeFS, "LEFT", -6, 0)
-    countFS:SetJustifyH("RIGHT")
     countFS:SetTextColor(1.00, 0.88, 0.45, 1)
 
     -- 绑定原生 AuraButton 驱动接口（战斗中由客户端 C++ 直接刷新，零 Lua 读秘密值）

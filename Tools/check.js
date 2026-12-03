@@ -16,6 +16,8 @@
 //  14) .toc 规范检查：Title 必须以 (DaylightUI Plugin) 结尾、含 Category/Group、引用文件存在、kkowoUI.toc 首位加载 LocaleFix.lua
 //  15) 仓库隔离检查：Addon/ 下禁止混入 DaylightUI 目录或复制 stub.lua
 //  16) 禁止 kkowoUI 写入全局 DAMAGE_TEXT_FONT（伤害数字字体统一交由 DaylightUI 原生接管）
+//  17) 防方块乱码：禁止字符串字面量使用中文字体/西文字体易缺字 Unicode 符号（▸/✓/→/•/‹/›/− 等，Data 查表键除外）
+//  18) 防中文变方块：禁止绕过 F.CreateText / F.ApplyInputFont 直接向 SetFont 传入 F.GetFont()
 'use strict';
 
 const fs = require('fs');
@@ -75,6 +77,13 @@ const LEGACY_UI_IDENT_RE = /^(?:EllesmereUI|EllesmereUIDB|EllesmereUI_|EUI|EUI_|
 const LEGACY_UI_STRING_RE = /\b(?:EllesmereUI\w*|EllesmereUIDB|ElvUI\w*|ElvDB|EUI_[A-Za-z0-9_]+)\b|Polestar/i;
 const LEGACY_UI_IDENT_STRICT_RE = /^(?:EllesmereUI|EllesmereUIDB|EllesmereUI_|EUI|EUI_|ElvUI|ElvDB)/;
 const POLESTAR_RE = /polestar/i;
+// 规则 17：易在 zhCN（ARKai_T/HarmonyOS/SimKai）或 DaylightUI 西文字体中缺字变方块的符号
+const UNSAFE_GLYPH_RE = /[\u25A0-\u25FF\u2605-\u27BF\u2190-\u21FF\u2022\u2039\u203A\u2212]/;
+
+function isGetFontCall(node) {
+  if (!node || node.type !== 'CallExpression' || !node.base) return false;
+  return exprKey(node.base) === 'F.GetFont';
+}
 
 function isAllowedGlobal(name) {
   if (ALLOWED_GLOBALS.has(name)) return true;
@@ -396,15 +405,22 @@ function checkSource(src, rel) {
   };
   const ALLOWED_G_FIELDS = new Set(['ClickCastFrames', 'BINDING_NAME_DAYLIGHTJUNKDROP_DROP']);
   const isAllowedGField = (n) => isAllowedGlobal(n) || ALLOWED_G_FIELDS.has(n) || /^kkowoUI/.test(n);
+  const normRelPath = String(rel || '').replace(/\\/g, '/');
+  const isDataLookupFile = normRelPath.includes('/Data/');
 
-  function visit(node) {
+  function visit(node, inLookupKey = false) {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      for (const item of node) visit(item);
+      for (const item of node) visit(item, inLookupKey);
       return;
     }
 
     switch (node.type) {
+      case 'TableKey': {
+        visit(node.key, isDataLookupFile);
+        visit(node.value, false);
+        return;
+      }
       case 'LocalStatement':
         if (node.variables && node.variables.length === 1 && node.init && node.init.length === 1) {
           const rhs = node.init[0];
@@ -446,6 +462,20 @@ function checkSource(src, rel) {
             if (subVal !== null && (subVal < -8 || subVal > 7)) {
               errors.push(`${rel}:${node.loc.start.line}: ${mName}() 的 sublevel=${subVal} 越界（WoW 引擎要求严格在 -8..7 之间）`);
             }
+          }
+          // 规则 18：禁止直接 x:SetFont(F.GetFont(), ...)
+          if (mName === 'SetFont' && node.arguments && node.arguments.length >= 1 && isGetFontCall(node.arguments[0])) {
+            errors.push(`${rel}:${node.loc.start.line}: 禁止直接向 SetFont 传入 F.GetFont()（localFont=false 时西文字体无中文将显示方块；请改用 F.CreateText 或 F.ApplyInputFont）`);
+          }
+        }
+        // 规则 18：禁止 pcall(x.SetFont, x, F.GetFont(), ...)
+        if (node.base && node.base.type === 'Identifier' && node.base.name === 'pcall'
+          && node.arguments && node.arguments.length >= 3) {
+          const fnArg = node.arguments[0];
+          const isSetFontRef = fnArg && fnArg.type === 'MemberExpression'
+            && fnArg.identifier && fnArg.identifier.type === 'Identifier' && fnArg.identifier.name === 'SetFont';
+          if (isSetFontRef && isGetFontCall(node.arguments[2])) {
+            errors.push(`${rel}:${node.loc.start.line}: 禁止通过 pcall 直接向 SetFont 传入 F.GetFont()（请改用 F.CreateText 或 F.ApplyInputFont）`);
           }
         }
         visit(node.base);
@@ -609,6 +639,14 @@ function checkSource(src, rel) {
         if (val && (LEGACY_UI_STRING_RE.test(val) && !(POLESTAR_RE.test(val) && !/\b(?:EllesmereUI\w*|EllesmereUIDB|ElvUI\w*|ElvDB|EUI_[A-Za-z0-9_]+)\b/.test(val) && isDbMigrationAllowed(node.loc.start.line)))) {
           errors.push(`${rel}:${node.loc.start.line}: 字符串中残留禁止的旧框架/Polestar 引用 "${val}"（EllesmereUI/EUI/ElvUI/Polestar）`);
         }
+        if (val && !inLookupKey) {
+          const mGlyph = val.match(UNSAFE_GLYPH_RE);
+          if (mGlyph) {
+            const ch = mGlyph[0];
+            const cp = ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+            errors.push(`${rel}:${node.loc.start.line}: 字符串含易缺字方块符号 "${ch}" (U+${cp})，中/西文字体可能渲染为方块乱码（请改用贴图图标或 ASCII 符号）`);
+          }
+        }
         return;
       }
 
@@ -678,6 +716,16 @@ function runSelfTest() {
       name: '拦截写入 DAMAGE_TEXT_FONT',
       src: '_G.DAMAGE_TEXT_FONT = "Fonts\\\\ARKai_C.ttf"\n',
       expectErr: /DAMAGE_TEXT_FONT/,
+    },
+    {
+      name: '拦截易缺字方块符号（规则 17）',
+      src: 'local s = "▸"\nlocal t = "✓"\n',
+      expectErr: /方块符号/,
+    },
+    {
+      name: '拦截裸 SetFont(F.GetFont())（规则 18）',
+      src: 'local F = _G.kkowoUI\nlocal function f(eb) eb:SetFont(F.GetFont(), 12, "") end\n',
+      expectErr: /F\.GetFont/,
     },
     {
       name: '合法 DaylightUI.API 代码通过',

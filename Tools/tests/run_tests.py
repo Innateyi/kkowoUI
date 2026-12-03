@@ -430,11 +430,12 @@ def run_all():
             assert(rf.ring ~= nil and rf.ring._template == "SecureHandlerBaseTemplate", "内层 ringFrame 必须为 SecureHandlerBaseTemplate")
             assert(not rf.ring:IsShown(), "ringFrame 默认必须隐藏")
             assert(rf.ring._stateDrivers == nil or rf.ring._stateDrivers.visibility == nil, "严禁直接把 visibility StateDriver 挂在 ringFrame 本体上")
-            -- 边缘触发按钮校验
+            -- 边缘触发按钮校验（必须使用贴图图标而非易缺字 Unicode 字符）
             assert(rf.toggle ~= nil and rf.toggle._template == "SecureHandlerClickTemplate", "边缘触发按钮必须为 SecureHandlerClickTemplate")
             assert(rf.toggle:GetAttribute("useOnKeyDown") == false, "边缘按钮缺少 useOnKeyDown=false")
             assert(rf.toggle:GetFrameRef("ringFrame") == rf.ring, "边缘按钮未绑定 ringFrame")
             assert(type(rf.toggle:GetAttribute("_onclick")) == "string", "边缘按钮缺少 _onclick 安全片段")
+            assert(rf.toggle._arrowTex ~= nil and rf.toggle._arrowText == nil, "边缘触发按钮必须使用 _arrowTex 贴图（严禁易缺字 ▸ 字符）")
             -- 11 枚环上安全按钮校验（8 标记 + 清除 + 就位 + 倒数）
             assert(#rf.buttons == 11, "圆环应包含 11 枚安全按钮，实际 " .. tostring(#rf.buttons))
             local macros = {}
@@ -949,14 +950,18 @@ def run_all():
                 s4, m4 = pmod.run(addons_dir=str(tmp_addons), check_only=False, backup_root=str(tmp_bak))
                 assert s4 == 'APPLIED', f'二次 --apply 幂等性失败，实际 {s4}: {m4}'
 
-                # Lua 5.1 syntax verification on ALL 4 patched files
+                # Lua 5.1 syntax verification on ALL 8 patched files (zhCN + glyph tofu fixes)
                 l_chk, _, _ = create_env()
                 compile_fn = l_chk.eval('function(src, name) local f, e = loadstring(src, name); return { f, e } end')
                 patched_files = [
                     tmp_addons / 'DaylightFieldKit' / 'Locale.lua',
+                    tmp_addons / 'DaylightFieldKit' / 'UtilityBar.lua',
                     tmp_addons / 'DaylightJunkDrop' / 'JunkDrop.lua',
                     tmp_addons / 'DaylightUI_HALO' / 'Core.lua',
                     tmp_addons / 'DaylightUI_HALO' / 'OptionBadges.lua',
+                    tmp_addons / 'DaylightUI_HALO' / 'CooldownEditor.lua',
+                    tmp_addons / 'DaylightUI_HALO' / 'Rolls.lua',
+                    tmp_addons / 'DaylightUI_HALO' / 'MessagesRuntime.lua',
                 ]
                 compiled = {}
                 for pf in patched_files:
@@ -964,6 +969,16 @@ def run_all():
                     res = compile_fn(src_txt, f'@{pf.parent.name}/{pf.name}')
                     assert res[1] is not None, f'Lua 5.1 编译失败 {pf.name}: {res[2]}'
                     compiled[f'{pf.parent.name}/{pf.name}'] = res[1]
+
+                # Verify glyph tofu fixes in FieldKit & HALO
+                fk_util_src = (tmp_addons / 'DaylightFieldKit' / 'UtilityBar.lua').read_text(encoding='utf-8-sig')
+                assert '✓' not in fk_util_src and 'ReadyCheck-Ready' in fk_util_src, 'FieldKit UtilityBar.lua 未替换易缺字 ✓'
+                halo_cdm_src = (tmp_addons / 'DaylightUI_HALO' / 'CooldownEditor.lua').read_text(encoding='utf-8-sig')
+                assert '−  ' not in halo_cdm_src, 'HALO CooldownEditor.lua 未替换易缺字 −'
+                halo_rolls_src = (tmp_addons / 'DaylightUI_HALO' / 'Rolls.lua').read_text(encoding='utf-8-sig')
+                assert '"−"' not in halo_rolls_src, 'HALO Rolls.lua 未替换易缺字 −'
+                halo_msg_src = (tmp_addons / 'DaylightUI_HALO' / 'MessagesRuntime.lua').read_text(encoding='utf-8-sig')
+                assert '" → "' not in halo_msg_src, 'HALO MessagesRuntime.lua 未替换易缺字 →'
 
                 # Runtime test: FieldKit Locale.lua under zhCN
                 fk_ns = l_chk.table()
@@ -997,7 +1012,7 @@ def run_all():
                 assert l_jd.globals().BINDING_NAME_DAYLIGHTJUNKDROP_DROP == '丢弃最便宜的垃圾物品'
                 assert l_jd.globals().StaticPopupDialogs['DAYLIGHTJUNKDROP_CONFIRM'].text == '确认删除 %s？'
 
-                patch_note = f'；层 2 补丁 3 目标幂等 + 4 文件 Lua 5.1 编译与运行全绿'
+                patch_note = f'；层 2 补丁 3 目标幂等 + 8 文件 Lua 5.1 编译与字形修复全绿'
 
         # 3) PatchAndGuard signature check positive path
         ok_pg_pos = lua.eval(r'''(function()

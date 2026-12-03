@@ -29,8 +29,8 @@ BACKUP_ROOT = os.environ.get(
     'WOW_BACKUP_ROOT',
     os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'backups')),
 )
-MARK = '[kkowo-plugin-zhcn v1]'
-OLD_MARKS = ()
+MARK = '[kkowo-plugin-zhcn v2]'
+OLD_MARKS = ('[kkowo-plugin-zhcn v1]',)
 
 
 FIELDKIT_ZH = {
@@ -754,7 +754,7 @@ HALO_ZH = {
     'Greater Blessing of Salvation': '强效拯救祝福',
     'Greater Blessing of Sanctuary': '强效庇护祝福',
     'Greater Blessing of Wisdom': '强效智慧祝福',
-    'Group > Icon arrangement': '分组 › 图标排列',
+    'Group > Icon arrangement': '分组 > 图标排列',
     'Group Finder class filter': '组队查找器职业过滤',
     'Group Finder window options': '组队查找器窗口选项',
     'Group Invite Extended Information': '组队邀请扩展信息',
@@ -1149,7 +1149,7 @@ HALO_ZH = {
     'ago': '前',
     'class assignment': '按职业分配',
     'personal assignment': '按个人分配',
-    '‹ All classes': '‹ 全部职业',
+    '‹ All classes': '< 全部职业',
 }
 
 
@@ -1197,7 +1197,21 @@ def build_fieldkit_hunks():
         '    return entry and entry[language] or key\n'
         'end})'
     )
-    return [('Locale.lua', [(old, new)])]
+    util_check_tex = r'|TInterface\\RaidFrame\\ReadyCheck-Ready:11:11|t'
+    util_hunks = [
+        (
+            'button.status:SetText(button.currentPet and "✓" or "")',
+            f'button.status:SetText(button.currentPet and "{util_check_tex}" or "") -- {MARK}',
+        ),
+        (
+            'status:SetText("✓")',
+            f'status:SetText("{util_check_tex}") -- {MARK}',
+        ),
+    ]
+    return [
+        ('Locale.lua', [(old, new)]),
+        ('UtilityBar.lua', util_hunks),
+    ]
 
 
 def build_halo_hunks():
@@ -1240,9 +1254,34 @@ def build_halo_hunks():
         '    return P.L(label) .. badgeSuffix\n'
         'end'
     )
+    cdm_editor_hunks = [
+        (
+            'toggle.text:SetText((layout and "−  " or "+  ") .. DUI.L["Layout"])',
+            f'toggle.text:SetText((layout and "-  " or "+  ") .. DUI.L["Layout"]) -- {MARK}',
+        ),
+        (
+            'profileActions.text:SetText((actions and "−  " or "+  ") .. words("Profile actions", "Profilaktionen"))',
+            f'profileActions.text:SetText((actions and "-  " or "+  ") .. words("Profile actions", "Profilaktionen")) -- {MARK}',
+        ),
+    ]
+    rolls_hunks = [
+        (
+            'b.text:SetText(cards.ListOpen(card.look, drop) and "−" or "+")',
+            f'b.text:SetText(cards.ListOpen(card.look, drop) and "-" or "+") -- {MARK}',
+        ),
+    ]
+    msg_hunks = [
+        (
+            'else off[#off+1] = mob.name .. (mob.to and " → " .. mob.to or "") end',
+            f'else off[#off+1] = mob.name .. (mob.to and " -> " .. mob.to or "") end -- {MARK}',
+        ),
+    ]
     return [
         ('Core.lua', [(core_old, core_new)]),
         ('OptionBadges.lua', [(badge_old, badge_new)]),
+        ('CooldownEditor.lua', cdm_editor_hunks),
+        ('Rolls.lua', rolls_hunks),
+        ('MessagesRuntime.lua', msg_hunks),
     ]
 
 

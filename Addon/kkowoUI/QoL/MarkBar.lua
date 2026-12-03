@@ -386,6 +386,10 @@ local function LayoutRing()
 
     if toggleBtn then
         F.SkinFrame(toggleBtn, { rounded = true, bgAlpha = 0.90 })
+        if toggleBtn._arrowTex and not toggleBtn._isHovered then
+            local ar, ag, ab = F.GetAccent()
+            toggleBtn._arrowTex:SetVertexColor(ar, ag, ab, 1)
+        end
     end
 end
 
@@ -446,16 +450,19 @@ local function EnsureRing()
         end
     ]])
     F.SkinFrame(toggleBtn, { rounded = true, bgAlpha = 0.90 })
-    local arrowTxt = F.CreateText(toggleBtn, "small", "CENTER")
-    arrowTxt:SetPoint("CENTER", toggleBtn, "CENTER", 0, 0)
-    arrowTxt:SetText("▸")
+    local arrowTex = toggleBtn:CreateTexture(nil, "ARTWORK", nil, 1)
+    arrowTex:SetSize(15, 15)
+    arrowTex:SetPoint("CENTER", toggleBtn, "CENTER", 0, 0)
+    pcall(arrowTex.SetTexture, arrowTex, F.MEDIA .. "Icons\\ArrowRight.tga", nil, nil, "TRILINEAR")
+    DisablePixelSnap(arrowTex)
     local ar, ag, ab = F.GetAccent()
-    arrowTxt:SetTextColor(ar, ag, ab, 1)
-    toggleBtn._arrowText = arrowTxt
+    arrowTex:SetVertexColor(ar, ag, ab, 1)
+    toggleBtn._arrowTex = arrowTex
 
     toggleBtn:SetScript("OnEnter", function(self)
+        self._isHovered = true
         local cr, cg, cb = F.GetAccent()
-        if self._arrowText then self._arrowText:SetTextColor(1, 1, 1, 1) end
+        if self._arrowTex then self._arrowTex:SetVertexColor(1, 1, 1, 1) end
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 4, 0)
             GameTooltip:AddLine("目标标记圆环", cr, cg, cb)
@@ -464,8 +471,9 @@ local function EnsureRing()
         end
     end)
     toggleBtn:SetScript("OnLeave", function(self)
+        self._isHovered = false
         local cr, cg, cb = F.GetAccent()
-        if self._arrowText then self._arrowText:SetTextColor(cr, cg, cb, 1) end
+        if self._arrowTex then self._arrowTex:SetVertexColor(cr, cg, cb, 1) end
         if GameTooltip then GameTooltip:Hide() end
     end)
 
