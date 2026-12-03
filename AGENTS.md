@@ -17,41 +17,37 @@
    - 只调用 `API.md` 承诺的 `DaylightUI:RegisterPlugin` / `RegisterModule` / `DaylightUI.API.*` / `me.*` / `DaylightUI.AuctionPrices` 与 `Core/LocaleFix.lua` 的 `DaylightUI.LOCALE` / `DaylightUI.L` 运行时词条补齐。
    - **严禁依赖内部字段**：禁止使用 `Style.ClipLike`、`f.cost`、`DaylightUI:GetModule("UnitFrames").ns`（及任何 `GetModule(...).ns` 内部访问）。确无公开接口的能力，记录到「建议向上游提 PR」清单，严禁硬编码内部字段。
    - **严禁残留退役集成与全局抢占**：
-     - 严禁出现 `EllesmereUI`、`EllesmereUIDB`、`ElvUI`、`ElvDB` 与 `Polestar` 残留（`Core/DB.lua` Schema v4 迁移清理行仅允许带 `-- kk-allow-migration:` 注释豁免）；已退役模块（`Polestar*`、`nodeReminder`、`hunterPetFeed`、`ForeverFishing`/`OpenMap` 皮肤等）不再维护或恢复。
+     - 严禁出现 `EllesmereUI`、`EllesmereUIDB`、`ElvUI`、`ElvDB` 残留；对 `Polestar` 仅允许白名单文件内的轻量只读互操作（`Core/Init.lua` 登录静音、`QoL/PolishAndAudio.lua` 扫描跳过前缀、`kkowoUI_Integrations/PatchAndGuard.lua` 只读补丁标记巡检，需带 `-- kk-allow-polestar-interop:`，以及 `Core/DB.lua` 迁移清理 `-- kk-allow-migration:`），严禁钩挂 Polestar 内部逻辑或复制其代码；已退役模块（`Polestar*`、`nodeReminder`、`hunterPetFeed`、`WaypointBridge`、`GroundPin`、`TransportGuide`、`MacroAndSocial.autoPickBestReward`、`ForeverFishing`/`OpenMap` 皮肤等）不再维护或恢复。
      - **严禁写入 `DAMAGE_TEXT_FONT`**：伤害数字字体由 DaylightUI 原生唯一主控，`kkowoUI_Media` 仅向 `LibSharedMedia-3.0` 注册战伤字体。
-   - **不修改上游源码目录**：绝不修改 `D:\code\wow\DaylightUI\` 与 `D:\code\wow\DaylightUI-Plugins\`；外置补丁（`Patches/plugin_zhcn_patch.py`、`Patches/openmap_perf_optimize.py`）仅作用于游戏目录或打包副本并保留原版备份。
+   - **不修改上游源码目录**：绝不修改 `D:\code\wow\DaylightUI\` 与 `D:\code\wow\DaylightUI-Plugins\`；外置补丁（`Patches/plugin_zhcn_patch.py`、`Patches/openmap_perf_optimize.py`、`Patches/polestar_nav_optimize.py`）仅作用于游戏目录或打包副本并保留原版备份。
 3. **HALO × PR-3 冷却预设操作备注**：
    - 不修改 `DaylightUI_HALO` 源码：`HALO`（`CooldownEditor.lua:836-838`）会在 `/cdm` 内嵌编辑页隐藏药丸工具栏按钮，导致 PR-3 的药丸按钮不可见；请始终通过 **`DUI 选项 › 动作条 › 冷却布局 › 预设`** 下拉菜单访问 PR-3 冷却预设。
 4. **脚本永不删除文件 & 测试前全量备份**：
    - 所有部署、清理、迁移脚本**严禁删除任何文件**；旧插件目录、旧 `SavedVariables`（含 `.lua` 与 `.lua.bak`）、旧补丁一律**移入** `D:\code\wow\backups\<说明>_<时间戳>\`。
    - 每次进游戏测试前必须全量备份：`Tools/deploy.ps1` 会将整个 `_forever_\Interface\AddOns` 与整个 `_forever_\WTF` 完整复制到 `D:\code\wow\backups\测试前全量_<时间戳>\`，且**检测到魔兽世界进程（`Wow*`）运行时必须直接拒绝执行**，绝不绕过或强杀进程。
 
-## 2. 目录结构（5 包架构 · DB Schema v4）
+## 2. 目录结构（5 包架构 · DB Schema v5）
 
 ```text
 Addon/
 ├── kkowoUI/                       # 核心插件：kkowoUI (DaylightUI Plugin)
 │   ├── kkowoUI.toc                # 首位加载 Core\LocaleFix.lua；Deps: DaylightUI, kkowoUI_Media
-│   ├── Bindings.xml               # GroundPin 快捷键绑定
 │   ├── Core/
 │   │   ├── LocaleFix.lua          # [首位] zhCN 运行时兜底与第三方插件词条注入（零覆写上游）
 │   │   ├── Data/DaylightZh.lua    # DaylightUI 轻量兜底与旧版误翻守卫
 │   │   ├── Data/PluginZh.lua      # 第三方插件运行时 zhCN 桥接（HALO / FieldKit / JunkDrop + 键位名）
-│   │   ├── Init.lua               # 命名空间、12.x 保密值守卫、OOC/受限态队列、登录刷屏过滤
-│   │   ├── DB.lua                 # kkowoUIDB Schema v4（清理废弃键、恢复 nodeReminder CVar、markBar.mode="ring"）
+│   │   ├── Init.lua               # 命名空间、12.x 保密值守卫、OOC/受限态队列、登录刷屏过滤（含 Polestar/KkowoGuides/MeiGuides）
+│   │   ├── DB.lua                 # kkowoUIDB Schema v5（清理退役导航/插旗/航线/选赏键与 _navprobe）
 │   │   ├── Plugin.lua             # RegisterPlugin / F.IsPluginActive(-kkowo 别名) / /dui 设置页 / /kk 路由与自检
 │   │   ├── AnimKit.lua            # 纯 AnimationGroup + C_CurveUtil 动效原语（零常驻 OnUpdate）
 │   │   └── LiveRecorder.lua       # 只读战斗/副本/污染遥测与书签
 │   ├── QoL/
 │   │   ├── ChannelBar.lua         # 精简版频道条（世/综/会/团/队/密/喊/说/骰 + 世界频道 + 停靠 chat）
-│   │   ├── GroundPin.lua          # 无污染 Broyden 3D 地面标点解算器
-│   │   ├── WaypointBridge.lua     # 大地图 X,Y 坐标输入框 + 一键坐标链接 + 地图快速标点（直连 DUI Nav / C_SuperTrack）
-│   │   ├── TransportGuide.lua     # 15 图飞艇/船只码头指引、靠近横幅、管理员标牌
 │   │   ├── WorldNames.lua         # 无限服英文传送门/船只软交互名牌 zhCN
 │   │   ├── InstanceTracker.lua    # 5/h & 30/24h 爆本统计 + 团本 CD + 升级还需击杀数估算 + DataText(instances/xprate)
 │   │   ├── MarkBar.lua            # 目标头像 11 按钮两层安全圆环（默认 "ring" 隐藏横条）与经典横条（"bar"）双模式
 │   │   ├── NameplateAndPerf.lua   # 友方/主城姓名板 CVar 策略 + 主城/团本/低帧自动画质
-│   │   ├── MacroAndSocial.lua     # 宏窗扩展/法术升最高级 + 右键复制双段姓氏/邀会 + 任务选最贵奖励（让路 RXPGuides）
+│   │   ├── MacroAndSocial.lua     # 宏窗扩展/法术升最高级 + 右键复制双段姓氏/邀会
 │   │   └── PolishAndAudio.lua     # 8 种族近战受击呻吟&拉弓静音 + 野兽训练师过滤 + 飘字分级（让路 Essentials NameplateText）
 │   ├── CombatFX/                  # 精简版战斗动效（全部服从 API.MotionOn()，零常驻 OnUpdate）
 │   │   ├── HealthTrail.lua        # player/target/focus 掉血残影（API.Attach + 自建遮罩 + 按需启停）
@@ -82,6 +78,7 @@ Addon/
 Patches/
 ├── openmap_restore_name.py        # OpenMap-kkowo 还原标准名 OpenMap（含 SV 表名迁移）
 ├── openmap_perf_optimize.py       # OpenMap 开图/缩放/关图性能优化补丁（v3，含全局签名）
+├── polestar_nav_optimize.py       # Polestar 0.4.4.2 导航/怪区优化补丁（v6，跳过官方已修复的 MobMarkers）
 ├── plugin_zhcn_patch.py           # FieldKit / JunkDrop / HALO 加载期与运行时简体中文补丁（层 2）
 ├── bigwigs_classic_forever_toc.py # BigWigs_Classic v12.1.3+ Forever 16001/camelot TOC 补丁
 └── scales_kkowo_rename.py         # Scales 可选脱钩改名脚本

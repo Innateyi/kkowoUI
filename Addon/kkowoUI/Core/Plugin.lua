@@ -462,7 +462,7 @@ local function BuildOptionsPages()
         {
             id = "qol",
             label = "总览与日常",
-            desc = "kkowoUI 独占便利模块（频道条、地面标点、大地图坐标、爆本与击杀估算、目标标记圆环等）。",
+            desc = "kkowoUI 独占便利模块（频道条、传送门名牌、爆本与击杀估算、目标标记圆环、宏助手与静音打磨等）。",
             groups = {
                 { label = "模块开关与工具", items = qolItems },
             },
@@ -592,7 +592,7 @@ function F.RunSelfTest()
     chk("DaylightUI.API v1", API ~= nil and API.major == 1, API and API.major)
     chk("Plugin Handle", me ~= nil, "API.For")
     chk("LocaleFix", F.LocaleFix ~= nil and F.LocaleFix.GetStats().totalEntries >= 10, "entries")
-    chk("DB Schema v4", F.db ~= nil and F.db.version == 4, F.db and F.db.version)
+    chk("DB Schema v5", F.db ~= nil and F.db.version == 5, F.db and F.db.version)
     chk("CLEU Blocked", not Modules.IsEventAllowed("COMBAT_LOG_EVENT_UNFILTERED"), "blocked")
     chk("Secret Guard", F.IsSecret(nil) == false and F.IsForbiddenFrame(nil) == true, "guard")
 
@@ -637,7 +637,6 @@ local function PrintHelp()
     _G.print("  /kk inst             — 打开爆本计数与全账号副本进度面板")
     _G.print("  /kk friendly [模式]  — 切换主城友方玩家名字隐藏策略")
     _G.print("  /kk perf             — 切换团本强力稳帧预设")
-    _G.print("  /kk navprobe         — 运行鼠标点地插旗探针诊断")
     _G.print("  /kk emote [分类|edit|preview] — 职业表情喊话与文案编辑")
     _G.print("  /kk ss [preview|voice] — 术士灵魂石预览与语音试听")
     _G.print("  /kk wp               — 查看武器触发容器与止损状态")
@@ -696,12 +695,6 @@ local function HandleSlash(msg)
         if np and type(np.ToggleForceBoost) == "function" then
             np:ToggleForceBoost()
         end
-    elseif cmd == "navprobe" then
-        local gp = Modules.Get("groundPin")
-        if gp and type(gp.RunNavProbe) == "function" then gp:RunNavProbe() end
-    elseif cmd == "groundpin" then
-        local gp = Modules.Get("groundPin")
-        if gp and type(gp.HandleSlash) == "function" then gp:HandleSlash(rest) end
     elseif cmd == "trainerdebug" then
         if F.DumpTrainerDebug then F.DumpTrainerDebug() end
     elseif cmd == "emote" then

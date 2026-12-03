@@ -12,7 +12,7 @@
 //  10) 禁止裸调用未声明全局函数
 //  11) 防污染：禁止未授权 _G.X = ... 及替换外来对象大写方法 obj.Method = fn
 //  12) 禁止依赖 DaylightUI 内部字段（Style.ClipLike、f.cost / *.cost、GetModule("UnitFrames").ns 及任意 GetModule(...).ns）
-//  13) 禁止残留 EllesmereUI / EUI / ElvUI / Polestar 引用（Lua 源码与 .toc）
+//  13) 禁止残留 EllesmereUI / EUI / ElvUI 引用，并禁止未授权 Polestar 引用（仅放行白名单文件内轻量互操作/迁移）
 //  14) .toc 规范检查：Title 必须以 (DaylightUI Plugin) 结尾、含 Category/Group、引用文件存在、kkowoUI.toc 首位加载 LocaleFix.lua
 //  15) 仓库隔离检查：Addon/ 下禁止混入 DaylightUI 目录或复制 stub.lua
 //  16) 禁止 kkowoUI 写入全局 DAMAGE_TEXT_FONT（伤害数字字体统一交由 DaylightUI 原生接管）
@@ -52,12 +52,6 @@ const ALLOWED_GLOBALS = new Set([
   'KkowoUIDB',
   'KkowoUICharDB',
   'SlashCmdList',
-  // GroundPin 快捷键绑定（Bindings.xml 明确规定的 5 个全局符号）
-  'BINDING_HEADER_KKOWOUI_NAV',
-  'BINDING_NAME_KKOWOUI_GROUNDPIN',
-  'BINDING_NAME_KKOWOUI_GROUNDPIN_CLEAR',
-  'kkowoUI_GroundPin_OnKey',
-  'kkowoUI_GroundPin_Clear',
 ]);
 const ALLOWED_GLOBAL_PREFIXES = [
   'SLASH_',
@@ -397,11 +391,17 @@ function checkSource(src, rel) {
     const prev = srcLines[line - 2] || '';
     return /kk-allow-override:/.test(cur) || /kk-allow-override:/.test(prev);
   };
-  const isDbMigrationAllowed = (line) => {
+  const POLESTAR_INTEROP_FILES = new Set([
+    'kkowoUI/Core/Init.lua',
+    'kkowoUI/QoL/PolishAndAudio.lua',
+    'kkowoUI_Integrations/PatchAndGuard.lua',
+  ]);
+  const isPolestarAllowed = (line) => {
     const normRel = String(rel || '').replace(/\\/g, '/');
-    if (normRel !== 'kkowoUI/Core/DB.lua') return false;
     const cur = srcLines[line - 1] || '';
-    return /kk-allow-migration:/.test(cur);
+    if (normRel === 'kkowoUI/Core/DB.lua' && /kk-allow-migration:/.test(cur)) return true;
+    if (POLESTAR_INTEROP_FILES.has(normRel) && /kk-allow-polestar-interop:/.test(cur)) return true;
+    return false;
   };
   const ALLOWED_G_FIELDS = new Set(['ClickCastFrames', 'BINDING_NAME_DAYLIGHTJUNKDROP_DROP']);
   const isAllowedGField = (n) => isAllowedGlobal(n) || ALLOWED_G_FIELDS.has(n) || /^kkowoUI/.test(n);
@@ -627,8 +627,8 @@ function checkSource(src, rel) {
           const modArg = node.base.arguments && node.base.arguments[0] ? getStringLiteralValue(node.base.arguments[0]) : '';
           errors.push(`${rel}:${node.loc.start.line}: 禁止访问 DaylightUI 内部模块表 GetModule("${modArg}").ns（只允许使用 API.md 公开接口）`);
         }
-        if (prop && (LEGACY_UI_IDENT_STRICT_RE.test(prop) || (POLESTAR_RE.test(prop) && !isDbMigrationAllowed(node.loc.start.line)))) {
-          errors.push(`${rel}:${node.loc.start.line}: 禁止残留旧框架/Polestar 引用 .${prop}（EllesmereUI/EUI/ElvUI/Polestar 已退役）`);
+        if (prop && (LEGACY_UI_IDENT_STRICT_RE.test(prop) || (POLESTAR_RE.test(prop) && !isPolestarAllowed(node.loc.start.line)))) {
+          errors.push(`${rel}:${node.loc.start.line}: 禁止残留旧框架/未授权 Polestar 引用 .${prop}`);
         }
         visit(node.base);
         return;
@@ -636,8 +636,8 @@ function checkSource(src, rel) {
 
       case 'StringLiteral': {
         const val = getStringLiteralValue(node);
-        if (val && (LEGACY_UI_STRING_RE.test(val) && !(POLESTAR_RE.test(val) && !/\b(?:EllesmereUI\w*|EllesmereUIDB|ElvUI\w*|ElvDB|EUI_[A-Za-z0-9_]+)\b/.test(val) && isDbMigrationAllowed(node.loc.start.line)))) {
-          errors.push(`${rel}:${node.loc.start.line}: 字符串中残留禁止的旧框架/Polestar 引用 "${val}"（EllesmereUI/EUI/ElvUI/Polestar）`);
+        if (val && (LEGACY_UI_STRING_RE.test(val) && !(POLESTAR_RE.test(val) && !/\b(?:EllesmereUI\w*|EllesmereUIDB|ElvUI\w*|ElvDB|EUI_[A-Za-z0-9_]+)\b/.test(val) && isPolestarAllowed(node.loc.start.line)))) {
+          errors.push(`${rel}:${node.loc.start.line}: 字符串中残留禁止的旧框架/未授权 Polestar 引用 "${val}"`);
         }
         if (val && !inLookupKey) {
           const mGlyph = val.match(UNSAFE_GLYPH_RE);
@@ -652,8 +652,8 @@ function checkSource(src, rel) {
 
       case 'Identifier': {
         const name = node.name;
-        if (LEGACY_UI_IDENT_STRICT_RE.test(name) || (POLESTAR_RE.test(name) && !isDbMigrationAllowed(node.loc.start.line))) {
-          errors.push(`${rel}:${node.loc.start.line}: 禁止残留旧框架/Polestar 标识符 ${name}（EllesmereUI/EUI/ElvUI/Polestar 已退役）`);
+        if (LEGACY_UI_IDENT_STRICT_RE.test(name) || (POLESTAR_RE.test(name) && !isPolestarAllowed(node.loc.start.line))) {
+          errors.push(`${rel}:${node.loc.start.line}: 禁止残留旧框架/未授权 Polestar 标识符 ${name}`);
         }
         if (!hasLocal(name) && name === 'bit32') {
           errors.push(`${rel}:${node.loc.start.line}: 禁止使用 Lua 5.2 的 bit32（WoW 5.1 请改用 bit 库）`);
@@ -708,9 +708,15 @@ function runSelfTest() {
       expectErr: /旧框架/,
     },
     {
-      name: '拦截残留 Polestar 引用（规则 13）',
+      name: '拦截未授权 Polestar 引用（规则 13）',
       src: 'local ps = _G.Polestar\nlocal s = "Polestar_Nav"\n',
       expectErr: /Polestar/,
+    },
+    {
+      name: '白名单文件带标注的轻量 Polestar 互操作通过',
+      rel: 'kkowoUI_Integrations/PatchAndGuard.lua',
+      src: 'local ps = _G.Polestar -- kk-allow-polestar-interop: 只读巡检\nlocal ok = type(ps) == "table" and ps._kkowoNavOpt == true\n',
+      expectErr: null,
     },
     {
       name: '拦截写入 DAMAGE_TEXT_FONT',
@@ -735,7 +741,7 @@ function runSelfTest() {
   ];
   let failed = 0;
   for (const tc of cases) {
-    const { errors } = checkSource(tc.src, 'selftest.lua');
+    const { errors } = checkSource(tc.src, tc.rel || 'selftest.lua');
     if (tc.expectErr) {
       if (!errors.some((e) => tc.expectErr.test(e))) {
         console.error('SELFTEST FAIL:', tc.name, '未命中预期报错，实际:', errors);

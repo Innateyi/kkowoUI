@@ -5,7 +5,7 @@
 ## Version: 3.0.0
 ## IconTexture: Interface\AddOns\kkowoUI_Media\Media\Icons\kkowoUI
 ## Dependencies: DaylightUI, kkowoUI
-## OptionalDeps: Questie, BugSack, GTFO, BigWigs, Scales-kkowo, Scales, OpenMap, DungeonsForever, DaylightAddonSkins, DaylightEssentials, DaylightFishing, DaylightRecipes, DaylightUI_HALO, DaylightFieldKit, DaylightJunkDrop, RXPGuides
+## OptionalDeps: Questie, BugSack, GTFO, BigWigs, Scales-kkowo, Scales, OpenMap, DungeonsForever, DaylightAddonSkins, DaylightEssentials, DaylightFishing, DaylightRecipes, DaylightUI_HALO, DaylightFieldKit, DaylightJunkDrop
 ## Category: DaylightUI Plugins
 ## Group: kkowoUI_Integrations
 

@@ -21,9 +21,6 @@ Core\LiveRecorder.lua
 Modules\TestHarness.lua
 QoL\HighContrastThemes.lua
 QoL\ChannelBar.lua
-QoL\WaypointBridge.lua
-QoL\GroundPin.lua
-QoL\TransportGuide.lua
 QoL\WorldNames.lua
 QoL\InstanceTracker.lua
 QoL\MarkBar.lua

@@ -141,7 +141,7 @@ def run_all():
         assert not errs, f'模块启动报错: {errs}'
         mods = list(F.Modules.All().values())
         mod_keys = {m.key for m in mods}
-        for retired in ('polestarSkin', 'polestarNav', 'nodeReminder', 'hunterPetFeed'):
+        for retired in ('polestarSkin', 'polestarNav', 'nodeReminder', 'hunterPetFeed', 'waypointBridge', 'groundPin', 'transportGuide'):
             assert retired not in mod_keys, f'已下线模块仍被注册: {retired}'
         active = sum(1 for m in mods if m._active)
         return f'无 Polestar 加载 {len(LOAD_ORDER)} 常驻包，注册 {len(mods)} 模块，激活 {active} 个，DAMAGE_TEXT_FONT 零写入'
@@ -203,8 +203,8 @@ def run_all():
 
     check('LocaleFix 轻量兜底与上游 PR-1 zhCN 零覆盖验证', t_localefix)
 
-    # 3. DB Schema v4 migration from legacy v2 & v3 SavedVariables
-    def t_db_v4_migration():
+    # 3. DB Schema v5 migration from legacy v2, v3 & v4 SavedVariables
+    def t_db_v5_migration():
         old_sv_v2 = r'''
         KkowoUIDB = {
             version = 2,
@@ -227,22 +227,24 @@ def run_all():
         '''
         l2, m2, _ = boot_all(pre_sv_lua=old_sv_v2)
         db2 = l2.globals().kkowoUIDB
-        assert db2 is not None and db2.version == 4, f'v2 DB 未升至 v4: {db2 and db2.version}'
+        assert db2 is not None and db2.version == 5, f'v2 DB 未升至 v5: {db2 and db2.version}'
         assert l2.globals().KkowoUIDB is None, '旧全局 KkowoUIDB 未清空'
         assert db2.theme is None, '废弃 theme 表未清理'
         assert db2.positions.MarkBar.x == 10 and db2.positions.BadPos is None, '坐标清洗异常'
         assert db2.modules.coreHUD is None and db2.modules.systemBar is None and db2.modules.tooltipStyle is None, '废弃模块键未清理'
         assert db2.modules.markBar.iconSize == 26 and db2.modules.markBar.mode == 'ring', 'markBar 偏好丢失或 mode 未初始化为 ring'
         assert db2.modules.channelBar.worldChannelName == '自定义世界', 'chatBar 偏好未迁至 channelBar'
-        assert db2.modules.macroAndSocial.autoPickBestReward is True, 'questAuto.pickBestReward 未迁移'
+        assert db2.modules.macroAndSocial.autoPickBestReward is None, 'v5 迁移未清理已移除的 autoPickBestReward'
         assert db2.modules.channelBar.whisperSound is None, '废弃 whisperSound 不应再从旧 chatBar 迁移'
 
-        # v3 -> v4 专项迁移：nodeReminder CVar 恢复 + 废弃键清理 + markBar.mode="ring"
+        # v3 -> v5 专项迁移：nodeReminder CVar 恢复 + v4/v5 废弃键清理 + markBar.mode="ring"
         old_sv_v3 = r'''
         kkowoUIDB = {
             version = 3,
+            _navprobe = { mapID = 1411 },
             positions = {
                 HunterPetFeed = { point = "CENTER", relPoint = "CENTER", x = 0, y = 0 },
+                TransportBanner = { point = "TOP", relPoint = "TOP", x = 0, y = -80 },
             },
             modules = {
                 polestarSkin = { enabled = true },
@@ -256,28 +258,34 @@ def run_all():
                 polishAndAudio = { enabled = true, damageFont = "youshe", damageFontCustom = "x", muteHitGroan = false },
                 thirdPartySkins = { enabled = true, skinForeverFishing = true, skinOpenMap = true },
                 waypointBridge = { enabled = true, syncPinToPolestar = true, syncPolestarBeam = false, dedupPolestarPin = true },
+                groundPin = { enabled = true, mode = "click" },
+                transportGuide = { enabled = true, showTransportBanner = true },
+                macroAndSocial = { enabled = true, autoPickBestReward = true, contextMenu = true },
                 markBar = { enabled = true, iconSize = 24 },
             },
         }
         '''
         l3, m3, _ = boot_all(pre_sv_lua=old_sv_v3)
         db3 = l3.globals().kkowoUIDB
-        assert db3.version == 4, f'v3 DB 未升至 v4: {db3.version}'
+        assert db3.version == 5, f'v3 DB 未升至 v5: {db3.version}'
         assert db3.modules.polestarSkin is None and db3.modules.polestarNav is None, 'Polestar 废弃模块键未清理'
         assert db3.modules.nodeReminder is None and db3.modules.hunterPetFeed is None, 'nodeReminder/hunterPetFeed 未清理'
+        assert db3.modules.waypointBridge is None and db3.modules.groundPin is None and db3.modules.transportGuide is None, 'v5 退役导航/插旗/航线模块键未清理'
+        assert db3.modules.macroAndSocial.autoPickBestReward is None and db3.modules.macroAndSocial.contextMenu is True, 'v5 macroAndSocial 清洗异常'
+        assert db3._navprobe is None, 'v5 _navprobe 未清理'
+        assert db3.positions.TransportBanner is None, 'v5 TransportBanner 坐标未清理'
         assert db3.modules.polishAndAudio.damageFont is None and db3.modules.polishAndAudio.damageFontCustom is None, 'damageFont* 未清理'
         assert db3.modules.polishAndAudio.muteHitGroan is False, '有效静音偏好不应丢失'
         assert db3.modules.thirdPartySkins.skinForeverFishing is None and db3.modules.thirdPartySkins.skinOpenMap is None, '废弃皮肤子键未清理'
-        assert db3.modules.waypointBridge.syncPinToPolestar is None and db3.modules.waypointBridge.dedupPolestarPin is None, 'WaypointBridge Polestar 子键未清理'
-        assert db3.modules.markBar.mode == 'ring' and db3.modules.markBar.iconSize == 24, 'v4 迁移 markBar.mode 未初始化为 ring'
+        assert db3.modules.markBar.mode == 'ring' and db3.modules.markBar.iconSize == 24, 'v4/v5 迁移 markBar.mode 未初始化为 ring'
         assert db3.positions.HunterPetFeed is None, 'HunterPetFeed 坐标残留未清理'
         assert m3.GetCVarValue('softTargetInteract') == '1', f'softTargetInteract 未恢复: {m3.GetCVarValue("softTargetInteract")}'
         assert m3.GetCVarValue('SoftTargetInteractRange') == '15', 'SoftTargetInteractRange 未恢复'
         assert m3.GetCVarValue('outlineModeShowLootEffectWhenDisabled') == '0', 'savedSparkleCVar 未恢复'
         assert l3.globals().DAMAGE_TEXT_FONT == 'Fonts\\ARKai_C.ttf', '迁移过程不应触碰 DAMAGE_TEXT_FONT'
-        return 'v2/v3 存档无缝升至 Schema v4：nodeReminder CVar 已恢复、废弃键全清理、markBar.mode="ring"'
+        return 'v2/v3/v4 存档无缝升至 Schema v5：退役导航/选赏键与 _navprobe 全清理、nodeReminder CVar 已恢复'
 
-    check('Schema v4 存档迁移与废弃键清理', t_db_v4_migration)
+    check('Schema v5 存档迁移与废弃键清理', t_db_v5_migration)
 
     # 4. Combat LoD load of KeybindBoard + combat lock protection
     def t_keybind_board():
@@ -343,7 +351,7 @@ def run_all():
                     end
                 end
             end
-            return found >= 20
+            return found >= 17
         end)()''')
         assert ok_opts is True, '/dui 插件设置页未采用 get/set/default 单一数据源'
         return f'/kk 与 /dui 路由全通过，selftest {F.db.selftest.passed} 项全绿，test edge {rep["pass"]}/{rep["pass"]} 通过'
@@ -402,16 +410,14 @@ def run_all():
         assert lua.globals().kkowoUI_InstanceTrackerFrame.IsShown(lua.globals().kkowoUI_InstanceTrackerFrame), '/kk inst 未打开面板'
         mock.RunSlash('/kk', 'inst')
 
-        # TransportGuide: 15 zones + unit tooltip API callback
-        tg_mod = F.Modules.Get('transportGuide')
-        assert len(list(tg_mod.ROUTES.keys())) >= 15, 'TransportGuide 航线区域不足 15 个'
-        assert len(list(DUI._Mock.TooltipLines.unit.values())) >= 1, 'TransportGuide 未接入 me.AddTooltipLines("unit")'
+        # Retired QoL modules must be absent (handed over to Polestar 0.4.4.2 + OpenMap)
+        for retired_qol in ('transportGuide', 'waypointBridge', 'groundPin', 'nodeReminder'):
+            assert F.Modules.Get(retired_qol) is None, f'{retired_qol} 应已退役移除'
 
         # WorldNames
         wn_mod = F.Modules.Get('worldNames')
         assert wn_mod.Translate("Portal to Grom'gol") == '传送门：格罗姆高', 'WorldNames 翻译失败'
         assert wn_mod.Translate('已汉化传送门') is None, 'WorldNames 不应改动中文名'
-        assert F.Modules.Get('nodeReminder') is None, 'nodeReminder 应已下线'
 
         # MarkBar: 默认 "ring" 模式两层安全圆环（11 枚 SecureActionButtonTemplate + 隐藏横条 + 保留全局图集钩子）
         ok_mb = lua.eval(r'''(function()
@@ -496,38 +502,6 @@ def run_all():
         assert not mb_viols, f'MarkBar 战斗中 Paint 回调触发受保护调用: {mb_viols}'
         mock.SetInCombat(False)
         mock.FireEvent('PLAYER_REGEN_ENABLED')
-
-        # WaypointBridge: 大地图坐标解析（42.5, 68.1 / 42 68 / 中文逗号 / 越界保护）+ 直连设点 + 一键分享
-        ok_wp = lua.eval(r'''(function()
-            local F = _G.kkowoUI
-            local wb = F.Modules.Get("waypointBridge")
-            local x1, y1 = wb.ParseCoords("42.5, 68.1")
-            assert(x1 and math.abs(x1 - 0.425) < 1e-6 and math.abs(y1 - 0.681) < 1e-6, "42.5, 68.1 解析失败")
-            local x2, y2 = wb.ParseCoords("42 68")
-            assert(x2 and math.abs(x2 - 0.42) < 1e-6 and math.abs(y2 - 0.68) < 1e-6, "42 68 解析失败")
-            local x3, y3 = wb.ParseCoords("12.5，88.0")
-            assert(x3 and math.abs(x3 - 0.125) < 1e-6 and math.abs(y3 - 0.88) < 1e-6, "中文逗号解析失败")
-            local x4, y4 = wb.ParseCoords("/way 0 100")
-            assert(x4 == 0 and y4 == 1, "边界 0 100 解析失败")
-            assert(wb.ParseCoords("100.1, 50") == nil, "X 越界应拒绝")
-            assert(wb.ParseCoords("-1, 50") == nil, "负坐标应拒绝")
-            assert(wb.ParseCoords("50, 120") == nil, "Y 越界应拒绝")
-            assert(wb.ParseCoords("50") == nil, "单值应拒绝")
-            assert(wb.ParseCoords("abc def") == nil, "非法字符应拒绝")
-            local bar, eb = wb:GetCoordBar()
-            assert(bar ~= nil and eb ~= nil and bar:IsShown(), "WorldMap 坐标输入框未创建")
-            assert(wb:SetWaypointFromCoords("42.5, 68.1", 1411) == true, "SetWaypointFromCoords 设点失败")
-            assert(C_Map.HasUserWaypoint() == true and C_SuperTrack.IsSuperTrackingUserWaypoint() == true, "未激活用户航点与超级追踪")
-            -- 已有航点且输入框未聚焦时，ShareWaypointLink 绝不可用陈旧输入框文本覆盖当前航点
-            eb:SetText("11.1, 22.2")
-            local shared, sharedLink = wb:ShareWaypointLink(1411)
-            assert(shared == true, "一键发坐标链接失败")
-            local wpNow = C_Map.GetUserWaypoint()
-            assert(wpNow and wpNow.position and math.abs(wpNow.position.x - 0.425) < 1e-4, "陈旧输入框文本不应覆盖已有用户航点")
-            eb:SetText("")
-            return true
-        end)()''')
-        assert ok_wp is True, 'WaypointBridge 大地图坐标输入校验失败'
 
         # InstanceTracker: 升级还需击杀数估算（正常击杀 + 跨级正向增量 + 交任务 2 秒窗口忽略 + 满级隐藏）
         ok_kills = lua.eval(r'''(function()
@@ -620,7 +594,7 @@ def run_all():
         mock.RunSlash('/kk', 'friendly city')
         mock.RunSlash('/kk', 'perf')
         mock.RunSlash('/kk', 'perf')
-        return 'ChannelBar / DataTexts(+击杀估算) / TransportGuide / WorldNames / MarkBar(11键安全圆环) / WaypointBridge(坐标框) / NameplateAndPerf 全部通过'
+        return 'ChannelBar / DataTexts(+击杀估算) / WorldNames / MarkBar(11键安全圆环) / NameplateAndPerf 全部通过（3 冗余导航模块已退役）'
 
     check('Phase 2 独占 QoL 与精简频道条功能验证', t_phase2_qol)
 
@@ -634,7 +608,7 @@ def run_all():
         assert beast is not None
         sk = beast.LookupBeastSkills(beast, 113)
         assert sk is not None and len(list(sk.values())) >= 1, '野兽可学技能查表失败'
-        assert len(list(DUI._Mock.TooltipLines.unit.values())) >= 2, '野兽技能未接入 me.AddTooltipLines("unit")'
+        assert len(list(DUI._Mock.TooltipLines.unit.values())) >= 1, '野兽技能未接入 me.AddTooltipLines("unit")'
 
         # SpellSounds bow/gun auto-detect & test playback
         ssnd = F.Modules.Get('spellSounds')
@@ -700,13 +674,13 @@ def run_all():
         assert tt_mod.GetDB(tt_mod).gatheringDrops is True
         assert tt_mod.GetDB(tt_mod).spellCoefficients is False
 
-        # 3) PatchAndGuard: DaylightFishing me.Override("QoL", "fishClick", false) + OpenMap (not OpenMap-kkowo) + plugin_zhcn_patch check
+        # 3) PatchAndGuard: DaylightFishing me.Override("QoL", "fishClick", false) + OpenMap + Polestar nav patch + plugin_zhcn_patch check
         ok_pg = lua.eval(r'''(function()
             local F = _G.kkowoUI
             local DUI = _G.DaylightUI
             local origLoaded = F.IsAddOnLoaded
             F.IsAddOnLoaded = function(n)
-                if n == "DaylightFishing" or n == "OpenMap" or n == "DaylightFieldKit" or n == "DaylightJunkDrop" then return true end
+                if n == "DaylightFishing" or n == "OpenMap" or n == "Polestar" or n == "DaylightFieldKit" or n == "DaylightJunkDrop" then return true end
                 return origLoaded(n)
             end
             local pg = F.Modules.Get("patchAndGuard")
@@ -715,23 +689,26 @@ def run_all():
             local patches = F.CheckPatches()
             local ids = {}
             for _, p in ipairs(patches) do ids[p.id] = p.ok end
-            -- 正向：设置 _G.OPENMAP_KKOWO_PERF_VER = 3 后 openmap_perf 应返回 true
+            -- 正向：设置 _G.OPENMAP_KKOWO_PERF_VER = 3 与 _G.Polestar._kkowoNavOpt = true 后均返回 true
             _G.OPENMAP_KKOWO_PERF_VER = 3
+            _G.Polestar = { _kkowoNavOpt = true }
             local idsPos = {}
             for _, p in ipairs(F.CheckPatches()) do idsPos[p.id] = p.ok end
             _G.OPENMAP_KKOWO_PERF_VER = nil
+            _G.Polestar = nil
             F.IsAddOnLoaded = origLoaded
             pg:SyncFishingOverride()
             return on == true and ov == false
                 and ids["openmap_perf"] == false
                 and idsPos["openmap_perf"] == true
+                and ids["polestar_nav_opt"] == false
+                and idsPos["polestar_nav_opt"] == true
                 and ids["plugin_zhcn_fieldkit"] == false
                 and ids["plugin_zhcn_junkdrop"] == false
-                and ids["polestar_nav_opt"] == nil
         end)()''')
-        assert ok_pg is True, 'PatchAndGuard DaylightFishing Override 或 OpenMap/plugin_zhcn_patch 巡检异常'
+        assert ok_pg is True, 'PatchAndGuard DaylightFishing Override 或 OpenMap/Polestar/plugin_zhcn_patch 巡检异常'
 
-        # 4) F.IsPluginActive (-kkowo 别名回退) + 4 处插件单行让路校验
+        # 4) F.IsPluginActive (-kkowo 别名回退) + Polestar 登录静音 + 3 处插件单行让路校验
         ok_yields = lua.eval(r'''(function()
             local F = _G.kkowoUI
             local DUI = _G.DaylightUI
@@ -750,27 +727,12 @@ def run_all():
             assert(F.IsPluginActive("DemoAddon-kkowo") == true, "去 -kkowo 别名回退失败")
             fakeLoaded["DemoAddon"] = false
 
-            -- 1) MacroAndSocial 让路 RXPGuides 奖励推荐
+            -- 1) Login quiet banner filter covers Polestar / KkowoGuides / MeiGuides
+            assert(F.ShouldSuppressLoginChatLine("Polestar v0.4.4.2 ready") == true, "登录静音未覆盖 Polestar")
+            assert(F.ShouldSuppressLoginChatLine("KkowoGuides: preset applied") == true, "登录静音未覆盖 KkowoGuides")
+            assert(F.ShouldSuppressLoginChatLine("MeiGuides loaded") == true, "登录静音未覆盖 MeiGuides")
             local ms = F.Modules.Get("macroAndSocial")
-            local picked = nil
-            _G.GetNumQuestChoices = function() return 2 end
-            _G.GetQuestItemLink = function(_, i) return "item:" .. tostring(i) end
-            _G.GetQuestReward = function(i) picked = i end
-            _G.IsUsableItem = function() return false end
-            _G.C_Item = _G.C_Item or {}
-            _G.C_Item.GetItemInfo = function(link)
-                if link == "item:1" then return "A", link, 2, 10, 1, "Armor", "Cloth", 1, "INVTYPE_HEAD", 1, 500 end
-                if link == "item:2" then return "B", link, 2, 10, 1, "Armor", "Plate", 1, "INVTYPE_CHEST", 1, 2500 end
-            end
-            ms:GetDB().autoPickBestReward = true
-            fakeLoaded["RXPGuides"] = true
-            _G.RXPSettings = { profiles = { Default = { enableQuestChoiceRecommendation = true } } }
-            assert(ms.PickBestVendorReward() == nil and picked == nil, "RXP 奖励推荐开启时 MacroAndSocial 必须让路")
-            _G.RXPSettings = { profiles = { Default = { enableQuestChoiceRecommendation = false } } }
-            assert(ms.PickBestVendorReward() == 2 and picked == 2, "RXP 奖励推荐关闭时 MacroAndSocial 应正常工作")
-            fakeLoaded["RXPGuides"] = false
-            _G.RXPSettings = nil
-            ms:GetDB().autoPickBestReward = false
+            assert(ms.PickBestVendorReward == nil, "MacroAndSocial.PickBestVendorReward 应已退役移除")
 
             -- 2) PolishAndAudio 让路 DaylightEssentials NameplateText
             local pa = F.Modules.Get("polishAndAudio")

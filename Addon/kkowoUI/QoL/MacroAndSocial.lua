@@ -1,17 +1,15 @@
 ----------------------------------------------------------------------
 --  kkowoUI — QoL/MacroAndSocial.lua
---  合并三项高频日常小工具（零重复 DaylightUI 原生功能）：
+--  合并两项高频日常小工具（零重复 DaylightUI 原生功能）：
 --    1) 宏编辑器放大排版 + 低级法术扫描 & 一键升满级 + 常用模板（含猎人假死收宠）
 --    2) 玩家右键菜单扩展（复制无限服双段姓氏全名 + 邀请加入公会）
---    3) 可选任务多选奖励自动选卖店最贵项（补 DaylightUI_QoL/Quests.lua 仅处理 n<=1 的空白；
---       按住 Shift / 战斗中 / 含本职业可用装备时自动停手保护）
 ----------------------------------------------------------------------
 local _G = _G
 local F = _G.kkowoUI
 if not F then return end
 
-local ipairs, math_floor, math_max, pcall, select, setmetatable, tonumber, tostring, type =
-    ipairs, math.floor, math.max, pcall, select, setmetatable, tonumber, tostring, type
+local ipairs, math_floor, math_max, pcall, setmetatable, tonumber, tostring, type =
+    ipairs, math.floor, math.max, pcall, setmetatable, tonumber, tostring, type
 local string_format = string.format
 local table_concat = table.concat
 local CreateFrame = CreateFrame
@@ -19,8 +17,8 @@ local C_Timer = C_Timer
 local GameTooltip = _G.GameTooltip
 
 local mod = F.RegisterModule("macroAndSocial", {
-    title = "宏助手、右键与任务选赏",
-    desc = "放大宏界面并一键升级低级法术宏、右键复制无限服全名/邀公会，以及任务多选奖励自动挑最贵卖店项。",
+    title = "宏助手与右键社交",
+    desc = "放大宏界面并一键升级低级法术宏、右键复制无限服双段姓氏全名与邀请加入公会。",
     group = "qol",
     order = 35,
     defaults = {
@@ -28,7 +26,6 @@ local mod = F.RegisterModule("macroAndSocial", {
         enlargeMacro = true,
         macroTools = true,
         contextMenu = true,
-        autoPickBestReward = false, -- 默认关闭，开启后在多选奖励无本职业可用装时自动挑卖店最贵项
     },
 })
 
@@ -510,110 +507,7 @@ local function HookContextMenus()
     end
 end
 
-----------------------------------------------------------------------
---  3. 任务多选奖励自动选卖店最贵项（补 DaylightUI_QoL/Quests.lua 空白）
-----------------------------------------------------------------------
-local function GetItemInfoCompat(link)
-    if _G.C_Item and _G.C_Item.GetItemInfo then return _G.C_Item.GetItemInfo(link) end
-    if _G.GetItemInfo then return _G.GetItemInfo(link) end
-end
-
-local function HasUsableEquipReward(n)
-    local isUsable = _G.IsUsableItem or (_G.C_Item and _G.C_Item.IsUsableItem)
-    local playerLvl = (_G.UnitLevel and F.PlainNumber(_G.UnitLevel("player"), 1)) or 1
-    for i = 1, n do
-        local okL, rawLink = pcall(_G.GetQuestItemLink or function() return nil end, "choice", i)
-        local link = okL and F.PlainString(rawLink, nil) or nil
-        if not link then return true end
-        local okI, itemName, _, _, _, minLevel, _, _, _, equipLoc = pcall(GetItemInfoCompat, link)
-        itemName = okI and F.PlainString(itemName, nil) or nil
-        minLevel = okI and F.PlainNumber(minLevel, nil) or nil
-        equipLoc = okI and F.PlainString(equipLoc, nil) or nil
-        if not itemName then return true end
-        if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG" then
-            if minLevel and minLevel > playerLvl then return true end
-            if not isUsable then return true end
-            local okU, usable = pcall(isUsable, link)
-            if not okU or F.IsSecret(usable) or usable then return true end
-        end
-    end
-    return false
-end
-
-local function IsRXPRewardRecommendOn()
-    local ls = _G.LibStub
-    if type(ls) == "function" or (type(ls) == "table" and type(ls.GetLibrary) == "function") then
-        local okA, aceAddon = pcall(ls, "AceAddon-3.0", true)
-        if okA and type(aceAddon) == "table" and type(aceAddon.GetAddon) == "function" then
-            local okR, rxp = pcall(aceAddon.GetAddon, aceAddon, "RXPGuides", true)
-            local prof = okR and type(rxp) == "table" and type(rxp.settings) == "table" and rxp.settings.profile
-            if type(prof) == "table" then
-                if prof.enableQuestChoiceRecommendation == true
-                    or prof.enableQuestChoiceGoldRecommendation == true
-                    or prof.enableQuestRewardAutomation == true
-                    or prof.enableQuestChoiceAutomation == true then
-                    return true
-                end
-                if prof.enableQuestChoiceRecommendation == false
-                    and prof.enableQuestChoiceGoldRecommendation ~= true
-                    and prof.enableQuestRewardAutomation ~= true
-                    and prof.enableQuestChoiceAutomation ~= true then
-                    return false
-                end
-            end
-        end
-    end
-    local sv = _G.RXPSettings
-    if type(sv) == "table" and type(sv.profiles) == "table" then
-        local pkey = type(sv.profileKeys) == "table" and sv.profileKeys[F.GetCharKey()] or "Default"
-        local prof = sv.profiles[pkey] or sv.profiles.Default
-        if type(prof) == "table" then
-            if prof.enableQuestChoiceRecommendation == true
-                or prof.enableQuestChoiceGoldRecommendation == true
-                or prof.enableQuestRewardAutomation == true
-                or prof.enableQuestChoiceAutomation == true then
-                return true
-            end
-            if prof.enableQuestChoiceRecommendation == false
-                and prof.enableQuestChoiceGoldRecommendation ~= true
-                and prof.enableQuestRewardAutomation ~= true
-                and prof.enableQuestChoiceAutomation ~= true then
-                return false
-            end
-        end
-    end
-    -- RXPGuides 默认启用任务奖励推荐
-    return true
-end
-
-local function PickBestVendorReward()
-    if not (mod._active and mod:GetDB().autoPickBestReward == true) then return nil end
-    if F.IsPluginActive and F.IsPluginActive("RXPGuides", IsRXPRewardRecommendOn) then return nil end
-    if (_G.IsShiftKeyDown and _G.IsShiftKeyDown()) or (_G.InCombatLockdown and _G.InCombatLockdown()) then
-        return nil
-    end
-    local n = _G.GetNumQuestChoices and F.PlainNumber(_G.GetNumQuestChoices(), 0) or 0
-    if n <= 1 or type(_G.GetQuestReward) ~= "function" then return nil end
-    if HasUsableEquipReward(n) then return nil end
-
-    local best, bestPrice = nil, -1
-    for i = 1, n do
-        local okL, rawLink = pcall(_G.GetQuestItemLink or function() return nil end, "choice", i)
-        local link = okL and F.PlainString(rawLink, nil) or nil
-        if not link then return nil end
-        local okI, price = pcall(function() return select(11, GetItemInfoCompat(link)) end)
-        price = okI and F.PlainNumber(price, nil) or nil
-        if not price then return nil end
-        if price > bestPrice then best, bestPrice = i, price end
-    end
-    if best then
-        pcall(_G.GetQuestReward, best)
-    end
-    return best
-end
-
 mod.ShowCopyDialog = ShowCopyDialog
-mod.PickBestVendorReward = PickBestVendorReward
 
 function mod:OnEnable()
     HookContextMenus()
@@ -625,9 +519,6 @@ function mod:OnEnable()
             EnlargeMacroFrame()
             EnsureMacroHelperBar()
         end
-    end)
-    self:RegisterEvent("QUEST_COMPLETE", function()
-        C_Timer.After(0.05, PickBestVendorReward)
     end)
 end
 

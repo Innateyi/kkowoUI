@@ -578,7 +578,9 @@ do
     }
 
     local ADDON_BANNER_KEYWORDS = {
-        "questie", "bigwigs", "littlewigs", "rxpguides",
+        "questie", "bigwigs", "littlewigs",
+        "polestar", -- kk-allow-polestar-interop: 登录横幅静音
+        "kkowoguides", "meiguides",
         "dungeonsforever", "无限副本手册", "gtfo", "scales", "openmap",
         "汉化已启用", "已过期", "out of date", "out-of-date",
         "已加载", "加载成功", "加载完成", " loaded", "type /", "for options",

@@ -1,6 +1,6 @@
 ----------------------------------------------------------------------
 --  kkowoUI — Core/DB.lua
---  账号级 / 角色级存档管理与 Schema v4 迁移（清洗旧版废弃键，恢复退役 CVar，保留有效偏好）
+--  账号级 / 角色级存档管理与 Schema v5 迁移（清洗旧版废弃键，恢复退役 CVar，保留有效偏好）
 ----------------------------------------------------------------------
 local _, F = ...
 
@@ -11,7 +11,7 @@ local DB = {}
 F.DB = DB
 
 local ACCOUNT_DEFAULTS = {
-    version = 4,
+    version = 5,
     modules = {},
     positions = {},
 }
@@ -301,10 +301,27 @@ local MIGRATIONS = {
         local mb = DB.GetModule("markBar")
         mb.mode = "ring"
     end,
+    [5] = function(db)
+        if type(db.modules) ~= "table" then db.modules = {} end
+        local m = db.modules
+        -- 1) 清理 v5 退役导航/插旗/航线模块键（已交由 Polestar 0.4.4.2 + OpenMap 接管）
+        m.waypointBridge = nil
+        m.groundPin = nil
+        m.transportGuide = nil
+        -- 2) 清理 MacroAndSocial 已移除的任务自动选赏子键
+        if type(m.macroAndSocial) == "table" then
+            m.macroAndSocial.autoPickBestReward = nil
+        end
+        -- 3) 清理 GroundPin / TransportGuide 遗留诊断与坐标键
+        db._navprobe = nil
+        if type(db.positions) == "table" then
+            db.positions.TransportBanner = nil
+        end
+    end,
 }
 
 DB.MIGRATIONS = MIGRATIONS
-DB.SCHEMA_VERSION = 4
+DB.SCHEMA_VERSION = 5
 
 function DB.RunMigrations()
     if not F.db then DB.Init() end

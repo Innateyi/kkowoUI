@@ -85,6 +85,16 @@ function F.CheckPatches()
             hint = "运行 python Tools/apply_patches.py --apply 重打 OpenMap 补丁",
         }
     end
+    if F.IsAddOnLoaded("Polestar") then -- kk-allow-polestar-interop: 只读巡检导航补丁标记
+        local ps = _G.Polestar -- kk-allow-polestar-interop: 只读巡检导航补丁标记
+        local ok = type(ps) == "table" and ps._kkowoNavOpt == true
+        results[#results + 1] = {
+            id = "polestar_nav_opt", -- kk-allow-polestar-interop: 只读巡检导航补丁标记
+            name = "Polestar 导航优化补丁", -- kk-allow-polestar-interop: 只读巡检导航补丁标记
+            ok = ok,
+            hint = "运行 python Tools/apply_patches.py --apply 重打 Polestar 补丁", -- kk-allow-polestar-interop: 只读巡检导航补丁标记
+        }
+    end
     local isZh = (_G.GetLocale and _G.GetLocale() == "zhCN")
         or (F.DUI() and F.DUI().LOCALE == "zhCN")
     if isZh then

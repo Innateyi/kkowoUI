@@ -547,7 +547,8 @@ local wrList = setmetatable({}, { __mode = "v" })
 local wrTicker = nil
 
 local SKIP_PREFIXES = {
-    "kkowoUI", "DaylightUI", "Questie", "BigWigs", "RXP",
+    "kkowoUI", "DaylightUI", "Questie", "BigWigs",
+    "Polestar", -- kk-allow-polestar-interop: 世界刷新横幅扫描跳过前缀
     "ChatFrame", "ActionBar", "MultiBar", "GameTooltip", "WorldMap",
     "CharacterFrame", "SpellBook", "FriendsFrame", "BugSack", "WorldFrame",
     "ContainerFrame", "PlayerFrame", "TargetFrame", "Minimap", "BuffFrame", "DebuffFrame",
