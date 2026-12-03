@@ -6,7 +6,8 @@
     "pluginsPool": "..\\DaylightUI-Plugins",
     "upstreamDownloads": "Upstream\\downloads",
     "scalesLocal": "..\\Scales-kkowo",
-    "daylightLocal": "..\\DaylightUI-PR"
+    "daylightLocal": "..\\DaylightUI-PR",
+    "polestarGuidesLocal": "..\\polestar-mei"
   },
   "addons": [
     {
@@ -26,7 +27,7 @@
       "savedVariables": [
         "DaylightAddonSkins.lua"
       ],
-      "notes": "统一皮肤引擎（覆盖 RXP 停靠、OpenMap 1,345L 全皮肤、BugSack、Questie 等）"
+      "notes": "统一皮肤引擎（覆盖 PolestarDock 停靠、OpenMap 1,345L 全皮肤、BugSack、Questie 等）"
     },
     {
       "id": "DaylightEssentials",
@@ -126,25 +127,23 @@
       "notes": "快捷键一键丢弃背包最便宜垃圾（需 plugin_zhcn_patch）"
     },
     {
-      "id": "RXPGuides",
+      "id": "KkowoGuides",
       "category": "new_third_party",
-      "version": "4.11.40-zhCN-v1.8",
+      "version": "1.0.0",
       "enabled": true,
       "includeInFriendPack": true,
-      "sourceRoot": "pluginsPool",
+      "sourceRoot": "polestarGuidesLocal",
       "layout": "flat",
-      "source": "RXPGuides",
+      "source": "KkowoGuides",
       "targets": [
-        "RXPGuides"
+        "KkowoGuides"
       ],
-      "preserveFiles": [
-        "dd_author.toc"
-      ],
+      "preserveFiles": [],
       "postPatch": [],
       "savedVariables": [
-        "RXPGuides.lua"
+        "KkowoGuides.lua"
       ],
-      "notes": "无限服升级向导中文整合版（必须保留 dd_author.toc；替代 Polestar）"
+      "notes": "kkowoUI 社区 1-60 部落升级路线包（Format 12，5 种族预烘焙导航 + 首次无侵入默认预设）"
     },
     {
       "id": "DaylightUI_HALO",
@@ -185,6 +184,40 @@
       ],
       "savedVariables": [],
       "notes": "猎人宠物喂食条、术士工具条、目标距离、应急治疗（设置存 DaylightUIDB；需 plugin_zhcn_patch）"
+    },
+    {
+      "id": "Polestar",
+      "category": "upstream_cache",
+      "version": "0.4.4.2",
+      "enabled": true,
+      "includeInFriendPack": true,
+      "sourceRoot": "upstreamDownloads",
+      "layout": "zip",
+      "source": "Polestar-0.4.4.2.zip",
+      "targets": [
+        "Polestar",
+        "Polestar_Codex",
+        "Polestar_FreeMode",
+        "Polestar_Guides",
+        "Polestar_Guides_Alliance",
+        "Polestar_Guides_Horde",
+        "Polestar_ItemDB",
+        "Polestar_Nav",
+        "Polestar_Nav_EK",
+        "Polestar_Nav_Kalimdor",
+        "Polestar_Options",
+        "Polestar_QuestDB",
+        "Polestar_Skins",
+        "Polestar_zhCN"
+      ],
+      "preserveFiles": [],
+      "postPatch": [
+        "polestar_nav_optimize"
+      ],
+      "savedVariables": [
+        "Polestar.lua"
+      ],
+      "notes": "Polestar v0.4.4.2 净包（仅 14 目录，剔除 Polestar_Arcade 与 8 个非 zhCN 外语包；经 polestar_nav_optimize v6 补丁优化）"
     },
     {
       "id": "BigWigs_Classic",
@@ -370,6 +403,23 @@
       "notes": "团队本首领警报核心 4 目录"
     },
     {
+      "id": "MeiGuides",
+      "category": "self_only",
+      "version": "1.0.0",
+      "enabled": true,
+      "includeInFriendPack": false,
+      "sourceRoot": "polestarGuidesLocal",
+      "layout": "flat",
+      "source": "MeiGuides",
+      "targets": [
+        "MeiGuides"
+      ],
+      "preserveFiles": [],
+      "postPatch": [],
+      "savedVariables": [],
+      "notes": "仅自用 Mei Washio 39-60 定制接续路线包（Format 12），绝不打入朋友包"
+    },
+    {
       "id": "BugTools",
       "category": "self_only",
       "version": "retained",
@@ -398,7 +448,7 @@
       "targets": [
         "DaylightMapPinHelper"
       ],
-      "reason": "已吸收进 kkowoUI/QoL/WaypointBridge.lua"
+      "reason": "已被 Polestar 0.4.4.2 原生路线/标记 + DaylightUI 取代"
     },
     {
       "id": "DaylightUI_Blasta",
@@ -519,7 +569,7 @@
       "targets": [
         "AuroraGuide"
       ],
-      "reason": "已选定 RXPGuides 中文整合版"
+      "reason": "已选定 Polestar 0.4.4.2 + KkowoGuides"
     },
     {
       "id": "AuroraGuide_DaylightUI",
@@ -530,7 +580,7 @@
       "targets": [
         "AuroraGuide_DaylightUI"
       ],
-      "reason": "已选定 RXPGuides 中文整合版"
+      "reason": "已选定 Polestar 0.4.4.2 + KkowoGuides"
     },
     {
       "id": "Chronicle",
@@ -568,21 +618,20 @@
   ],
   "retire": {
     "addonDirs": [
-      "Polestar",
-      "Polestar_Codex",
-      "Polestar_FreeMode",
-      "Polestar_Guides",
-      "Polestar_Guides_Alliance",
-      "Polestar_Guides_Horde",
-      "Polestar_ItemDB",
-      "Polestar_Nav",
-      "Polestar_Nav_EK",
-      "Polestar_Nav_Kalimdor",
-      "Polestar_Options",
-      "Polestar_QuestDB",
-      "Polestar_Skins",
-      "Polestar_zhCN",
+      "RXPGuides",
+      "RXPGuides_HunterForever",
+      "RXPGuides_HunterForever_Mei39",
       "Polestar_Extras-kkowo",
+      "Polestar_Extras_Mei",
+      "Polestar_Arcade",
+      "Polestar_deDE",
+      "Polestar_esES",
+      "Polestar_esMX",
+      "Polestar_frFR",
+      "Polestar_koKR",
+      "Polestar_ptBR",
+      "Polestar_ruRU",
+      "Polestar_zhTW",
       "ForeverFishing-kkowo",
       "163UI_Info",
       "DungeonsForeverProf",
@@ -618,7 +667,9 @@
       "ForeverFishing"
     ],
     "savedVariablePatterns": [
-      "^Polestar.*\\.lua(\\.bak)?$",
+      "^RXPGuides.*\\.lua(\\.bak|\\.nbbbak)?$",
+      "^Polestar_Extras.*\\.lua(\\.bak)?$",
+      "^Polestar_Arcade\\.lua(\\.bak)?$",
       "^ForeverFishing\\.lua(\\.bak)?$",
       "^ForeverFishing-kkowo\\.lua(\\.bak)?$",
       "^DungeonsForeverProf\\.lua(\\.bak)?$",
@@ -677,23 +728,17 @@
       "Leatrix_Maps",
       "MiniMarkers",
       "OpenMap-kkowo",
-      "Polestar",
       "Polestar_Arcade",
-      "Polestar_Codex",
+      "Polestar_deDE",
+      "Polestar_esES",
+      "Polestar_esMX",
+      "Polestar_frFR",
+      "Polestar_koKR",
+      "Polestar_ptBR",
+      "Polestar_ruRU",
+      "Polestar_zhTW",
       "Polestar_Extras-kkowo",
       "Polestar_Extras_Mei",
-      "Polestar_FreeMode",
-      "Polestar_Guides",
-      "Polestar_Guides_Alliance",
-      "Polestar_Guides_Horde",
-      "Polestar_ItemDB",
-      "Polestar_Nav",
-      "Polestar_Nav_EK",
-      "Polestar_Nav_Kalimdor",
-      "Polestar_Options",
-      "Polestar_QuestDB",
-      "Polestar_Skins",
-      "Polestar_zhCN",
       "PrettyTooltip",
       "QFXSystemBar",
       "QFXSystemBar_Config",
@@ -701,6 +746,9 @@
       "QFXSystemBar_Locale",
       "QFXSystemBar_MeetingStone",
       "QuestieTrace",
+      "RXPGuides",
+      "RXPGuides_HunterForever",
+      "RXPGuides_HunterForever_Mei39",
       "Scales",
       "Scales_kkowo",
       "SpellActivationOverlay",
@@ -724,7 +772,10 @@
       "ArcAuras.*",
       "ArcUI",
       "Blizzard_.*",
-      "Polestar.*",
+      "RXPGuides.*",
+      "MeiGuides.*",
+      "Polestar_Extras.*",
+      "Polestar_Arcade",
       "DungeonsForeverProf",
       "DungeonsForeverQuest",
       "ForeverFishing.*",

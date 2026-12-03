@@ -43,6 +43,7 @@ function Resolve-ConfigPath([string]$relOrAbs) {
 $pluginsPool = if ($env:DAYLIGHTUI_PLUGINS_DIR) { $env:DAYLIGHTUI_PLUGINS_DIR } else { Resolve-ConfigPath $manifest.sourceRoot.pluginsPool }
 $upstreamDownloads = Resolve-ConfigPath $manifest.sourceRoot.upstreamDownloads
 $scalesLocal = if ($env:SCALES_KKOWO_DIR) { $env:SCALES_KKOWO_DIR } else { Resolve-ConfigPath $manifest.sourceRoot.scalesLocal }
+$polestarGuidesLocal = if ($env:POLESTAR_GUIDES_DIR) { $env:POLESTAR_GUIDES_DIR } else { Resolve-ConfigPath $manifest.sourceRoot.polestarGuidesLocal }
 if (-not $DaylightSrc) {
     $DaylightSrc = if ($env:DAYLIGHTUI_DIR) { $env:DAYLIGHTUI_DIR } else { Resolve-ConfigPath $manifest.sourceRoot.daylightLocal }
 }
@@ -167,11 +168,12 @@ function Resolve-EntrySource([psobject]$entry) {
     switch ($entry.sourceRoot) {
         'pluginsPool'       { return (Join-Path $pluginsPool $entry.source) }
         'upstreamDownloads' { return (Join-Path $upstreamDownloads $entry.source) }
-        'scalesLocal'       {
+        'scalesLocal'         {
             if ($entry.source -eq '.' -or -not $entry.source) { return $scalesLocal }
             return (Join-Path $scalesLocal $entry.source)
         }
-        'gameAddOns'        { return (Join-Path $AddOns $entry.source) }
+        'polestarGuidesLocal' { return (Join-Path $polestarGuidesLocal $entry.source) }
+        'gameAddOns'          { return (Join-Path $AddOns $entry.source) }
         default             { throw "未知 sourceRoot：$($entry.sourceRoot)（项 $($entry.id)）" }
     }
 }
@@ -395,7 +397,7 @@ if (Test-Path -LiteralPath $restoreScript) {
     }
 }
 
-foreach ($patchName in @('openmap_perf_optimize.py', 'plugin_zhcn_patch.py', 'bigwigs_classic_forever_toc.py')) {
+foreach ($patchName in @('openmap_perf_optimize.py', 'plugin_zhcn_patch.py', 'bigwigs_classic_forever_toc.py', 'polestar_nav_optimize.py')) {
     $sp = Join-Path $root ('Patches\' + $patchName)
     if (-not (Test-Path -LiteralPath $sp)) {
         throw "缺少补丁脚本：$sp"
@@ -456,7 +458,7 @@ if (Test-Path -LiteralPath $wtfAccount) {
             }
         }
     }
-    Write-Host "  命中退役/孤儿存档 $svMovedCount 份（已保留 RXPGuides / Scales-kkowo / OpenMap）" -ForegroundColor Green
+    Write-Host "  命中退役/孤儿存档 $svMovedCount 份（已保留 Polestar / KkowoGuides / Scales-kkowo / OpenMap）" -ForegroundColor Green
 
     # ---------- 8) 同步更新各角色 AddOns.txt ----------
     Write-Host '[8/8] 同步各角色 AddOns.txt（清理僵尸/退役项，启用全部现役与新增插件）...' -ForegroundColor Cyan
@@ -491,7 +493,7 @@ if (Test-Path -LiteralPath $wtfAccount) {
                     $removedCnt++
                     continue
                 }
-                if ($adName -ieq 'OpenMap' -or $adName -ieq 'RXPGuides' -or $adName -ieq 'LittleWigs' -or $adName -ieq 'LittleWigs_Forever') {
+                if ($adName -ieq 'OpenMap' -or $adName -ieq 'Polestar' -or $adName -ilike 'Polestar_*' -or $adName -ieq 'KkowoGuides' -or $adName -ieq 'MeiGuides' -or $adName -ieq 'LittleWigs' -or $adName -ieq 'LittleWigs_Forever') {
                     if ($seen.Add($adName)) { $out.Add($adName + ': enabled') }
                     continue
                 }

@@ -79,12 +79,15 @@ def run_all():
         assert '[switch]$DryRun' in dep, 'deploy.ps1 缺少 -DryRun 模拟模式'
         assert 'third_party.json' in dep, 'deploy.ps1 未读取 Profiles/third_party.json'
         assert 'Remove-Item' not in dep, 'deploy.ps1 严禁调用 Remove-Item 删除文件'
-        # Verify zero hooksecurefunc on protected WorldMapFrame in WaypointBridge & TransportGuide
-        wb_src = (ADDON_BASE / 'kkowoUI/QoL/WaypointBridge.lua').read_text(encoding='utf-8')
-        assert 'SynchronizeDisplayState' not in wb_src and 'hooksecurefunc, wm' not in wb_src, 'WaypointBridge.lua 禁止对 WorldMapFrame 调用 hooksecurefunc'
-        tg_src = (ADDON_BASE / 'kkowoUI/QoL/TransportGuide.lua').read_text(encoding='utf-8')
-        assert 'hooksecurefunc' not in tg_src, 'TransportGuide.lua 禁止对 WorldMapFrame 调用 hooksecurefunc'
-        return '5 包合规、仓库零拷贝隔离、WorldMapFrame 零 hooksecurefunc 与 deploy.ps1 安全铁律全部通过'
+        # Verify retired navigation/pin/transport QoL modules & Bindings.xml are removed from kkowoUI repo
+        for retired_file in (
+            'kkowoUI/QoL/WaypointBridge.lua',
+            'kkowoUI/QoL/GroundPin.lua',
+            'kkowoUI/QoL/TransportGuide.lua',
+            'kkowoUI/Bindings.xml',
+        ):
+            assert not (ADDON_BASE / retired_file).exists(), f'退役文件应已归档移除: {retired_file}'
+        return '5 包合规、仓库零拷贝隔离、退役导航模块归档移除与 deploy.ps1 安全铁律全部通过'
 
     check('回归-02：DaylightUI 合规边界、5 包结构与部署安全铁律', test_02_compliance_and_isolation)
 
@@ -153,32 +156,13 @@ def run_all():
             _G.EditMacro = function(idx, _, _, body) editedBody = body end
             local up = ms.UpgradeLowRankMacros({ ["奥术射击"] = { rank = 5 } })
             assert(up == 1 and editedBody == "/cast 奥术射击(等级 5)", "Macro upgrade failed: " .. tostring(editedBody))
-
-            -- 3) Quest multi-reward best vendor price picker: skips usable equip, picks highest non-usable item
-            local picked = nil
-            _G.GetNumQuestChoices = function() return 2 end
-            _G.GetQuestItemLink = function(_, i) return "item:" .. tostring(i) end
-            _G.GetQuestReward = function(i) picked = i end
-            _G.IsUsableItem = function() return false end
-            _G.C_Item = _G.C_Item or {}
-            _G.C_Item.GetItemInfo = function(link)
-                if link == "item:1" then return "ItemA", link, 2, 10, 1, "Armor", "Cloth", 1, "INVTYPE_HEAD", 1, 500 end
-                if link == "item:2" then return "ItemB", link, 2, 10, 1, "Armor", "Plate", 1, "INVTYPE_CHEST", 1, 2500 end
-            end
-            ms:GetDB().autoPickBestReward = true
-            local best = ms.PickBestVendorReward()
-            assert(best == 2 and picked == 2, "Best vendor reward failed: " .. tostring(best))
-
-            -- Now mark item 1 as usable -> must NOT auto-pick
-            picked = nil
-            _G.IsUsableItem = function(link) return link == "item:1" end
-            assert(ms.PickBestVendorReward() == nil and picked == nil, "Must stop when usable equip present")
+            assert(ms.PickBestVendorReward == nil, "PickBestVendorReward should be retired in Schema v5")
             return true
         end)()''')
         assert ok is True
-        return 'MarkBar(useOnKeyDown=false+机密索引) / 宏升满级 / 任务选最贵卖店装(含可用装备保护)全通过'
+        return 'MarkBar(useOnKeyDown=false+机密索引) / 宏升满级 / 退役任务自动选赏全通过'
 
-    check('回归-05：Phase 2 安全按钮、宏升满级与任务多选奖励保护', test_05_phase2_regressions)
+    check('回归-05：Phase 2 安全按钮与宏升满级回归', test_05_phase2_regressions)
 
     # 6. Phase 3 regression: WeaponProcs no double-display & stop-loss (hunterPetFeed retired to DaylightFieldKit)
     def test_06_phase3_regressions():
@@ -409,35 +393,6 @@ def run_all():
         end)()''')
         assert ok_sec is True, '机密血量通路、脱战暗角清理、斩杀父子门控或 MotionOn(false) 全局静默失败'
 
-        # 2.5) GroundPin SetPropagateKeyboardInput combat lockdown regression (0 protected violations)
-        mock.SetInCombat(False)
-        mock.ClearProtectedViolations()
-        ok_gp = lua.eval(r'''(function()
-            local F = _G.kkowoUI
-            local gp = F.Modules.Get("groundPin")
-            gp:GetDB().mode = "click"
-            _G.C_Map = _G.C_Map or {}
-            _G.C_Map.GetBestMapForUnit = function() return 1411 end
-            _G.C_Map.GetPlayerMapPosition = function() return { x = 0.5, y = 0.5 } end
-            _G.C_Map.CanSetUserWaypointOnMap = function() return true end
-            _G.C_Map.GetMapWorldSize = function() return 1000, 1000 end
-            _G.WorldFrame = _G.WorldFrame or CreateFrame("Frame", "WorldFrame", UIParent)
-            gp:HandleKeyBinding("down")
-            return _G.kkowoUI_GroundPinCatcher ~= nil and _G.kkowoUI_GroundPinCatcher:IsShown()
-        end)()''')
-        assert ok_gp is True, 'GroundPin click 模式未能进入瞄准态'
-        mock.SetInCombat(True)
-        lua.eval('''(function()
-            local catcher = _G.kkowoUI_GroundPinCatcher
-            local fn = catcher and catcher:GetScript("OnKeyDown")
-            if fn then fn(catcher, "ESCAPE") end
-            if fn then fn(catcher, "W") end
-        end)()''')
-        gp_viols = list(mock.GetProtectedViolations().values())
-        assert not gp_viols, f'GroundPin 战斗按键回调触发受保护调用: {gp_viols}'
-        mock.SetInCombat(False)
-        mock.FireEvent('PLAYER_REGEN_ENABLED')
-
         # 3) PR-4 CastManaPredict secret safety & /dui unlock silence for CastManaPredict + CastFinishFX interrupt shake
         s_mp = mock.NewSecret('secretMana')
         s_mc = mock.NewSecret('secretManaCost')
@@ -563,7 +518,7 @@ DaylightUIAuctionDB = { [1] = 2 }
 
     check('回归-09：分享包 DaylightUIDB/kkowoUIDB 隐私脱敏与 Scales-kkowo 语法核验', test_09_privacy_scrubber_and_scales_api)
 
-    # 10. Stage 3: Single source of truth (Profiles/third_party.json) & friend pack allowlist / exclusion guard
+    # 10. Stage 5: Single source of truth (Profiles/third_party.json) & friend pack allowlist / exclusion guard
     def test_10_third_party_manifest_and_pack_allowlist():
         import importlib.util
         import json
@@ -576,13 +531,20 @@ DaylightUIAuctionDB = { [1] = 2 }
 
         new_tp = [a for a in manifest['addons'] if a.get('category') == 'new_third_party' and a.get('enabled')]
         cache_tp = [a for a in manifest['addons'] if a.get('category') == 'upstream_cache' and a.get('enabled')]
+        self_only_tp = [a for a in manifest['addons'] if a.get('category') == 'self_only' and a.get('enabled')]
         assert len(new_tp) == 9, f'应配置 9 组新第三方启用项，实际 {len(new_tp)}'
-        assert len(cache_tp) == 3, f'应配置 3 项缓存升级/补装项，实际 {len(cache_tp)}'
+        assert len(cache_tp) == 4, f'应配置 4 项缓存升级/补装项（含 Polestar），实际 {len(cache_tp)}'
+        assert {a['id'] for a in self_only_tp} >= {'BugTools', 'MeiGuides'}, 'self_only 必须包含 BugTools 与 MeiGuides'
 
         recipes = next(a for a in new_tp if a['id'] == 'DaylightRecipes')
         assert recipes['layout'] == 'expand' and len(recipes['targets']) == 3, 'DaylightRecipes 必须展开 3 目录'
-        rxp = next(a for a in new_tp if a['id'] == 'RXPGuides')
-        assert rxp['layout'] == 'flat' and 'dd_author.toc' in rxp.get('preserveFiles', []), 'RXPGuides 必须为 flat 且保留 dd_author.toc'
+        kkg = next(a for a in new_tp if a['id'] == 'KkowoGuides')
+        assert kkg['layout'] == 'flat' and kkg.get('includeInFriendPack') is True, 'KkowoGuides 必须为 flat 且打入朋友包'
+        mei = next(a for a in self_only_tp if a['id'] == 'MeiGuides')
+        assert mei.get('includeInFriendPack') is False, 'MeiGuides 绝不可打入朋友包'
+        ps = next(a for a in cache_tp if a['id'] == 'Polestar')
+        assert ps['layout'] == 'zip' and len(ps['targets']) == 14, f'Polestar 净包必须精确 14 目录，实际 {len(ps["targets"])}'
+        assert 'polestar_nav_optimize' in ps.get('postPatch', []), 'Polestar 缺少 polestar_nav_optimize 标记'
         for zh_id in ('DaylightFieldKit', 'DaylightJunkDrop', 'DaylightUI_HALO'):
             ent = next(a for a in new_tp if a['id'] == zh_id)
             assert 'plugin_zhcn_patch' in ent.get('postPatch', []), f'{zh_id} 缺少 plugin_zhcn_patch 标记'
@@ -591,18 +553,19 @@ DaylightUIAuctionDB = { [1] = 2 }
 
         deprecated_d = [d for d in manifest.get('deprecatedPool', []) if d.get('disposition') == 'D']
         assert len(deprecated_d) == 15, f'应明确记录 15 项 D 类弃用插件，实际 {len(deprecated_d)}'
-        retire_19 = manifest['retire']['addonDirs']
-        assert len(retire_19) == 19, f'应明确记录 19 个退役目录，实际 {len(retire_19)}'
+        retire_dirs = manifest['retire']['addonDirs']
+        assert len(retire_dirs) == 18, f'应明确记录 18 个退役目录，实际 {len(retire_dirs)}'
 
         spec = importlib.util.spec_from_file_location('mfp_s3', REPO / 'Tools' / 'make_friend_pack.py')
         mfp = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mfp)
 
-        # Historical filter bug fixes
-        assert 'dd_author.toc' not in mfp.SKIP_ADDON_FILES, 'SKIP_ADDON_FILES 不得再过滤 dd_author.toc'
-        assert not mfp.SKIP_ACC_SV.match('RXPGuides.lua'), 'SKIP_ACC_SV 不得再排除 RXPGuides.lua'
+        assert not mfp.SKIP_ACC_SV.match('Polestar.lua'), 'SKIP_ACC_SV 不得排除 Polestar.lua'
+        assert not mfp.SKIP_ACC_SV.match('KkowoGuides.lua'), 'SKIP_ACC_SV 不得排除 KkowoGuides.lua'
         for must_skip_sv in (
-            'Polestar.lua', 'Polestar_Nav.lua', 'Polestar_Extras-kkowo.lua',
+            'RXPGuides.lua', 'RXPGuides_HunterForever.lua', 'RXPGuides_HunterForever_Mei39.lua',
+            'MeiGuides.lua', 'Polestar_Arcade.lua',
+            'Polestar_Extras-kkowo.lua', 'Polestar_Extras_Mei.lua',
             'DungeonsForeverProf.lua', 'DungeonsForeverQuest.lua',
             'ForeverFishing.lua', 'ForeverFishing-kkowo.lua',
             '163UI_Info.lua', '!BugGrabber.lua', 'BugSack.lua',
@@ -617,15 +580,19 @@ DaylightUIAuctionDB = { [1] = 2 }
         for dep in manifest['deprecatedPool']:
             for bad in list(dep.get('targets', [])) + [dep.get('source', '')]:
                 assert bad not in pack_addons, f'弃用插件 {bad} 绝不可进入朋友包'
-        # 19 retired dirs must NEVER enter friend pack
-        for rd in retire_19:
+        # All retired dirs (incl. RXPGuides*, Polestar_Arcade, 8 non-zhCN, Polestar_Extras*) must NEVER enter friend pack
+        for rd in retire_dirs:
             assert rd not in pack_addons, f'退役目录 {rd} 绝不可进入朋友包'
-        # Self-only debug tools & old OpenMap-kkowo must NEVER enter friend pack
-        for self_only in ('!BugGrabber', 'BugSack', 'OpenMap-kkowo', 'Scales', 'Scales_kkowo'):
+        # Self-only debug tools & MeiGuides & old OpenMap-kkowo must NEVER enter friend pack
+        for self_only in ('!BugGrabber', 'BugSack', 'MeiGuides', 'OpenMap-kkowo', 'Scales', 'Scales_kkowo'):
             assert self_only not in pack_addons, f'{self_only} 绝不可进入朋友包'
         # Required active addons MUST be in friend pack
         for must_have in (
-            'DaylightUI', 'kkowoUI', 'OpenMap', 'RXPGuides',
+            'DaylightUI', 'kkowoUI', 'OpenMap', 'KkowoGuides',
+            'Polestar', 'Polestar_Codex', 'Polestar_FreeMode', 'Polestar_Guides',
+            'Polestar_Guides_Alliance', 'Polestar_Guides_Horde', 'Polestar_ItemDB',
+            'Polestar_Nav', 'Polestar_Nav_EK', 'Polestar_Nav_Kalimdor',
+            'Polestar_Options', 'Polestar_QuestDB', 'Polestar_Skins', 'Polestar_zhCN',
             'DaylightRecipes', 'DaylightRecipes_Data', 'DaylightRecipes_GatherData',
             'DaylightFieldKit', 'DaylightJunkDrop', 'DaylightUI_HALO',
             'DaylightAddonSkins', 'DaylightEssentials', 'DaylightFishing', 'LFGFilters_DUI',
@@ -634,11 +601,11 @@ DaylightUIAuctionDB = { [1] = 2 }
         ):
             assert must_have in pack_addons, f'朋友包缺少必需启用项: {must_have}'
 
-        return f'9 组新第三方 + 3 项缓存升级 + 15 D 类/19 退役/BugTools 全拦截（朋友包共 {len(pack_addons)} 目录）'
+        return f'Polestar 0.4.4.2 净包 14 目录 + KkowoGuides + 0 MeiGuides/RXP/Arcade/外语包 全拦截（朋友包共 {len(pack_addons)} 目录）'
 
     check('回归-10：单一数据源 Profiles/third_party.json 与朋友包白名单/黑名单防线', test_10_third_party_manifest_and_pack_allowlist)
 
-    # 11. Stage 3: Staged patch verification (RXPGuides/dd_author.toc, OpenMap restore + perf + SV table rename, zhCN patches) & zero upstream mutation
+    # 11. Staged patch verification (Polestar v6 nav patch, KkowoGuides, OpenMap restore + perf + SV table rename, zhCN patches) & zero upstream mutation
     def test_11_staged_patches_and_openmap_restore():
         import importlib.util
         import tempfile
@@ -655,9 +622,29 @@ DaylightUIAuctionDB = { [1] = 2 }
             with tempfile.TemporaryDirectory(prefix='kk_s3_stage_') as tmp:
                 overlays = mfp.stage_patched_overlays(plan, tmp)
 
-                # 1) RXPGuides/dd_author.toc preserved
-                rxp_src = pathlib.Path(plan['third_party_specs']['RXPGuides']['src'])
-                assert (rxp_src / 'dd_author.toc').is_file(), 'RXPGuides/dd_author.toc 缺失'
+                # 1) Polestar v6 nav patch verified on staged copy + MobMarkers.lua untouched + original zip untouched
+                ps_dir = pathlib.Path(overlays['Polestar']['dir'])
+                ps_toc = (ps_dir / 'Polestar.toc').read_text(encoding='utf-8')
+                ps_walk = (ps_dir / 'Nav' / 'Walk.lua').read_text(encoding='utf-8')
+                ps_follow = (ps_dir / 'Nav' / 'Follow.lua').read_text(encoding='utf-8')
+                ps_engine = (ps_dir / 'Core' / 'Engine.lua').read_text(encoding='utf-8')
+                assert '[kkowo-polestar-nav v6]' in ps_toc, 'Polestar.toc 暂存副本缺少 v6 补丁标记'
+                assert '[kkowo-polestar-nav v6]' in ps_walk, 'Polestar Nav/Walk.lua 缺少 v6 补丁标记'
+                assert 'ns._kkowoNavOpt = true' in ps_engine, 'Polestar Core/Engine.lua 缺少 _kkowoNavOpt 签名'
+                assert 'kkowoUI_PolestarHasNearbyQuestMob' not in ps_engine and 'kkowoUI_PolestarHasNearbyQuestMob' not in ps_walk, 'Polestar v6 不应再残留旧版 kkowoUI_PolestarHasNearbyQuestMob'
+                assert '[kkowo-polestar-nav v6]' in ps_follow and '[kkowo-polestar-nav v6]' in ps_engine
+                import zipfile as _zf
+                with _zf.ZipFile(plan['third_party_specs']['Polestar']['src'], 'r') as _pz:
+                    orig_ps_toc = _pz.read('Polestar/Polestar.toc').decode('utf-8', 'replace')
+                    orig_mob = _pz.read('Polestar/Maps/MobMarkers.lua')
+                assert '[kkowo-polestar-nav v6]' not in orig_ps_toc, '严禁修改 Upstream/downloads 中的原始 Polestar zip'
+                assert (ps_dir / 'Maps' / 'MobMarkers.lua').read_bytes() == orig_mob, 'v6 补丁不应修改已由 0.4.4.2 原生修复的 Maps/MobMarkers.lua'
+
+                # 1.5) KkowoGuides non-LoD Format 12 pack & Defaults.lua verified
+                kkg_src = pathlib.Path(plan['third_party_specs']['KkowoGuides']['src'])
+                kkg_toc = (kkg_src / 'KkowoGuides.toc').read_text(encoding='utf-8')
+                assert '## Dependencies: Polestar' in kkg_toc and 'LoadOnDemand' not in kkg_toc, 'KkowoGuides.toc 依赖或 LoD 声明异常'
+                assert (kkg_src / 'Defaults.lua').is_file(), 'KkowoGuides/Defaults.lua 缺失'
 
                 # 2) OpenMap restored (non -kkowo) + perf patch verified
                 om_dir = pathlib.Path(overlays['OpenMap']['dir'])
@@ -676,7 +663,6 @@ DaylightUIAuctionDB = { [1] = 2 }
                 bwc_dir = pathlib.Path(overlays['BigWigs_Classic']['dir'])
                 bwc_toc = (bwc_dir / 'BigWigs_Classic.toc').read_text(encoding='utf-8')
                 assert '16001' in bwc_toc and 'camelot' in bwc_toc and '[kkowo-bigwigs-classic-forever v1]' in bwc_toc, 'BigWigs_Classic 暂存副本未补回 16001 / camelot'
-                import zipfile as _zf
                 with _zf.ZipFile(plan['third_party_specs']['BigWigs_Classic']['src'], 'r') as _z:
                     orig_bwc_toc = _z.read('BigWigs_Classic/BigWigs_Classic.toc').decode('utf-8', 'replace')
                 assert '[kkowo-bigwigs-classic-forever v1]' not in orig_bwc_toc, '严禁修改 Upstream/downloads 中的原始 BigWigs_Classic zip'
@@ -696,7 +682,7 @@ DaylightUIAuctionDB = { [1] = 2 }
                 orig_jd = (pool_root / 'DaylightJunkDrop-v1.3.0-forever' / 'DaylightJunkDrop' / 'JunkDrop.lua').read_text(encoding='utf-8')
                 assert 'kkowo-plugin-zhcn' not in orig_fk, '严禁修改 DaylightUI-Plugins 中的 FieldKit 源码'
                 assert 'kkowo-plugin-zhcn' not in orig_jd, '严禁修改 DaylightUI-Plugins 中的 JunkDrop 源码'
-                checked.append('RXPGuides/dd_author.toc + FieldKit/JunkDrop/HALO 中文补丁 + 上游零改动')
+                checked.append('Polestar v6 补丁 + KkowoGuides + FieldKit/JunkDrop/HALO 中文补丁 + 上游零改动')
 
         # 5) Sandbox test of Patches/openmap_restore_name.py including SV table rename restoration + old OpenMap.lua archiving
         om_spec = importlib.util.spec_from_file_location('om_restore_test', REPO / 'Patches' / 'openmap_restore_name.py')
@@ -752,11 +738,11 @@ DaylightUIAuctionDB = { [1] = 2 }
             at = (ch_dir / 'AddOns.txt').read_text(encoding='utf-8')
             assert 'OpenMap: enabled' in at and 'OpenMap-kkowo' not in at
 
-        return 'RXPGuides/dd_author.toc 保留 / OpenMap 还原+表名回写+性能补丁 / FieldKit+JunkDrop+HALO 中文补丁 / 上游源码零改动全通过'
+        return 'Polestar v6 补丁+原 zip 零改动 / KkowoGuides / OpenMap 还原+表名回写+性能补丁 / FieldKit+JunkDrop+HALO 中文补丁全通过'
 
     check('回归-11：暂存补丁校验、OpenMap 还原（含 SV 表名回写）与上游源码零改动', test_11_staged_patches_and_openmap_restore)
 
-    # 12. Stage 3: AceDB profile baseline sync + conflict popup flag preservation + 7 third-party SV privacy zero-residual scan
+    # 12. Polestar dual-profile Default/Mei39 isolation + AceDB profile baseline sync + conflict popup flag preservation + third-party SV privacy zero-residual scan
     def test_12_acedb_sync_conflict_flags_and_7_sv_privacy():
         import importlib.util
         import tempfile
@@ -772,59 +758,60 @@ DaylightUIAuctionDB = { [1] = 2 }
         pref_chars = ['AuthorMain']
 
         sv_samples = {
-            'RXPGuides.lua': '''
-RXPData = {
-    ["gameVersion"] = 16001,
-    ["defaultProfile"] = false,
-    ["realmData"] = {
-        ["CN5 Realm 1 PvP"] = { ["bank"] = 12345 },
+            'Polestar.lua': '''
+PolestarDB = {
+    ["profile"] = "Default",
+    ["profileActive"] = "Mei39",
+    ["welcomeSeen"] = 1,
+    ["whatsNewSeen"] = "0.4.4",
+    ["update"] = {
+        ["peer"] = "0.4.4.2",
+        ["probed"] = {
+            ["BuddyTeammate"] = 1796229014,
+            ["RandomStranger"] = 1796229015,
+        },
     },
-    ["levelingTracker"] = {
-        ["AuthorMain"] = { ["level"] = 58, ["time"] = 99999 },
+    ["alts"] = {
+        ["chars"] = {
+            ["AuthorMain-CN5 Realm 1 PvP"] = { ["level"] = 39, ["gold"] = 992000 },
+        },
     },
-    ["teammates"] = { "BuddyTeammate" },
-    ["itemUpgradeAHReplicateAt"] = 1796000000,
-}
-RXPDB = {
-    ["profileKeys"] = {
-        ["AuthorMain - CN5 Realm 1 PvP"] = "global",
-        ["AltTwo - CN5 Realm 1 PvP"] = "global",
+    ["instances"] = {
+        ["entries"] = { { ["char"] = "AuthorMain", ["zone"] = "SM" } },
+    },
+    ["rares"] = {
+        ["history"] = { { ["name"] = "RareMob", ["char"] = "AuthorMain" } },
+    },
+    ["names"] = { ["zhCN"] = { [1] = "CacheName" } },
+    ["materials"] = { ["prices"] = { [1] = 100 } },
+    ["lookSnapshots"] = { { ["name"] = "snap1" } },
+    ["classProfiles"] = { ["HUNTER"] = "Mei39" },
+    ["profileKeys"] = { ["AuthorMain - CN5 Realm 1 PvP"] = "Mei39" },
+    ["settings"] = {
+        ["behavior"] = { ["suggestFrom"] = "mei-39-60" },
+        ["qol"] = { ["autoAccept"] = false, ["autoSellJunk"] = false },
+        ["gear"] = { ["enabled"] = false },
+        ["ui"] = { ["skin"] = "polestar", ["width"] = 310 },
     },
     ["profiles"] = {
-        ["global"] = {
-            ["guides"] = { ["guide1"] = "kept" },
-            ["reports"] = {
-                ["splits"] = {
-                    ["AuthorMain-60"] = { ["title"] = "AuthorMain run" },
-                },
-            },
-        },
-    },
-}
-RXPSettings = {
-    ["profileKeys"] = {
-        ["AuthorMain - CN5 Realm 1 PvP"] = "AuthorMain",
-        ["AltTwo - CN5 Realm 1 PvP"] = "AltTwo",
-    },
-    ["profiles"] = {
-        ["AuthorMain"] = {
-            ["showFlightTimers"] = false,
-            ["enableFlyStepAnnouncements"] = false,
-            ["alwaysSendBranded"] = false,
-            ["ignoreQuestieConflicts"] = true,
-            ["numMapPins"] = 3,
-            ["maxSoulShards"] = 24,
-            ["enableNonLeadMarking"] = false,
-            ["teammates"] = { "BuddyTeammate" },
-            ["guideProgress"] = { ["step"] = 18 },
-        },
-        ["AltTwo"] = {
-            ["showFlightTimers"] = true,
-        },
         ["Default"] = {
-            ["showFlightTimers"] = true,
-            ["ignoreQuestieConflicts"] = false,
+            ["behavior"] = { ["suggestFrom"] = "kkowo-horde" },
+            ["qol"] = { ["autoAccept"] = false, ["autoSellJunk"] = false },
+            ["gear"] = { ["enabled"] = false },
+            ["ui"] = { ["skin"] = "polestar", ["width"] = 290 },
         },
+    },
+}
+PolestarLanguage = nil
+PolestarFlightsDB = {
+    ["Player-7125-1DBAC3F1"] = { ["known"] = { [1] = true } },
+}
+''',
+            'KkowoGuides.lua': '''
+KkowoGuidesDB = {
+    ["appliedProfiles"] = {
+        ["Default"] = 1,
+        ["Mei39"] = 1,
     },
 }
 ''',
@@ -984,8 +971,8 @@ DaylightUIAuctionDB = { ["prices"] = { [6303] = 2500 } }
 ''',
             'DaylightAddonSkins.lua': '''
 DaylightAddonSkinsDB = {
-    ["asked"] = { ["RXPGuides"] = true },
-    ["handed"] = { ["RXPGuides/dock"] = true },
+    ["asked"] = { ["Polestar"] = true },
+    ["handed"] = { ["Polestar/dock"] = true },
     ["profTrace"] = { "trace line" },
     ["details"] = {
         ["profiles"] = { ["AuthorMain"] = { ["bar"] = 1 } },
@@ -1012,29 +999,45 @@ DaylightAddonSkinsDB = {
             hits = psw.residual_scan(tmp, personal_names, include_dir_name=False)
             assert not hits, f'第三方 SV 脱敏后仍有隐私残留: {hits}'
 
-            # 2) Verify AceDB baseline sync on RXPGuides, DaylightEssentials, HALO
-            rxp_tops = dict(psw.parse_sv((sv_dir / 'RXPGuides.lua').read_text(encoding='utf-8')))
-            rxp_s = rxp_tops['RXPSettings']
-            assert len(psw.table_get(rxp_s, 'profileKeys').entries) == 0, 'RXPSettings.profileKeys 未清空'
-            rxp_profs = psw.table_get(rxp_s, 'profiles')
-            assert [k[1] for k, _ in rxp_profs.entries] == ['Default'], 'RXPSettings.profiles 残留个人 Profile'
-            rxp_def = psw.table_get(rxp_profs, 'Default')
-            assert psw.table_get(rxp_def, 'showFlightTimers').raw == 'false', 'RXP Default 未同步作者活跃开关 showFlightTimers=false'
-            assert psw.table_get(rxp_def, 'ignoreQuestieConflicts').raw == 'true', 'RXP ignoreQuestieConflicts 冲突标记丢失'
-            assert psw.table_get(rxp_def, 'numMapPins').raw == '3', 'RXP numMapPins 基线丢失'
-            assert len(psw.table_get(rxp_def, 'teammates').entries) == 0, 'RXP teammates 未清空'
-            assert len(psw.table_get(rxp_def, 'guideProgress').entries) == 0, 'RXP guideProgress 未清空'
-            # RXPData.defaultProfile.profile mirror
-            rxp_d = rxp_tops['RXPData']
-            dp_prof = psw.table_get(psw.table_get(rxp_d, 'defaultProfile'), 'profile')
-            assert psw.table_get(dp_prof, 'showFlightTimers').raw == 'false', 'RXPData.defaultProfile 未镜像活跃开关'
-            assert psw.table_get(dp_prof, 'ignoreQuestieConflicts').raw == 'true', 'RXPData.defaultProfile 未镜像冲突标记'
-            assert len(psw.table_get(rxp_d, 'realmData').entries) == 0, 'RXPData.realmData 未清空'
-            assert len(psw.table_get(rxp_d, 'levelingTracker').entries) == 0, 'RXPData.levelingTracker 未清空'
-            # RXPDB reports/splits cleared while guides preserved
-            rxp_db_g = psw.table_get(psw.table_get(rxp_tops['RXPDB'], 'profiles'), 'global')
-            assert len(psw.table_get(rxp_db_g, 'reports').entries) == 0, 'RXPDB.profiles.global.reports 未清空'
-            assert len(psw.table_get(rxp_db_g, 'guides').entries) == 1, 'RXPDB.profiles.global.guides 被误删'
+            # 2) Verify Polestar dual-profile isolation (Mei39 -> Default swap, GUID/probed/alts stripped, KkowoGuidesDB cleaned)
+            ps_txt = (sv_dir / 'Polestar.lua').read_text(encoding='utf-8')
+            assert 'Mei39' not in ps_txt and 'mei-39-60' not in ps_txt, 'Polestar.lua 残留 Mei39 或 mei-39-60'
+            assert 'RandomStranger' not in ps_txt and 'Player-7125-1DBAC3F1' not in ps_txt, 'Polestar.lua 残留探测玩家或 GUID'
+            ps_tops = dict(psw.parse_sv(ps_txt))
+            ps_db = ps_tops['PolestarDB']
+            assert psw.table_get(ps_db, 'profileActive').text() == 'Default', 'PolestarDB.profileActive 未切回 Default'
+            assert psw.table_get(ps_db, 'profile').text() == 'Default', 'PolestarDB.profile 未锁定 Default'
+            assert len(psw.table_get(ps_db, 'profiles').entries) == 0, 'PolestarDB.profiles 未清空非默认配置'
+            assert psw.table_get(ps_db, 'welcomeSeen').raw == '1', 'PolestarDB.welcomeSeen 弹窗标记丢失'
+            assert len(psw.table_get(ps_db, 'update').entries) == 0, 'PolestarDB.update 未清空'
+            assert len(psw.table_get(ps_db, 'alts').entries) == 0, 'PolestarDB.alts 未清空'
+            assert len(psw.table_get(ps_db, 'instances').entries) == 0, 'PolestarDB.instances 未清空'
+            assert len(psw.table_get(ps_db, 'rares').entries) == 0, 'PolestarDB.rares 未清空'
+            ps_set = psw.table_get(ps_db, 'settings')
+            assert psw.table_get(psw.table_get(ps_set, 'behavior'), 'suggestFrom').text() == 'kkowo-horde', 'Polestar Default suggestFrom 未锁定 kkowo-horde'
+            assert psw.table_get(psw.table_get(ps_set, 'ui'), 'width').raw == '290', 'Polestar Default settings 未从 profiles["Default"] 换回'
+            assert psw.table_get(psw.table_get(ps_set, 'qol'), 'autoAccept').raw == 'false', 'Polestar qol.autoAccept=false 丢失'
+            assert psw.table_get(psw.table_get(ps_set, 'gear'), 'enabled').raw == 'false', 'Polestar gear.enabled=false 丢失'
+            assert len(ps_tops['PolestarFlightsDB'].entries) == 0, 'PolestarFlightsDB 未清空 GUID 航班记录'
+            kkg_txt = (sv_dir / 'KkowoGuides.lua').read_text(encoding='utf-8')
+            assert 'Mei39' not in kkg_txt, 'KkowoGuides.lua 残留 Mei39'
+            kkg_db = dict(psw.parse_sv(kkg_txt))['KkowoGuidesDB']
+            assert len(psw.table_get(kkg_db, 'appliedProfiles').entries) == 0, 'KkowoGuidesDB.appliedProfiles 应清空以供好友首次自动应用默认预设'
+
+            # 2.5) Verify make_friend_pack.assert_friend_pack_clean hard gate
+            mfp_path = REPO / 'Tools' / 'make_friend_pack.py'
+            if mfp_path.is_file():
+                mspec = importlib.util.spec_from_file_location('mfp_hard_gate', mfp_path)
+                mfp_mod = importlib.util.module_from_spec(mspec)
+                mspec.loader.exec_module(mfp_mod)
+                mfp_mod.assert_friend_pack_clean(['Polestar', 'KkowoGuides', 'kkowoUI'], tmp)
+                for bad_list in (['MeiGuides'], ['RXPGuides'], ['Polestar_Arcade'], ['Polestar_deDE']):
+                    threw = False
+                    try:
+                        mfp_mod.assert_friend_pack_clean(bad_list, tmp)
+                    except RuntimeError:
+                        threw = True
+                    assert threw, f'assert_friend_pack_clean 未拦截禁止目录: {bad_list}'
 
             # 3) DaylightEssentials: KOS/halo/xpBar cleared, AceDB synced, clash/handover/guide preserved
             ess_db = dict(psw.parse_sv((sv_dir / 'DaylightEssentials.lua').read_text(encoding='utf-8')))['DaylightEssentialsDB']
@@ -1100,9 +1103,9 @@ DaylightAddonSkinsDB = {
                 got_names = psw.collect_profile_names(str(nsv))
                 assert 'Alice Silverwind' in got_names and 'Alice' in got_names and 'Silverwind' in got_names, f'双段角色名拆词不全: {got_names}'
 
-        return 'AceDB 活跃->Default 同步 / RXP defaultProfile 镜像 / 账号级冲突标记保留 / 7 类第三方 SV 隐私 0 残留全通过'
+        return 'Polestar Default/Mei39 隔离与硬门禁 / AceDB 活跃->Default 同步 / 账号级冲突标记保留 / 第三方 SV 隐私 0 残留全通过'
 
-    check('回归-12：AceDB 基线同步、账号级冲突弹窗标记保留与 7 类第三方 SV 零泄露脱敏', test_12_acedb_sync_conflict_flags_and_7_sv_privacy)
+    check('回归-12：Polestar 双配置隔离、AceDB 基线同步与第三方 SV 零泄露脱敏', test_12_acedb_sync_conflict_flags_and_7_sv_privacy)
 
     # 13. Anti-tofu / missing-glyph / CJK font / UTF-8 truncation / API.Input regression
     def test_13_anti_tofu_glyph_font_utf8_and_api_input():

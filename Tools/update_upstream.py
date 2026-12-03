@@ -143,6 +143,15 @@ UPSTREAM_SPECS = [
         'mode': 'addon',
     },
     {
+        'key': 'Polestar',
+        'repo': 'fitzforge/polestar',
+        'asset_glob': 'Polestar-*.zip',
+        'exclude_glob': 'Polestar_Recorder-*.zip',
+        'primary_folder': 'Polestar',
+        'allow_folders': None,
+        'mode': 'addon',
+    },
+    {
         'key': 'Questie',
         'repo': 'Questie/Questie',
         'asset_glob': 'Questie-*.zip',
