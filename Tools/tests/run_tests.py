@@ -890,8 +890,10 @@ def run_all():
                 assert isinstance(v, str) and v != '', f'{dname} 空译文: {k}'
                 assert fmt_re.findall(k) == fmt_re.findall(v), f'{dname} 占位符失配: {k!r} -> {v!r}'
 
+        fk_active = REPO / 'Upstream' / 'downloads' / 'DaylightFieldKit-1.1.19' / 'DaylightFieldKit'
+        fk_src = fk_active if fk_active.is_dir() else (PLUGINS_DIR / 'DaylightFieldKit-0.5.124' / 'DaylightFieldKit')
         src_map = {
-            'DaylightFieldKit': PLUGINS_DIR / 'DaylightFieldKit-0.5.124' / 'DaylightFieldKit',
+            'DaylightFieldKit': fk_src,
             'DaylightJunkDrop': PLUGINS_DIR / 'DaylightJunkDrop-v1.3.0-forever' / 'DaylightJunkDrop',
             'DaylightUI_HALO': PLUGINS_DIR / 'HALO-1.0.2' / 'DaylightUI_HALO',
         }

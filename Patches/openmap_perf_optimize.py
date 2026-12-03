@@ -59,12 +59,44 @@ def resolve_default_dir(wow_root=None):
     return os.path.join(addons, 'OpenMap')
 
 
-FILE_PATCHES = [
+WINDOW_HUNKS_V0816 = [
     (
-        'Map/Window.lua',
-        [
-            (
-                '''\tlocal logRefitQueued = false
+        '''\tlocal logRefitQueued = false
+\tlocal function FlushLogRefit()
+\t\tlogRefitQueued = false
+\t\tif not Maximized() and not InCombatLockdown() and map:IsShown() and map.UpdateSpacerFrameAnchoring and not LaidByBlizzard() then
+\t\t\t-- (the window grown by the log's width, or back: beside the map, not over it)
+\t\t\tif not Apply() then
+\t\t\t\tUpdateSpacer()
+\t\t\t\tRefit()
+\t\t\tend
+\t\tend
+\tend''',
+        '''\tlocal logRefitQueued = false
+\tlocal function FlushLogRefit()
+\t\tlogRefitQueued = false
+\t\tif not Maximized() and not InCombatLockdown() and map:IsShown() and map.UpdateSpacerFrameAnchoring and not LaidByBlizzard() then
+\t\t\t-- (the window grown by the log's width, or back: beside the map, not over it)
+\t\t\t-- [kkowo-openmap-perf v3] 窗口化开图若任务日志本就展开，UpdateSpacer 前后画布未变则跳过冗余 Refit()，消除全图 Pin 二次重排
+\t\t\tif not Apply() then
+\t\t\t\tlocal sc = map.ScrollContainer
+\t\t\t\tlocal bw = sc and sc.GetWidth and sc:GetWidth() or 0
+\t\t\t\tlocal bh = sc and sc.GetHeight and sc:GetHeight() or 0
+\t\t\t\tUpdateSpacer()
+\t\t\t\tlocal aw = sc and sc.GetWidth and sc:GetWidth() or 0
+\t\t\t\tlocal ah = sc and sc.GetHeight and sc:GetHeight() or 0
+\t\t\t\tif not (mod.IsStitched and mod.IsStitched() and bw > 0 and bh > 0 and math.abs(aw - bw) <= 1 and math.abs(ah - bh) <= 1) then
+\t\t\t\t\tRefit()
+\t\t\t\tend
+\t\t\tend
+\t\tend
+\tend''',
+    ),
+]
+
+WINDOW_HUNKS_LEGACY = [
+    (
+        '''\tlocal logRefitQueued = false
 \tlocal function FlushLogRefit()
 \t\tlogRefitQueued = false
 \t\tif not Maximized() and not InCombatLockdown() and map:IsShown() and map.UpdateSpacerFrameAnchoring and not LaidByBlizzard() then
@@ -72,7 +104,7 @@ FILE_PATCHES = [
 \t\t\tRefit()
 \t\tend
 \tend''',
-                '''\tlocal logRefitQueued = false
+        '''\tlocal logRefitQueued = false
 \tlocal function FlushLogRefit()
 \t\tlogRefitQueued = false
 \t\tif not Maximized() and not InCombatLockdown() and map:IsShown() and map.UpdateSpacerFrameAnchoring and not LaidByBlizzard() then
@@ -88,8 +120,20 @@ FILE_PATCHES = [
 \t\t\tend
 \t\tend
 \tend''',
-            ),
-        ],
+    ),
+]
+
+
+def resolve_window_hunks(text):
+    if 'if not Apply() then' in text:
+        return WINDOW_HUNKS_V0816
+    return WINDOW_HUNKS_LEGACY
+
+
+FILE_PATCHES = [
+    (
+        'Map/Window.lua',
+        resolve_window_hunks,
     ),
     (
         'Map/Stitch.lua',
@@ -445,7 +489,8 @@ def run(addon_dir=None, check_only=False, backup_root=None):
         if not os.path.exists(path):
             return ('MISSING', f'缺少文件: {rel} (v{ver})')
         text, crlf, has_bom = read_text(path)
-        if all(new in text for _, new in hunks) and not any(m in text for m in OLD_MARKS):
+        resolved_hunks = hunks(text) if callable(hunks) else hunks
+        if all(new in text for _, new in resolved_hunks) and not any(m in text for m in OLD_MARKS):
             already += 1
             continue
         if MARK in text or any(m in text for m in OLD_MARKS):
@@ -460,7 +505,8 @@ def run(addon_dir=None, check_only=False, backup_root=None):
                         break
             if not loaded_orig:
                 return ('APPLIED_LEGACY', f'{rel} 已含旧版补丁 (v{ver})；找不到纯净原版回溯源')
-        for idx, (old, new) in enumerate(hunks, 1):
+        resolved_hunks = hunks(text) if callable(hunks) else hunks
+        for idx, (old, new) in enumerate(resolved_hunks, 1):
             cnt = text.count(old)
             if cnt != 1:
                 return ('ANCHOR_MISMATCH', f'{rel} 第 {idx} 段锚点匹配数={cnt}（OpenMap 可能已更新）')
