@@ -391,6 +391,73 @@ local function BuildOptionsPages()
         func = function() F.RunSelfTest() end,
     }
 
+    local themeItems = {}
+    local hc = Modules.Get("highContrastThemes") or F.HighContrastThemes
+    if hc and type(hc.GetDropdownChoices) == "function" then
+        local tValues, tOrder = hc:GetDropdownChoices()
+        themeItems[#themeItems + 1] = {
+            type = "dropdown",
+            label = "高对比度配色方案",
+            desc = "8 套经 WCAG 校验的原创高对比度方案（纯公开 API 驱动 DaylightUI v2.6 全局调色板，也可在「常规 > 外观 > 外观主题」卡片区切换）。",
+            values = tValues,
+            order = tOrder,
+            get = function()
+                local db = hc:GetDB()
+                return (db and db.activeTheme) or "daylight"
+            end,
+            set = function(v)
+                hc:ApplyTheme(v)
+            end,
+            default = function() return "daylight" end,
+        }
+        themeItems[#themeItems + 1] = {
+            type = "button",
+            label = "一键切换：黑曜极简（最高对比）",
+            desc = "纯黑底 + 纯白字 + 粗描边 + 零柔和度，对比度最高。",
+            func = function() hc:ApplyTheme("obsidian") end,
+        }
+        themeItems[#themeItems + 1] = {
+            type = "button",
+            label = "一键切换：视界蓝琥（色觉友好）",
+            desc = "深海军蓝灰底配高辨识琥珀金与冰蓝，零红绿混淆。",
+            func = function() hc:ApplyTheme("beacon") end,
+        }
+        themeItems[#themeItems + 1] = {
+            type = "button",
+            label = "恢复 DaylightUI 原版配色",
+            desc = "清空自定义调色板并还原 DaylightUI 默认外观与色彩柔和度。",
+            func = function() hc:ApplyTheme("daylight") end,
+        }
+    end
+
+    local boostItems = {}
+    if hc and type(hc.ApplyCombatContrast) == "function" then
+        boostItems[#boostItems + 1] = {
+            type = "button",
+            label = "强化血条与聊天：纯黑高反差底（推荐）",
+            desc = "色柔 0%、条亮度 100%、血条空槽纯黑 96% 不透明、姓名板空槽 96%、文字粗描边、聊天开启描边（自动备份原值，可一键还原）。",
+            func = function() hc:ApplyCombatContrast("blackback") end,
+        }
+        boostItems[#boostItems + 1] = {
+            type = "button",
+            label = "强化血条与聊天：暗色剩血 + 高亮掉血",
+            desc = "将单位框体血条切为暗色模式（剩血深暗、掉血高亮职业/阵营色），同步开启聊天与文字粗描边。",
+            func = function() hc:ApplyCombatContrast("darkhealth") end,
+        }
+        boostItems[#boostItems + 1] = {
+            type = "button",
+            label = "强化血条与聊天：鲜明纯色职业血条",
+            desc = "关闭血条渐变改用纯色职业/阵营色 + 纯黑空槽，消除渐变暗端与空槽混淆。",
+            func = function() hc:ApplyCombatContrast("vivid") end,
+        }
+        boostItems[#boostItems + 1] = {
+            type = "button",
+            label = "还原强化前的血条与聊天设置",
+            desc = "将单位框体血条、姓名板、聊天描边与全局色彩恢复为强化前的快照值。",
+            func = function() hc:RestoreCombatContrast() end,
+        }
+    end
+
     local pages = {
         {
             id = "qol",
@@ -398,6 +465,19 @@ local function BuildOptionsPages()
             desc = "kkowoUI 独占便利模块（频道条、地面标点、大地图坐标、爆本与击杀估算、目标标记圆环等）。",
             groups = {
                 { label = "模块开关与工具", items = qolItems },
+            },
+        },
+        {
+            id = "themes",
+            label = "配色与对比度",
+            desc = "8 套原生高对比度主题配色（同步显示于 常规 > 外观 > 外观主题）与血条/姓名板/聊天一键对比度强化。",
+            groups = {
+                { label = "全局高对比度配色（WCAG 校验）", items = #themeItems > 0 and themeItems or {
+                    { type = "text", label = "提示", desc = "高对比度主题模块未加载。" },
+                } },
+                { label = "血条 / 姓名板 / 聊天对比度强化（可一键还原）", items = #boostItems > 0 and boostItems or {
+                    { type = "text", label = "提示", desc = "高对比度主题模块未加载。" },
+                } },
             },
         },
         {
@@ -550,6 +630,7 @@ end
 local function PrintHelp()
     F.Print("kkowoUI 常用命令：")
     _G.print("  /kk 或 /dui          — 打开 DaylightUI 设置（左侧「插件 > kkowoUI」）")
+    _G.print("  /kk theme [名称|boost|restore] — 切换 8 套高对比度配色或强化血条/聊天对比度")
     _G.print("  /kk status           — 查看版本、模块与 zhCN 词条状态")
     _G.print("  /kk keys 或 /dui keys — 打开可视化实体键盘绑键器")
     _G.print("  /kk world            — 加入或切换世界频道")
@@ -581,6 +662,13 @@ local function HandleSlash(msg)
         end
     elseif cmd == "status" then
         PrintStatus()
+    elseif cmd == "theme" or cmd == "palette" or cmd == "contrast" then
+        local hc = Modules.Get("highContrastThemes") or F.HighContrastThemes
+        if hc and type(hc.HandleSlash) == "function" then
+            hc:HandleSlash(rest)
+        else
+            F.Print("高对比度配色主题模块未启用。")
+        end
     elseif cmd == "keys" or cmd == "keybind" then
         F.OpenKeybindBoard()
     elseif cmd == "world" then

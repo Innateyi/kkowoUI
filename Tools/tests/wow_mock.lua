@@ -1833,6 +1833,24 @@ do
     local _duiDataTexts = {}
     local _duiTooltipLines = {}
     local _duiGlowStyles = {}
+    local _duiThemes = {}
+    local _duiThemeOrder = {}
+    local _duiThemeKeys = {
+        accent = true, accentColor = true, accentGradient = true, font = true, gameText = true,
+        textOutline = true, textShadow = true, barTexture = true, barBack = true, windowBar = true, windowBack = true,
+        shellStyle = true, windowMotion = true, buttonGlow = true, soundKinds = true,
+        palette = true, softness = true, brightness = true,
+        heavyBorder = true, gradientBorder = true, borderPx = true, cornerPx = true, borderAlpha = true,
+        shadowPx = true, shadowAlpha = true, windowAlpha = true, windowTint = true, windowTintColor = true,
+        borderColor = true, borderCustom = true, shadowColor = true, shadowCustom = true,
+    }
+    local _duiGeneralDefaults = {
+        accent = "classGradient", windowTint = "daylight", windowAlpha = 0.85,
+        borderColor = "shell", shadowColor = "black", borderPx = 8, cornerPx = 6,
+        borderAlpha = 1, shadowPx = 4, shadowAlpha = 0.35, heavyBorder = true,
+        gradientBorder = false, textOutline = "OUTLINE", textShadow = true,
+        softness = 0.15, brightness = 0.95, palette = {},
+    }
     local _duiProcAlerts = {}
     local _duiActiveProcs = {}
     local _duiCooldownPresets = {}
@@ -2061,6 +2079,31 @@ do
         end,
         Glow = function() return true end,
         TooltipStyle = function() return "rich" end,
+        ThemeSupports = function(key) return _duiThemeKeys[key] == true end,
+        Themes = function()
+            local out = { { key = "daylight", label = "Daylight" } }
+            for _, k in ipairs(_duiThemeOrder) do
+                local t = _duiThemes[k]
+                out[#out + 1] = { key = t.key, label = t.label, owner = t.owner }
+            end
+            return out
+        end,
+        ApplyTheme = function(key)
+            if key == "daylight" then
+                for k, v in pairs(_duiGeneralDefaults) do
+                    DaylightUI:Set("general", k, CopyTable(v))
+                end
+                _duiFire("ThemeApplied", "daylight")
+                return true
+            end
+            local t = _duiThemes[key]
+            if not t then return false end
+            for k, v in pairs(t.settings or {}) do
+                DaylightUI:Set("general", k, CopyTable(v))
+            end
+            _duiFire("ThemeApplied", key)
+            return true
+        end,
         For = function(pluginName)
             local pfx = tostring(pluginName or "Plugin")
             return {
@@ -2130,6 +2173,19 @@ do
                 end,
                 AddGlowStyle = function(key, spec)
                     _duiGlowStyles[pfx .. ":" .. key] = spec
+                    return true
+                end,
+                AddTheme = function(key, spec)
+                    if type(key) ~= "string" or key == "" or type(spec) ~= "table"
+                        or type(spec.label) ~= "string" or type(spec.settings) ~= "table" then
+                        return false
+                    end
+                    local full = pfx .. ":" .. key
+                    if not _duiThemes[full] then _duiThemeOrder[#_duiThemeOrder + 1] = full end
+                    _duiThemes[full] = {
+                        key = full, label = spec.label, desc = spec.desc, owner = pfx,
+                        settings = CopyTable(spec.settings),
+                    }
                     return true
                 end,
                 AddProcAlert = function(key, spec)
@@ -2221,6 +2277,19 @@ do
         LOCALE = "zhCN",
         L = _duiL,
         API = API,
+        Get = function(self, scope, path)
+            local s = _duiSettings[scope]
+            if type(s) == "table" and s[path] ~= nil then return s[path] end
+            if scope == "general" and _duiGeneralDefaults[path] ~= nil then return CopyTable(_duiGeneralDefaults[path]) end
+            return nil
+        end,
+        Set = function(self, scope, path, value)
+            _duiSettings[scope] = _duiSettings[scope] or {}
+            _duiSettings[scope][path] = CopyTable(value)
+            _duiFire("SettingChanged", scope, path, value)
+            if scope == "general" then _duiFire("StyleChanged") end
+            return true
+        end,
         AuctionPrices = {
             CUT = 0.05,
             Item = function(id) return id == 6303 and 2500 or nil, 100 end,
@@ -2272,6 +2341,8 @@ do
             DataTexts = _duiDataTexts,
             TooltipLines = _duiTooltipLines,
             GlowStyles = _duiGlowStyles,
+            Themes = _duiThemes,
+            ThemeOrder = _duiThemeOrder,
             ProcAlerts = _duiProcAlerts,
             ActiveProcs = _duiActiveProcs,
             CooldownPresets = _duiCooldownPresets,

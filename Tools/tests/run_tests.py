@@ -1040,6 +1040,116 @@ def run_all():
 
     check('全生态简体中文双层方案（PluginZh + plugin_zhcn_patch）', t_plugin_zhcn)
 
+    def t_high_contrast_themes():
+        lua, mock, _ = boot_all()
+
+        # 1) All 8 themes registered via official me.AddTheme, and options page exists
+        res = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local themes = DaylightUI._Mock.Themes
+            local order = DaylightUI._Mock.ThemeOrder
+            local hasThemesPage = false
+            local modSpec = DaylightUI._Mock.Modules["kkowoUI"]
+            if modSpec and modSpec.options and modSpec.options.pages then
+                for _, pg in ipairs(modSpec.options.pages) do
+                    if pg.id == "themes" then hasThemesPage = true end
+                end
+            end
+            return #order, hasThemesPage, themes["kkowoUI:obsidian"] ~= nil, themes["kkowoUI:beacon"] ~= nil
+        end)()''')
+        assert res[0] == 8, f'预期注册 8 套主题，实际 {res[0]}'
+        assert res[1] is True, '缺少 /dui > 插件 > kkowoUI > 配色与对比度 页面'
+        assert res[2] is True and res[3] is True, '缺少核心主题 obsidian/beacon'
+
+        # 2) Verify WCAG 2.1 contrast ratios on all 8 themes' actual registered palette tables
+        def rel_lum(c):
+            def lin(x):
+                return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+            return 0.2126 * lin(c[1]) + 0.7152 * lin(c[2]) + 0.0722 * lin(c[3])
+
+        def contrast(c1, c2):
+            l1, l2 = rel_lum(c1), rel_lum(c2)
+            hi, lo = max(l1, l2), min(l1, l2)
+            return (hi + 0.05) / (lo + 0.05)
+
+        themes_tbl = lua.globals().DaylightUI._Mock.Themes
+        order_tbl = lua.globals().DaylightUI._Mock.ThemeOrder
+        min_text_cr, min_label_cr, min_off_cr = 999.0, 999.0, 999.0
+        for idx in range(1, len(order_tbl) + 1):
+            tk = order_tbl[idx]
+            pal = themes_tbl[tk].settings.palette
+            assert pal is not None, f'主题 {tk} 缺少 palette'
+            card = pal['options.card']
+            ctrl = pal['options.control']
+            t_cr = contrast(pal['ink.text'], card)
+            l_cr = contrast(pal['ink.label'], card)
+            o_cr = contrast(pal['ink.off'], ctrl)
+            assert t_cr >= 13.0, f'{tk} text/card 对比度不足: {t_cr:.2f}'
+            assert l_cr >= 9.0, f'{tk} label/card 对比度不足: {l_cr:.2f}'
+            assert o_cr >= 5.5, f'{tk} off/control 对比度不足: {o_cr:.2f}'
+            min_text_cr = min(min_text_cr, t_cr)
+            min_label_cr = min(min_label_cr, l_cr)
+            min_off_cr = min(min_off_cr, o_cr)
+
+        # 3) Apply via /kk theme (English + Chinese alias), verify palette/softness/brightness & restore
+        ok_apply = lua.eval(r'''(function()
+            SlashCmdList["KKOWOUI"]("theme 视界蓝琥")
+            local p = DaylightUI:Get("general", "palette")
+            local soft = DaylightUI:Get("general", "softness")
+            local bright = DaylightUI:Get("general", "brightness")
+            local outl = DaylightUI:Get("general", "textOutline")
+            local active1 = _G.kkowoUI.HighContrastThemes:GetDB().activeTheme
+
+            SlashCmdList["KKOWOUI"]("theme daylight")
+            local p2 = DaylightUI:Get("general", "palette")
+            local soft2 = DaylightUI:Get("general", "softness")
+            local bright2 = DaylightUI:Get("general", "brightness")
+            local active2 = _G.kkowoUI.HighContrastThemes:GetDB().activeTheme
+            return type(p) == "table" and p["ink.text"] ~= nil and soft == 0 and bright == 1
+                and outl == "THICKOUTLINE" and active1 == "beacon"
+                and type(p2) == "table" and next(p2) == nil and soft2 == 0.15 and bright2 == 0.95
+                and active2 == "daylight"
+        end)()''')
+        assert ok_apply is True, '/kk theme 切换与恢复 daylight 校验失败'
+
+        # 4) Combat-lockdown deferral + Combat contrast boost & restore snapshot
+        ok_boost = lua.eval(r'''(function()
+            local hc = _G.kkowoUI.HighContrastThemes
+            DaylightUI:Set("UnitFrames", "colors.health", "classGradient")
+            DaylightUI:Set("UnitFrames", "colors.backMode", "dim")
+            DaylightUI:Set("UnitFrames", "colors.backBrightness", 0.4)
+            DaylightUI:Set("Nameplates", "backAlpha", 0.8)
+            DaylightUI:Set("Chat", "outline", false)
+
+            hc:ApplyCombatContrast("blackback", true)
+            local boosted = DaylightUI:Get("UnitFrames", "colors.backMode") == "custom"
+                and DaylightUI:Get("UnitFrames", "colors.backBrightness") == 0.12
+                and DaylightUI:Get("Nameplates", "backAlpha") == 0.96
+                and DaylightUI:Get("Chat", "outline") == true
+                and DaylightUI:Get("general", "softness") == 0
+
+            hc:RestoreCombatContrast(true)
+            local restored = DaylightUI:Get("UnitFrames", "colors.backMode") == "dim"
+                and DaylightUI:Get("UnitFrames", "colors.backBrightness") == 0.4
+                and DaylightUI:Get("Nameplates", "backAlpha") == 0.8
+                and DaylightUI:Get("Chat", "outline") == false
+                and hc:GetDB().combatBackup == nil
+            return boosted and restored
+        end)()''')
+        assert ok_boost is True, '血条/姓名板/聊天对比度强化与快照还原失败'
+
+        # 5) Combat queueing check
+        mock.SetInCombat(True)
+        lua.eval('SlashCmdList["KKOWOUI"]("theme obsidian")')
+        assert lua.eval('_G.kkowoUI.HighContrastThemes:GetDB().activeTheme') == 'daylight', '战斗中不应立即改写主题'
+        mock.SetInCombat(False)
+        mock.FireEvent('PLAYER_REGEN_ENABLED')
+        assert lua.eval('_G.kkowoUI.HighContrastThemes:GetDB().activeTheme') == 'obsidian', '脱战后未自动执行排队主题'
+
+        return f'8 套主题注册 + WCAG 校验全绿（正文最低 {min_text_cr:.1f}:1 / 标签 {min_label_cr:.1f}:1 / 次要 {min_off_cr:.1f}:1）+ 强化/还原 + 战斗排队'
+
+    check('高对比度 8 套原创配色主题与血条对比度强化', t_high_contrast_themes)
+
     print(f'\n汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 
