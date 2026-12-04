@@ -159,8 +159,21 @@ local boundTargetFrame = nil
 local boundTargetPortrait = nil
 local boundPortraitShown = false
 local boundPortraitSize = 0
+local boundHostStrata = nil
+local boundHostLevel = nil
 local unitPaintHandle = nil
 local ringDriversActive = false
+
+local VALID_STRATA = {
+    BACKGROUND = true,
+    LOW = true,
+    MEDIUM = true,
+    HIGH = true,
+    DIALOG = true,
+    FULLSCREEN = true,
+    FULLSCREEN_DIALOG = true,
+    TOOLTIP = true,
+}
 
 local currentTargetMark = 0
 
@@ -325,6 +338,35 @@ local function ResolvePortraitRegion()
     return nil, 0
 end
 
+local function ResolveHostLayer(portrait, fallbackFrame)
+    local host = portrait
+    if not host then
+        local tf = fallbackFrame or boundTargetFrame
+        if tf and not F.IsForbiddenFrame(tf) then
+            host = tf
+        end
+    end
+    local strata = "MEDIUM"
+    local level = 1
+    if host then
+        if type(host.GetFrameStrata) == "function" then
+            local okS, s = pcall(host.GetFrameStrata, host)
+            local ps = okS and F.PlainString(s, nil) or nil
+            if ps and VALID_STRATA[ps] then
+                strata = ps
+            end
+        end
+        if type(host.GetFrameLevel) == "function" then
+            local okL, lv = pcall(host.GetFrameLevel, host)
+            local pl = okL and F.PlainNumber(lv, nil) or nil
+            if pl and pl >= 0 then
+                level = math_floor(pl)
+            end
+        end
+    end
+    return strata, level
+end
+
 local function ComputeRingRadius(portraitSize, cellSz)
     local db = mod:GetDB()
     local custom = F.PlainNumber(db.ringRadius, 0) or 0
@@ -349,6 +391,17 @@ local function LayoutRing()
 
     local portrait, portraitSize = ResolvePortraitRegion()
     local radius = ComputeRingRadius(portraitSize, cellSz)
+    local hostStrata, hostLevel = ResolveHostLayer(portrait)
+    -- 跟随目标头像/目标框体所在 FrameStrata（通常为 MEDIUM/LOW），避免打开世界地图或面板时浮在界面之上；
+    -- 有头像时略高于 DaylightUI 独立头像点击层（+20），无头像时紧贴目标框体层级（+5）。
+    local anchorLevel = math_min(9900, hostLevel + (portrait and 22 or 5))
+    local ringLevel = math_min(9910, anchorLevel + 10)
+    if anchorFrame.SetFrameStrata then anchorFrame:SetFrameStrata(hostStrata) end
+    if anchorFrame.SetFrameLevel then anchorFrame:SetFrameLevel(anchorLevel) end
+    if ringFrame.SetFrameStrata then ringFrame:SetFrameStrata(hostStrata) end
+    if ringFrame.SetFrameLevel then ringFrame:SetFrameLevel(ringLevel) end
+    boundHostStrata = hostStrata
+    boundHostLevel = hostLevel
 
     anchorFrame:ClearAllPoints()
     ringFrame:ClearAllPoints()
@@ -409,15 +462,15 @@ local function EnsureRing()
     -- 1) 外层 anchorFrame（承载边缘触发箭头 + 目标存在状态驱动）
     anchorFrame = CreateFrame("Frame", "kkowoUI_MarkRingAnchor", _G.UIParent, "SecureHandlerStateTemplate")
     anchorFrame:SetSize(20, 20)
-    anchorFrame:SetFrameStrata("HIGH")
-    anchorFrame:SetFrameLevel(40)
+    anchorFrame:SetFrameStrata("MEDIUM")
+    anchorFrame:SetFrameLevel(10)
     anchorFrame:Hide()
 
     -- 2) 内层 ringFrame（默认隐藏，绝不挂 visibility StateDriver）
     ringFrame = CreateFrame("Frame", "kkowoUI_MarkRing", anchorFrame, "SecureHandlerBaseTemplate")
     ringFrame:SetSize(140, 140)
-    ringFrame:SetFrameStrata("DIALOG")
-    ringFrame:SetFrameLevel(45)
+    ringFrame:SetFrameStrata("MEDIUM")
+    ringFrame:SetFrameLevel(20)
     ringFrame:Hide()
 
     -- 目标丢失时由安全环境强制收起 ringFrame
@@ -547,14 +600,18 @@ local function BindUnitFramePaint(frame, a2, a3)
     boundTargetPortrait = newPortrait
     local resolvedPortrait, resolvedSize = ResolvePortraitRegion()
     local newShown = resolvedPortrait ~= nil
+    local newStrata, newLevel = ResolveHostLayer(resolvedPortrait, frame)
     if boundTargetFrame == frame and prevPortrait == newPortrait
         and boundPortraitShown == newShown and boundPortraitSize == resolvedSize
+        and boundHostStrata == newStrata and boundHostLevel == newLevel
         and anchorFrame ~= nil then
         return
     end
     boundTargetFrame = frame
     boundPortraitShown = newShown
     boundPortraitSize = resolvedSize
+    boundHostStrata = newStrata
+    boundHostLevel = newLevel
 
     if InCombatLockdown and InCombatLockdown() then
         F.RunOutOfCombat("kkowoUI_MarkRingLayout", function()
@@ -632,7 +689,8 @@ local function CreateBar()
     if barFrame then return end
     barFrame = CreateFrame("Frame", "kkowoUI_MarkBar", _G.UIParent)
     barFrame:SetSize(310, 32)
-    barFrame:SetFrameStrata("HIGH")
+    barFrame:SetFrameStrata("MEDIUM")
+    barFrame:SetFrameLevel(20)
     barFrame:EnableMouse(true)
     sepTex = barFrame:CreateTexture(nil, "ARTWORK")
 
