@@ -1272,6 +1272,137 @@ DaylightAddonSkinsDB = {
 
     check('回归-13：防方块乱码与安全字体/UTF-8截断/API.Input 回归', test_13_anti_tofu_glyph_font_utf8_and_api_input)
 
+    # 14. Slanted unit-frame visual clip regression: HealthTrail & CastManaPredict slant masks, missing-health clip anchoring, reverseFill mirroring, secret full-HP alpha gate, and preview-frame isolation
+    def test_14_slanted_unitframe_clip_and_masks():
+        lua, mock, _ = boot_all()
+        s_hp = mock.NewSecret('secretHP_full')
+        s_mx = mock.NewSecret('secretMaxHP_full')
+        lua.globals().__TEST_S_HP14 = s_hp
+        lua.globals().__TEST_S_MX14 = s_mx
+
+        ok = lua.eval(r'''(function()
+            local F = _G.kkowoUI
+            local DUI = _G.DaylightUI
+            local ht = F.Modules.Get("fxHealthTrail")
+            local mp = F.Modules.Get("fxCastManaPredict")
+
+            local function hasMask(tex, targetMask)
+                if not (tex and tex.GetNumMaskTextures and tex.GetMaskTexture) then return false end
+                for i = 1, tex:GetNumMaskTextures() do
+                    if tex:GetMaskTexture(i) == targetMask then return true end
+                end
+                return false
+            end
+
+            local function findPoint(frame, ptName)
+                for i = 1, frame:GetNumPoints() do
+                    local pt, rel, rpt, x, y = frame:GetPoint(i)
+                    if pt == ptName then return rel, rpt, x, y end
+                end
+                return nil
+            end
+
+            -- 1) Player (normal left-to-right, right slanted) & Target (reverseFill right-to-left, left slanted)
+            local pf = DUI._Mock.UnitFrames.player
+            local tf = DUI._Mock.UnitFrames.target
+            local stP = ht:GetLayerForUnit("player")
+            local stT = ht:GetLayerForUnit("target")
+            assert(stP ~= nil and stT ~= nil, "player/target HealthTrail 层缺失")
+
+            -- 1a) ghost 必须同步宿主血条的 GetReverseFill / GetOrientation，且本体 SetAllPoints(parts.health)
+            assert(stP.ghost:GetReverseFill() == false, "player ghost 应为正向填充")
+            assert(stT.ghost:GetReverseFill() == true, "target ghost 必须镜像 target 反向填充 (SetReverseFill=true)")
+            local gpRel = findPoint(stP.ghost, "TOPLEFT")
+            assert(gpRel == pf._parts.health, "player ghost 必须锚定到完整 parts.health（而非缩窄后的 clip）")
+            local gtRel = findPoint(stT.ghost, "TOPLEFT")
+            assert(gtRel == tf._parts.health, "target ghost 必须锚定到完整 parts.health")
+
+            -- 1b) clip 必须仅裁切缺失血量区域（绝不覆盖 healthFill 存活血条！）
+            local pLeftRel, pLeftRpt = findPoint(stP.clip, "LEFT")
+            local pRightRel, pRightRpt = findPoint(stP.clip, "RIGHT")
+            assert(pLeftRel == pf._parts.healthFill and pLeftRpt == "RIGHT",
+                "player clip LEFT 必须紧贴 healthFill RIGHT（仅露掉血空缺段，绝不压盖绿血条）")
+            assert(pRightRel == pf._parts.health and pRightRpt == "RIGHT",
+                "player clip RIGHT 必须对齐 health RIGHT")
+
+            local tLeftRel, tLeftRpt = findPoint(stT.clip, "LEFT")
+            local tRightRel, tRightRpt = findPoint(stT.clip, "RIGHT")
+            assert(tLeftRel == tf._parts.health and tLeftRpt == "LEFT",
+                "target clip LEFT 必须对齐 health LEFT")
+            assert(tRightRel == tf._parts.healthFill and tRightRpt == "LEFT",
+                "target clip RIGHT 必须紧贴 healthFill LEFT（镜像反向填充）")
+
+            -- 1c) ghost 贴图必须复制 healthBack 的静态斜切遮罩，但绝不复制 healthFill 的动态边缘遮罩
+            local pGhostTex = stP.ghost:GetStatusBarTexture()
+            local tGhostTex = stT.ghost:GetStatusBarTexture()
+            assert(hasMask(pGhostTex, pf._slantMask), "player ghost 缺少 healthBack 斜切遮罩（斜边外会露出红三角）")
+            assert(not hasMask(pGhostTex, pf._movingEdgeMask), "player ghost 不得复制 healthFill 动态边遮罩")
+            assert(hasMask(tGhostTex, tf._slantMask), "target ghost 缺少 healthBack 斜切遮罩（斜边外会露出红三角）")
+            assert(not hasMask(tGhostTex, tf._movingEdgeMask), "target ghost 不得复制 healthFill 动态边遮罩")
+
+            -- 2) FrameStyled / 斜切遮罩变更时必须摘除旧遮罩并同步新遮罩
+            local newMask = pf._parts.health:CreateMaskTexture()
+            newMask:SetTexture("mask-slant-l.png")
+            pf._parts.healthBack:RemoveMaskTexture(pf._slantMask)
+            pf._parts.healthBack:AddMaskTexture(newMask)
+            DUI._Mock.FireFrameStyled("unit", pf, "player", false)
+            assert(not hasMask(pGhostTex, pf._slantMask), "旧斜切遮罩未移除")
+            assert(hasMask(pGhostTex, newMask), "FrameStyled 后新斜切遮罩未同步")
+            -- 还原
+            pf._parts.healthBack:RemoveMaskTexture(newMask)
+            pf._parts.healthBack:AddMaskTexture(pf._slantMask)
+            DUI._Mock.FireFrameStyled("unit", pf, "player", false)
+            assert(hasMask(pGhostTex, pf._slantMask), "还原斜切遮罩失败")
+
+            -- 3) WoW 12.x 机密血量满血双保险：满血时 clip alpha=0，掉血时 alpha=1，退出机密态恢复 alpha=1
+            local origHP, origMX, origPct = _G.UnitHealth, _G.UnitHealthMax, _G.UnitHealthPercent
+            _G.UnitHealth = function() return _G.__TEST_S_HP14 end
+            _G.UnitHealthMax = function() return _G.__TEST_S_MX14 end
+            _G.UnitHealthPercent = function(_, _, curve)
+                if curve and curve.Evaluate then return curve:Evaluate(1.0) end
+                return 0
+            end
+            DUI._Mock.FireUnitPaint("player")
+            assert(stP.clip:GetAlpha() == 0, "12.x 机密满血时 HealthTrail clip alpha 必须为 0，实际: " .. tostring(stP.clip:GetAlpha()))
+
+            -- 掉血到 65%：曲线在 0.65 返回 1
+            _G.UnitHealthPercent = function(_, _, curve)
+                if curve and curve.Evaluate then return curve:Evaluate(0.65) end
+                return 1
+            end
+            DUI._Mock.FireUnitPaint("player")
+            assert(stP.clip:GetAlpha() == 1, "12.x 机密掉血时 HealthTrail clip alpha 必须恢复为 1")
+
+            -- 退出机密态回可读血量 -> alpha 保持 1
+            _G.UnitHealth, _G.UnitHealthMax, _G.UnitHealthPercent = origHP, origMX, origPct
+            DUI._Mock.FireUnitPaint("player")
+            assert(stP.clip:GetAlpha() == 1, "退出机密态后 HealthTrail clip alpha 必须重置为 1")
+
+            -- 4) 选项预览框体 (isPreview) 绝不得劫持 live frameByUnit["player"]
+            local previewPlayer = DUI._Mock.MakePreviewUnitFrame("player")
+            DUI._Mock.FirePreviewUnitPaint("player", previewPlayer)
+            assert(ht:GetLayerForUnit("player").frame == pf, "选项预览框体不应覆盖真实 player HealthTrail 映射")
+
+            -- 5) CastManaPredict 同步能量条斜切遮罩 + 反向填充镜像
+            DUI._Mock.FireCastBarPaint("player", { unit = "player", spellID = 116, manaCost = 400 })
+            local mpSt = mp:GetState()
+            assert(mpSt.shown == true and mpSt.band ~= nil, "CastManaPredict 应点亮")
+            assert(hasMask(mpSt.band, pf._pwSlantMask), "CastManaPredict band 缺少能量条斜切遮罩")
+            -- 切换玩家能量条为反向填充后应锚定 TOPRIGHT/BOTTOMRIGHT
+            pf._parts.power:SetReverseFill(true)
+            DUI._Mock.FireUnitPaint("player")
+            local bPt = findPoint(mpSt.band, "TOPRIGHT")
+            assert(bPt == mpSt.clip, "反向填充时 CastManaPredict band 应锚定 TOPRIGHT")
+            pf._parts.power:SetReverseFill(false)
+            DUI._Mock.FireUnitPaint("player")
+            DUI._Mock.FireCastInterrupted("player")
+            return true
+        end)()''')
+        assert ok is True, '斜切框体 HealthTrail / CastManaPredict 裁切与遮罩回归失败'
+        return 'HealthTrail 缺失血段裁切 / 斜切遮罩同步 / 反向填充镜像 / 12.x 满血透明门控 / 预览框隔离 / CastManaPredict 斜切全绿'
+
+    check('回归-14：斜切单位框体 HealthTrail 与 CastManaPredict 遮罩/裁切/反向填充回归', test_14_slanted_unitframe_clip_and_masks)
+
     print(f'\n专项回归汇总：{len(passes)} 通过，{len(failures)} 失败')
     return 0 if not failures else 1
 

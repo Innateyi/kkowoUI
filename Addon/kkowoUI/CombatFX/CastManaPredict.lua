@@ -29,16 +29,106 @@ local BAND_TEX = F.MEDIA .. "Textures\\MerfinMain.tga"
 
 local playerFrame = nil
 local playerPowerBar = nil
+local playerPowerFill = nil
+local playerPowerBack = nil
 local clipFrame = nil
 local bandTex = nil
 local pulseAG = nil
 local activeManaCost = nil
+local appliedMasks = {}
+local maskScratch = {}
 
 local unitPaintHandle = nil
 local castPaintHandle = nil
+local frameStyledHandle = nil
 local interruptHandle = nil
 local styleHandle = nil
 local unlockHandle = nil
+
+local function IsLivePlayerFrame(frame)
+    local api = F.API()
+    if not (api and type(api.Frames) == "function") then
+        return true
+    end
+    local ok, iter = pcall(api.Frames, "unit")
+    if not (ok and type(iter) == "function") then
+        return true
+    end
+    for liveFrame, liveUnit in iter do
+        if liveFrame == frame and liveUnit == "player" then
+            return true
+        end
+    end
+    return false
+end
+
+local function SyncBandMasks()
+    if not (bandTex and bandTex.AddMaskTexture and bandTex.RemoveMaskTexture) then
+        return
+    end
+    local srcTex = playerPowerFill or playerPowerBack
+    local n = 0
+    if srcTex and srcTex.GetNumMaskTextures and srcTex.GetMaskTexture then
+        local okN, cnt = pcall(srcTex.GetNumMaskTextures, srcTex)
+        if okN and not F.IsSecret(cnt) and type(cnt) == "number" and cnt > 0 then
+            local lim = math_min(3, cnt)
+            for i = 1, lim do
+                local okM, m = pcall(srcTex.GetMaskTexture, srcTex, i)
+                if okM and not F.IsSecret(m) and m ~= nil then
+                    n = n + 1
+                    maskScratch[n] = m
+                end
+            end
+        end
+    end
+    local oldN = #appliedMasks
+    local same = (oldN == n)
+    if same then
+        for i = 1, n do
+            if appliedMasks[i] ~= maskScratch[i] then
+                same = false
+                break
+            end
+        end
+    end
+    if same then
+        for i = 1, n do maskScratch[i] = nil end
+        return
+    end
+    for i = 1, oldN do
+        local old = appliedMasks[i]
+        local keep = false
+        for j = 1, n do
+            if maskScratch[j] == old then
+                keep = true
+                break
+            end
+        end
+        if not keep then
+            pcall(bandTex.RemoveMaskTexture, bandTex, old)
+        end
+    end
+    for j = 1, n do
+        local m = maskScratch[j]
+        local already = false
+        for i = 1, oldN do
+            if appliedMasks[i] == m then
+                already = true
+                break
+            end
+        end
+        if not already then
+            pcall(bandTex.AddMaskTexture, bandTex, m)
+        end
+    end
+    for i = 1, n do
+        appliedMasks[i] = maskScratch[i]
+        maskScratch[i] = nil
+    end
+    for i = oldN, n + 1, -1 do
+        appliedMasks[i] = nil
+    end
+end
 
 local function HideBand()
     if F.AnimKit and F.AnimKit.SetPulsePlaying then
@@ -70,15 +160,19 @@ local function EnsureLayer(frame, parts)
 
         clipFrame = clip
         bandTex = band
+        appliedMasks = {}
         pulseAG = F.AnimKit and F.AnimKit.CreatePulseAG(band, clip, 0.22, 0.78, 0.75) or nil
     end
     playerPowerBar = parts.power
+    playerPowerFill = parts.powerFill or (parts.power.GetStatusBarTexture and parts.power:GetStatusBarTexture()) or nil
+    playerPowerBack = parts.powerBack
     clipFrame:ClearAllPoints()
     clipFrame:SetAllPoints(playerPowerBar)
     if playerPowerBar.GetFrameLevel then
         local lvl = F.PlainNumber(playerPowerBar:GetFrameLevel(), 2) or 2
         clipFrame:SetFrameLevel(lvl + 2)
     end
+    SyncBandMasks()
     return true
 end
 
@@ -150,10 +244,23 @@ local function UpdateBand()
     local leftX = math_max(0, (curFrac - costFrac) * barW)
     local segW = math_max(2, (curFrac * barW) - leftX)
     local alpha = math_max(0.20, math_min(1.0, F.PlainNumber(mod:GetDB().alpha, 0.65) or 0.65))
+    local rev = false
+    if playerPowerBar.GetReverseFill then
+        local okR, r = pcall(playerPowerBar.GetReverseFill, playerPowerBar)
+        if okR and not F.IsSecret(r) and r == true then
+            rev = true
+        end
+    end
 
+    SyncBandMasks()
     bandTex:ClearAllPoints()
-    bandTex:SetPoint("TOPLEFT", clipFrame, "TOPLEFT", leftX, 0)
-    bandTex:SetPoint("BOTTOMLEFT", clipFrame, "BOTTOMLEFT", leftX, 0)
+    if rev then
+        bandTex:SetPoint("TOPRIGHT", clipFrame, "TOPRIGHT", -leftX, 0)
+        bandTex:SetPoint("BOTTOMRIGHT", clipFrame, "BOTTOMRIGHT", -leftX, 0)
+    else
+        bandTex:SetPoint("TOPLEFT", clipFrame, "TOPLEFT", leftX, 0)
+        bandTex:SetPoint("BOTTOMLEFT", clipFrame, "BOTTOMLEFT", leftX, 0)
+    end
     bandTex:SetWidth(segW)
     if activeManaCost > cur then
         bandTex:SetVertexColor(1.00, 0.42, 0.36, alpha)
@@ -188,7 +295,7 @@ end
 function mod:OnEnable()
     if F.me and type(F.me.Paint) == "function" then
         unitPaintHandle = F.me.Paint("unit", function(frame, parts, unit)
-            if unit == "player" then
+            if unit == "player" and IsLivePlayerFrame(frame) then
                 if EnsureLayer(frame, parts) and activeManaCost then
                     UpdateBand()
                 end
@@ -212,6 +319,15 @@ function mod:OnEnable()
         end)
     end
     if F.me and type(F.me.On) == "function" then
+        frameStyledHandle = F.me.On("FrameStyled", function(kind, frame, unit, isPreview)
+            if isPreview == true or kind ~= "unit" or unit ~= "player" or not frame then return end
+            if not IsLivePlayerFrame(frame) then return end
+            local api = F.API()
+            local parts = api and type(api.Parts) == "function" and api.Parts(frame) or nil
+            if parts and EnsureLayer(frame, parts) and activeManaCost then
+                UpdateBand()
+            end
+        end)
         interruptHandle = F.me.On("CastInterrupted", function(unit)
             if F.PlainString(unit, nil) == "player" then
                 ClearPredict()
@@ -242,6 +358,7 @@ function mod:OnDisable()
     if api and type(api.Off) == "function" then
         if unitPaintHandle then pcall(api.Off, unitPaintHandle); unitPaintHandle = nil end
         if castPaintHandle then pcall(api.Off, castPaintHandle); castPaintHandle = nil end
+        if frameStyledHandle then pcall(api.Off, frameStyledHandle); frameStyledHandle = nil end
         if interruptHandle then pcall(api.Off, interruptHandle); interruptHandle = nil end
         if styleHandle then pcall(api.Off, styleHandle); styleHandle = nil end
         if unlockHandle then pcall(api.Off, unlockHandle); unlockHandle = nil end

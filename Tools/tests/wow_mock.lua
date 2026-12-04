@@ -778,8 +778,12 @@ function RegionProto:Click()
     if self._scripts.OnClick then self._scripts.OnClick(self, "LeftButton") end
 end
 function RegionProto:SetStatusBarTexture(t)
-    self._sbTex = self:CreateTexture()
-    self._sbTex:SetTexture(t)
+    if type(t) == "table" and t.GetObjectType then
+        self._sbTex = t
+    else
+        self._sbTex = self:CreateTexture()
+        self._sbTex:SetTexture(t)
+    end
 end
 function RegionProto:GetStatusBarTexture()
     if not self._sbTex then self._sbTex = self:CreateTexture() end
@@ -1873,21 +1877,51 @@ do
         SHAMAN = true, MAGE = true, WARLOCK = true, DRUID = true, ALL = true,
     }
 
-    local function makeUnitFrame(unit)
-        local f = CreateFrame("Button", "DaylightUIUnit_" .. unit, UIParent)
+    local function makeUnitFrame(unit, isPreview)
+        local name = isPreview and ("DaylightUIUnitPreview_" .. unit) or ("DaylightUIUnit_" .. unit)
+        local f = CreateFrame("Button", name, UIParent)
         f:SetSize(220, 42)
         local hp = CreateFrame("StatusBar", nil, f)
         hp:SetAllPoints(f)
+        local hpBack = hp:CreateTexture(nil, "BACKGROUND")
+        hpBack:SetAllPoints(hp)
         local hpFill = hp:CreateTexture(nil, "ARTWORK")
         hpFill:SetAllPoints(hp)
         hp:SetStatusBarTexture(hpFill)
         local pw = CreateFrame("StatusBar", nil, f)
         pw:SetSize(220, 8)
+        local pwBack = pw:CreateTexture(nil, "BACKGROUND")
+        pwBack:SetAllPoints(pw)
         local pwFill = pw:CreateTexture(nil, "ARTWORK")
+        pwFill:SetAllPoints(pw)
         pw:SetStatusBarTexture(pwFill)
-        local portrait = CreateFrame("Frame", "DaylightUIPortrait_" .. unit, f)
+        local growLeft = (unit == "target")
+        hp:SetReverseFill(growLeft)
+        pw:SetReverseFill(growLeft)
+        if unit == "player" or unit == "target" or unit == "focus" then
+            local side = growLeft and "l" or "r"
+            local hpSlant = hp:CreateMaskTexture()
+            hpSlant:SetTexture("Interface\\AddOns\\DaylightUI\\Media\\mask-slant-" .. side .. ".png")
+            hpBack:AddMaskTexture(hpSlant)
+            hpFill:AddMaskTexture(hpSlant)
+            local hpEdge = hp:CreateMaskTexture()
+            hpEdge:SetTexture("Interface\\AddOns\\DaylightUI\\Media\\mask-angle-fill-" .. side .. ".png")
+            hpFill:AddMaskTexture(hpEdge)
+            local pwSlant = pw:CreateMaskTexture()
+            pwSlant:SetTexture("Interface\\AddOns\\DaylightUI\\Media\\mask-slant-" .. side .. ".png")
+            pwBack:AddMaskTexture(pwSlant)
+            pwFill:AddMaskTexture(pwSlant)
+            f._slantMask = hpSlant
+            f._movingEdgeMask = hpEdge
+            f._pwSlantMask = pwSlant
+        end
+        local portrait = CreateFrame("Frame", isPreview and nil or ("DaylightUIPortrait_" .. unit), f)
         portrait:SetSize(48, 48)
-        f._parts = { health = hp, healthFill = hpFill, power = pw, powerFill = pwFill, portrait = portrait, style = "daylight" }
+        f._parts = {
+            health = hp, healthFill = hpFill, healthBack = hpBack,
+            power = pw, powerFill = pwFill, powerBack = pwBack,
+            portrait = portrait, style = "daylight",
+        }
         return f
     end
 
@@ -2363,6 +2397,18 @@ do
                 for _, h in ipairs(_duiPaints.unit or {}) do
                     h.fn(fr, pts, unit)
                 end
+            end,
+            MakePreviewUnitFrame = function(unit)
+                return makeUnitFrame(unit, true)
+            end,
+            FirePreviewUnitPaint = function(unit, previewFrame)
+                if not previewFrame then return end
+                for _, h in ipairs(_duiPaints.unit or {}) do
+                    h.fn(previewFrame, previewFrame._parts, unit)
+                end
+            end,
+            FireFrameStyled = function(kind, frame, unit, isPreview)
+                _duiFire("FrameStyled", kind, frame, unit, isPreview == true)
             end,
             FireCastBarPaint = function(unit, info)
                 local fr = _duiCastBars[unit]
