@@ -19,7 +19,7 @@
    - **严禁残留退役集成与全局抢占**：
      - 严禁出现 `EllesmereUI`、`EllesmereUIDB`、`ElvUI`、`ElvDB` 残留；对 `Polestar` 仅允许白名单文件内的轻量只读互操作（`Core/Init.lua` 登录静音、`QoL/PolishAndAudio.lua` 扫描跳过前缀、`kkowoUI_Integrations/PatchAndGuard.lua` 只读补丁标记巡检，需带 `-- kk-allow-polestar-interop:`，以及 `Core/DB.lua` 迁移清理 `-- kk-allow-migration:`），严禁钩挂 Polestar 内部逻辑或复制其代码；已退役模块（`Polestar*`、`nodeReminder`、`hunterPetFeed`、`WaypointBridge`、`GroundPin`、`TransportGuide`、`MacroAndSocial.autoPickBestReward`、`ForeverFishing`/`OpenMap` 皮肤等）不再维护或恢复。
      - **严禁写入 `DAMAGE_TEXT_FONT`**：伤害数字字体由 DaylightUI 原生唯一主控，`kkowoUI_Media` 仅向 `LibSharedMedia-3.0` 注册战伤字体。
-   - **不修改上游源码目录**：绝不修改 `D:\code\wow\DaylightUI\` 与 `D:\code\wow\DaylightUI-Plugins\`；外置补丁（`Patches/plugin_zhcn_patch.py`、`Patches/openmap_perf_optimize.py`、`Patches/polestar_nav_optimize.py`）仅作用于游戏目录或打包副本并保留原版备份。
+   - **不修改上游源码目录**：绝不修改 `D:\code\wow\DaylightUI\` 与 `D:\code\wow\DaylightUI-Plugins\`；外置补丁（`Patches/plugin_zhcn_patch.py`、`Patches/halo_auction_tooltip.py`、`Patches/openmap_perf_optimize.py`、`Patches/polestar_nav_optimize.py`）仅作用于游戏目录或打包副本并保留原版备份。
 3. **HALO × PR-3 冷却预设操作备注**：
    - 不修改 `DaylightUI_HALO` 源码：`HALO`（`CooldownEditor.lua:836-838`）会在 `/cdm` 内嵌编辑页隐藏药丸工具栏按钮，导致 PR-3 的药丸按钮不可见；请始终通过 **`DUI 选项 › 动作条 › 冷却布局 › 预设`** 下拉菜单访问 PR-3 冷却预设。
 4. **脚本永不删除文件 & 测试前全量备份**：
@@ -80,6 +80,7 @@ Patches/
 ├── openmap_perf_optimize.py       # OpenMap 开图/缩放/关图性能优化补丁（v3，含全局签名）
 ├── polestar_nav_optimize.py       # Polestar 0.4.4.2 导航/怪区优化 + DaylightUI 拍卖行桥接补丁（v7，跳过官方已修复的 MobMarkers）
 ├── plugin_zhcn_patch.py           # FieldKit / JunkDrop / HALO 加载期与运行时简体中文补丁（层 2）
+├── halo_auction_tooltip.py        # HALO 1.0.2 不再吞掉 DaylightUI 拍卖行物品价格行（只包 FillLines）
 ├── bigwigs_classic_forever_toc.py # BigWigs_Classic v12.1.3+ Forever 16001/camelot TOC 补丁
 └── scales_kkowo_rename.py         # Scales 可选脱钩改名脚本
 ```

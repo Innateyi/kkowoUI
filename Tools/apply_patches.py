@@ -17,6 +17,7 @@ PATCH_LIST = [
     'openmap_perf_optimize.py',
     'polestar_nav_optimize.py',
     'plugin_zhcn_patch.py',
+    'halo_auction_tooltip.py',
     'bigwigs_classic_forever_toc.py',
     'scales_kkowo_rename.py',
 ]

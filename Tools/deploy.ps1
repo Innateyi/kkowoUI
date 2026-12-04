@@ -397,7 +397,7 @@ if (Test-Path -LiteralPath $restoreScript) {
     }
 }
 
-foreach ($patchName in @('openmap_perf_optimize.py', 'plugin_zhcn_patch.py', 'bigwigs_classic_forever_toc.py', 'polestar_nav_optimize.py')) {
+foreach ($patchName in @('openmap_perf_optimize.py', 'plugin_zhcn_patch.py', 'halo_auction_tooltip.py', 'bigwigs_classic_forever_toc.py', 'polestar_nav_optimize.py')) {
     $sp = Join-Path $root ('Patches\' + $patchName)
     if (-not (Test-Path -LiteralPath $sp)) {
         throw "缺少补丁脚本：$sp"

@@ -159,12 +159,13 @@
       ],
       "preserveFiles": [],
       "postPatch": [
-        "plugin_zhcn_patch"
+        "plugin_zhcn_patch",
+        "halo_auction_tooltip"
       ],
       "savedVariables": [
         "DaylightUI_HALO.lua"
       ],
-      "notes": "团队 Buff、目标/仇恨列表、CDM 扩展、跨角色库存、分组 Roll、治疗预测（需 plugin_zhcn_patch）"
+      "notes": "团队 Buff、目标/仇恨列表、CDM 扩展、跨角色库存、分组 Roll、治疗预测（需 plugin_zhcn_patch；halo_auction_tooltip 恢复 DUI 拍卖行物品价格行）"
     },
     {
       "id": "DaylightFieldKit",

@@ -548,6 +548,8 @@ DaylightUIAuctionDB = { [1] = 2 }
         for zh_id in ('DaylightFieldKit', 'DaylightJunkDrop', 'DaylightUI_HALO'):
             ent = next(a for a in new_tp if a['id'] == zh_id)
             assert 'plugin_zhcn_patch' in ent.get('postPatch', []), f'{zh_id} 缺少 plugin_zhcn_patch 标记'
+        halo = next(a for a in new_tp if a['id'] == 'DaylightUI_HALO')
+        assert 'halo_auction_tooltip' in halo.get('postPatch', []), 'DaylightUI_HALO 缺少 halo_auction_tooltip 标记'
         bwc = next(a for a in cache_tp if a['id'] == 'BigWigs_Classic')
         assert 'bigwigs_classic_forever_toc' in bwc.get('postPatch', []), 'BigWigs_Classic 缺少 bigwigs_classic_forever_toc 标记'
 
@@ -756,6 +758,10 @@ DaylightUIAuctionDB = { [1] = 2 }
                 for lbl, body in (('FieldKit', fk_loc), ('FieldKit/UtilityBar', fk_util), ('JunkDrop', jd_lua), ('HALO', halo_lua)):
                     assert '[kkowo-plugin-zhcn v2]' in body, f'{lbl} 暂存副本缺少中文/字形补丁标记'
                 assert '✓' not in fk_util and 'ReadyCheck-Ready' in fk_util, 'FieldKit UtilityBar 暂存副本仍含易缺字 ✓'
+                # 3.1) HALO 不再吞掉 DaylightUI 拍卖行物品价格行：只包 FillLines，不再包 Lines
+                halo_src = (pathlib.Path(overlays['DaylightUI_HALO']['dir']) / 'DataTooltipSources.lua').read_text(encoding='utf-8')
+                assert '[kkowo-halo-ah-tooltip v1]' in halo_src, 'HALO DataTooltipSources.lua 暂存副本缺少拍卖价格行补丁标记'
+                assert 'ipairs({"FillLines"})' in halo_src and '{"Lines", "FillLines"}' not in halo_src, 'HALO 仍在包裹 DaylightUI 拍卖行 Tooltip.Lines'
 
                 # 4) Source DaylightUI-Plugins MUST remain 100% untouched (no patch markers in pool)
                 pool_root = pathlib.Path(plan['sources']['pluginsPool'])
@@ -763,6 +769,8 @@ DaylightUIAuctionDB = { [1] = 2 }
                 orig_jd = (pool_root / 'DaylightJunkDrop-v1.3.0-forever' / 'DaylightJunkDrop' / 'JunkDrop.lua').read_text(encoding='utf-8')
                 assert 'kkowo-plugin-zhcn' not in orig_fk, '严禁修改 DaylightUI-Plugins 中的 FieldKit 源码'
                 assert 'kkowo-plugin-zhcn' not in orig_jd, '严禁修改 DaylightUI-Plugins 中的 JunkDrop 源码'
+                orig_halo = (pool_root / 'HALO-1.0.2' / 'DaylightUI_HALO' / 'DataTooltipSources.lua').read_text(encoding='utf-8')
+                assert 'kkowo-halo-ah-tooltip' not in orig_halo, '严禁修改 DaylightUI-Plugins 中的 HALO 源码'
                 checked.append('Polestar v7 补丁 + KkowoGuides + FieldKit/JunkDrop/HALO 中文补丁 + 上游零改动')
 
         # 5) Sandbox test of Patches/openmap_restore_name.py including SV table rename restoration + old OpenMap.lua archiving
