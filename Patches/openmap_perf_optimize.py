@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-补丁：OpenMap 深层开图/缩放/关图卡顿全面优化（v3，零污染、可逆、含 PatchGuard 全局签名）
+补丁：OpenMap 深层开图/缩放/关图卡顿全面优化（v4，零污染、可逆、含 PatchGuard 全局签名）
 修改文件（全部自动备份到 backups\\OpenMap_<版本>_原版\\）：
   1. Map/Window.lua   ：FlushLogRefit 校验 UpdateSpacer 前后画布宽高是否真实变化；
                         窗口化开图且任务日志本就展开时尺寸未变，跳过冗余 Refit()，
@@ -10,14 +10,18 @@
                         ② zhCN 模式下收紧视口裁剪边界 CULL.margin (0.35→0.18) 并抬高第二层叠加 coreRoot
                         唤醒阈值 (0.30→0.58)，降低 36%+ 缩放/平移填充率；
                         ③ S.RefreshExplored(onlyMaps) 增量刷新脏地图并复用 S._kkExploredNow 缓冲表；
-                        ④ 加载期写入 _G.OPENMAP_KKOWO_PERF_VER = 3 供 kkowoUI PatchAndGuard 真实巡检。
+                        ④ 加载期写入 _G.OPENMAP_KKOWO_PERF_VER = 4 供 kkowoUI PatchAndGuard 真实巡检。
   3. Map/WorldMap.lua ：① 延长 autoSwitch 静止切换地图延时 SWITCH_AFTER (0.6s→1.8s)，
                         消除每次拖动松手 0.6s 即触发暴雪/Questie/RXPGuides 全图图钉重建卡顿；
                         ② InstantPanAndZoom 钩子优先跳过自身 viewSetting，避免每帧缩放调 debugstack()
                         分配字符串，同时将硬编码 "OpenMap" 改为 ns.name 兼容 OpenMap-kkowo；
                         ③ 登录首开全量探索扫描，后续跨区仅标脏当前地图及父区做 O(1) 增量刷新。
   4. Map/Extras.lua   ：① LiftQuestie 增设 0.15s 节流并跳过层级已就位的 Questie 图钉，合并开图重复调用；
-                        ② WarmHold 贴图保温上限 1200→320、复用缓冲表并延后 0.06s 执行，消除按 M 关图掉帧。
+                        ② WarmHold 复用 files/seen 缓冲表，关图少分配临时表。
+v4（2026-12-04）：撤回 v3 的「保温上限 1200→320」与「关图保温延后 0.06s」，回到 OpenMap 原版的
+  上限 1200 + 关图当帧同步保温。zhCN 没有预烘焙瓦片，视野里的实时贴图文件远超 320 张；
+  再加上延后的那几帧没人画这些贴图，游戏会把文件放掉，下次开图整批重读重传，
+  实测每次开图都有一帧 160~180ms（/kk mapperf：插件 Lua 只占 ≤12ms，其余是引擎读贴图）。
 支持 --check 只读检测（apply_patches.py 统一调用 run(check_only=...)）。
 """
 import os
@@ -33,8 +37,8 @@ BACKUP_ROOT = os.environ.get(
     'WOW_BACKUP_ROOT',
     os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'backups')),
 )
-MARK = '[kkowo-openmap-perf v3]'
-OLD_MARKS = ('[kkowo-openmap-perf v1]', '[kkowo-openmap-perf v2]')
+MARK = '[kkowo-openmap-perf v4]'
+OLD_MARKS = ('[kkowo-openmap-perf v1]', '[kkowo-openmap-perf v2]', '[kkowo-openmap-perf v3]')
 
 
 def wow_running():
@@ -77,7 +81,7 @@ WINDOW_HUNKS_V0816 = [
 \t\tlogRefitQueued = false
 \t\tif not Maximized() and not InCombatLockdown() and map:IsShown() and map.UpdateSpacerFrameAnchoring and not LaidByBlizzard() then
 \t\t\t-- (the window grown by the log's width, or back: beside the map, not over it)
-\t\t\t-- [kkowo-openmap-perf v3] 窗口化开图若任务日志本就展开，UpdateSpacer 前后画布未变则跳过冗余 Refit()，消除全图 Pin 二次重排
+\t\t\t-- [kkowo-openmap-perf v4] 窗口化开图若任务日志本就展开，UpdateSpacer 前后画布未变则跳过冗余 Refit()，消除全图 Pin 二次重排
 \t\t\tif not Apply() then
 \t\t\t\tlocal sc = map.ScrollContainer
 \t\t\t\tlocal bw = sc and sc.GetWidth and sc:GetWidth() or 0
@@ -108,7 +112,7 @@ WINDOW_HUNKS_LEGACY = [
 \tlocal function FlushLogRefit()
 \t\tlogRefitQueued = false
 \t\tif not Maximized() and not InCombatLockdown() and map:IsShown() and map.UpdateSpacerFrameAnchoring and not LaidByBlizzard() then
-\t\t\t-- [kkowo-openmap-perf v3] 窗口化开图若任务日志本就展开，UpdateSpacer 前后画布未变则跳过冗余 Refit()，消除全图 Pin 二次重排
+\t\t\t-- [kkowo-openmap-perf v4] 窗口化开图若任务日志本就展开，UpdateSpacer 前后画布未变则跳过冗余 Refit()，消除全图 Pin 二次重排
 \t\t\tlocal sc = map.ScrollContainer
 \t\t\tlocal bw = sc and sc.GetWidth and sc:GetWidth() or 0
 \t\t\tlocal bh = sc and sc.GetHeight and sc:GetHeight() or 0
@@ -142,14 +146,14 @@ FILE_PATCHES = [
                 '''\t-- the interiors (a second copy of every zone's overlays) only with the zones proper:
 \t-- under the faint hint from further out they'd hardly show, over both continents at once
 \tFade(coreRoot, on and math.max(0, (d - DETAIL_HINT[3]) / (1 - DETAIL_HINT[3])) or 0)''',
-                '''\t-- [kkowo-openmap-perf v3] 无预烘焙瓦片（zhCN）时抬高第二层覆盖副本 coreRoot 唤醒阈值，降低中焦段双倍遮罩填充率
+                '''\t-- [kkowo-openmap-perf v4] 无预烘焙瓦片（zhCN）时抬高第二层覆盖副本 coreRoot 唤醒阈值，降低中焦段双倍遮罩填充率
 \tlocal coreCut = Baked.use and DETAIL_HINT[3] or 0.58
 \tFade(coreRoot, on and math.max(0, (d - coreCut) / (1 - coreCut)) or 0)''',
             ),
             (
                 '''\tdetailNow = DETAIL_HINT[3] * Smooth(DETAIL_HINT) + (1 - DETAIL_HINT[3]) * Smooth(DETAIL_FADE)''',
-                '''\t-- [kkowo-openmap-perf v3] zhCN 无预烘焙瓦片时跳过 1.8x 远距 DETAIL_HINT，大陆视角直接走大陆底图，避免同时唤醒 3500+ 实时区域遮罩贴图
-\tS._kkowoOpenMapPerfVer = 3
+                '''\t-- [kkowo-openmap-perf v4] zhCN 无预烘焙瓦片时跳过 1.8x 远距 DETAIL_HINT，大陆视角直接走大陆底图，避免同时唤醒 3500+ 实时区域遮罩贴图
+\tS._kkowoOpenMapPerfVer = 4
 \tif Baked.use then
 \t\tdetailNow = DETAIL_HINT[3] * Smooth(DETAIL_HINT) + (1 - DETAIL_HINT[3]) * Smooth(DETAIL_FADE)
 \telse
@@ -158,9 +162,9 @@ FILE_PATCHES = [
             ),
             (
                 '''local CULL = { margin = ns.ClientMaps and ns.ClientMaps.cullMargin or 0.35, keep = 0.1, zoom = 1.6 }''',
-                '''-- [kkowo-openmap-perf v3] 无预烘焙瓦片（zhCN）时收紧视口外裁剪冗余（0.35→0.18），减少 36% 屏外实时贴图布局开销
-S._kkowoOpenMapPerfVer = 3
-_G.OPENMAP_KKOWO_PERF_VER = 3
+                '''-- [kkowo-openmap-perf v4] 无预烘焙瓦片（zhCN）时收紧视口外裁剪冗余（0.35→0.18），减少 36% 屏外实时贴图布局开销
+S._kkowoOpenMapPerfVer = 4
+_G.OPENMAP_KKOWO_PERF_VER = 4
 local CULL = { margin = ns.ClientMaps and ns.ClientMaps.cullMargin or (Baked.lettered and 0.35 or 0.18), keep = 0.1, zoom = 1.6 }''',
             ),
             (
@@ -185,7 +189,7 @@ function S.RefreshExplored()
 \tif changed then for _, fn in ipairs(S.exploredHooks) do fn() end end
 end''',
                 '''-- the player explored somewhere: its pieces stop being unexplored (MAP_EXPLORATION_UPDATED)
--- [kkowo-openmap-perf v3] 支持传入 onlyMaps 脏集合做单区增量刷新（nil 回退全图扫描），缓冲表挂在 S._kkExploredNow 上零新增顶层 local
+-- [kkowo-openmap-perf v4] 支持传入 onlyMaps 脏集合做单区增量刷新（nil 回退全图扫描），缓冲表挂在 S._kkExploredNow 上零新增顶层 local
 function S.RefreshExplored(onlyMaps)
 \tlocal now = S._kkExploredNow
 \tif not now then
@@ -226,7 +230,7 @@ end''',
         [
             (
                 '''local SWITCH_AFTER = 0.6''',
-                '''-- [kkowo-openmap-perf v3] 延长拖动静止后自动切底层地图延时（0.6s→1.8s），避免轻拖停顿即触发 Questie/暴雪全图图钉重建卡顿
+                '''-- [kkowo-openmap-perf v4] 延长拖动静止后自动切底层地图延时（0.6s→1.8s），避免轻拖停顿即触发 Questie/暴雪全图图钉重建卡顿
 local SWITCH_AFTER = 1.8''',
             ),
             (
@@ -238,7 +242,7 @@ local SWITCH_AFTER = 1.8''',
 \t\t\t\tC_Timer.After(0, function() if active and not InCombatLockdown() then ShowWorld(u, v, zoom) end end)
 \t\t\tend
 \t\tend)''',
-                '''\t\t-- [kkowo-openmap-perf v3] 自身 viewSetting 期间直接短路，省去每帧缩放的 debugstack() 堆栈分配；并用 ns.name 兼容 OpenMap-kkowo
+                '''\t\t-- [kkowo-openmap-perf v4] 自身 viewSetting 期间直接短路，省去每帧缩放的 debugstack() 堆栈分配；并用 ns.name 兼容 OpenMap-kkowo
 \t\thooksecurefunc(sc, "InstantPanAndZoom", function()
 \t\t\tif viewSetting or not active or InCombatLockdown() or not live then return end
 \t\t\tlocal caller = (debugstack(3, 1, 0) or ""):match("AddOns[\\\\/]([^\\\\/]+)[\\\\/]")
@@ -279,7 +283,7 @@ local SWITCH_AFTER = 1.8''',
 \tend)''',
                 '''\t-- map closed: the world-wide re-grade waits for the next opening
 \t-- (dirty from the start: the map is built at login, maybe before the game has sent what you explored)
-\t-- [kkowo-openmap-perf v3] 首开全量校准，后续跨区仅标脏当前地图及父区做 O(1) 增量刷新，消除每次开图遍历全艾泽拉斯
+\t-- [kkowo-openmap-perf v4] 首开全量校准，后续跨区仅标脏当前地图及父区做 O(1) 增量刷新，消除每次开图遍历全艾泽拉斯
 \tlocal exploredDirtyAll, citiesDirty = true, false
 \tlocal exploredDirtyMaps = {}
 \tlocal function MarkCurrentExploredDirty()
@@ -352,7 +356,7 @@ local SWITCH_AFTER = 1.8''',
 \t\tif icon and icon.GetParent and icon:GetParent() == pin then Lift(icon, true) end
 \tend
 end''',
-                '''-- [kkowo-openmap-perf v3] 0.15s 节流 + 跳过层级已高于地图顶层的图钉，消除开图瞬间重复扫描数百个 Questie 图钉
+                '''-- [kkowo-openmap-perf v4] 0.15s 节流 + 跳过层级已高于地图顶层的图钉，消除开图瞬间重复扫描数百个 Questie 图钉
 local function LiftQuestie()
 \tif not (questie.pins and S.artTop and mod.IsStitched() and map:IsShown()) then return end
 \tlocal now = GetTime()
@@ -367,11 +371,6 @@ local function LiftQuestie()
 \t\tend
 \tend
 end''',
-            ),
-            (
-                '''local WARM_MOST = 1200          -- files kept at the most (the view's: a few hundred)''',
-                '''-- [kkowo-openmap-perf v3] 贴图保温上限收紧 1200→320，避免关图遍历与开图释放造成帧率骤降
-local WARM_MOST = 320           -- files kept at the most (the current viewport's zones)''',
             ),
             (
                 '''local function WarmHold()
@@ -390,9 +389,9 @@ local WARM_MOST = 320           -- files kept at the most (the current viewport'
 \twarmN = #files
 \tif warmFrame then warmFrame:Show() end
 end''',
-                '''-- [kkowo-openmap-perf v3] 复用 files/seen 缓冲表，消除每次关图分配海量临时表
+                '''-- [kkowo-openmap-perf v4] 复用 files/seen 缓冲表，消除每次关图分配海量临时表（上限与关图当帧同步保温保持原版）
 local function WarmHold()
-\tif mod.db.keepWarm == false or not ns.MapStitch.IsBuilt() or (map and map:IsShown()) then return end
+\tif mod.db.keepWarm == false or not ns.MapStitch.IsBuilt() then return end
 \tlocal root = ns.MapStitch.Root()
 \tif not root then return end
 \tlocal files = warmTex._kkFiles
@@ -412,25 +411,8 @@ local function WarmHold()
 end''',
             ),
             (
-                '''\tmap:HookScript("OnHide", function()
-\t\tWarmStop()
-\t\tmod.TimeClose("warm art held", WarmHold)
-\t\tAround.mapID = nil
-\t\tC_Timer.After(0.5, mod.WarmAround)
-\tend)''',
-                '''\t-- [kkowo-openmap-perf v3] 关图保温延后 0.06s 异步执行，保证按 M 关闭大地图 0ms 瞬关不卡顿
-\tmap:HookScript("OnHide", function()
-\t\tWarmStop()
-\t\tAround.mapID = nil
-\t\tC_Timer.After(0.06, function()
-\t\t\tif map and not map:IsShown() then mod.TimeClose("warm art held", WarmHold) end
-\t\tend)
-\t\tC_Timer.After(0.5, mod.WarmAround)
-\tend)''',
-            ),
-            (
                 '''\tmap:HookScript("OnShow", function() C_Timer.After(0, LiftQuestie) C_Timer.After(0.5, LiftQuestie) end)     -- (a copy an addon loaded since brought)''',
-                '''\t-- [kkowo-openmap-perf v3] 合并重复的开图 LiftQuestie 定时扫描
+                '''\t-- [kkowo-openmap-perf v4] 合并重复的开图 LiftQuestie 定时扫描
 \tmap:HookScript("OnShow", function() C_Timer.After(0.05, LiftQuestie) end)''',
             ),
         ],

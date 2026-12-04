@@ -645,6 +645,7 @@ local function PrintHelp()
     _G.print("  /kk loginlog         — 回看本次登录被静音的第三方横幅")
     _G.print("  /kk test [ui|edge|reset] — 运行测试预览")
     _G.print("  /kk rec [on|off|status|mark|log] — 实机只读录制与书签")
+    _G.print("  /kk mapperf [on|off|report|clear] — 测量打开世界地图时各插件的耗时")
 end
 
 local function HandleSlash(msg)
@@ -739,6 +740,8 @@ local function HandleSlash(msg)
         if F.DumpSuppressedLoginMsgs then F.DumpSuppressedLoginMsgs() end
     elseif cmd == "rec" then
         if F.Recorder and F.Recorder.HandleSlash then F.Recorder.HandleSlash(rest) end
+    elseif cmd == "mapperf" then
+        if F.MapPerf and F.MapPerf.HandleSlash then F.MapPerf.HandleSlash(rest) end
     elseif cmd == "test" then
         if F.TestHarness and F.TestHarness.HandleSlash then F.TestHarness.HandleSlash(rest) end
     elseif cmd == "unlock" then

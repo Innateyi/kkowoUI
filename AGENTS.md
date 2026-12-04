@@ -77,7 +77,7 @@ Addon/
 
 Patches/
 ├── openmap_restore_name.py        # OpenMap-kkowo 还原标准名 OpenMap（含 SV 表名迁移）
-├── openmap_perf_optimize.py       # OpenMap 开图/缩放/关图性能优化补丁（v3，含全局签名）
+├── openmap_perf_optimize.py       # OpenMap 开图/缩放/关图性能优化补丁（v4，含全局签名）
 ├── polestar_nav_optimize.py       # Polestar 0.4.4.2 导航/怪区优化 + DaylightUI 拍卖行桥接补丁（v7，跳过官方已修复的 MobMarkers）
 ├── plugin_zhcn_patch.py           # FieldKit / JunkDrop / HALO 加载期与运行时简体中文补丁（层 2）
 ├── halo_auction_tooltip.py        # HALO 1.0.2 不再吞掉 DaylightUI 拍卖行物品价格行（只包 FillLines）

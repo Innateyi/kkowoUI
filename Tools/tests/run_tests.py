@@ -358,6 +358,77 @@ def run_all():
 
     check('/kk 与 /dui 命令分发与自检', t_slash_and_selftest)
 
+    # 5.1 /kk mapperf 开图卡顿探针（只读 C_AddOnProfiler，关闭即零 OnUpdate）
+    def t_mapperf():
+        res = lua.eval(r'''function(Mock)
+            local saved = { prof = _G.C_AddOnProfiler, enum = Enum.AddOnProfilerMetric,
+                num = C_AddOns.GetNumAddOns, info = C_AddOns.GetAddOnInfo, loaded = C_AddOns.IsAddOnLoaded }
+            local names = { "OpenMap", "Questie", "Tiny" }
+            local frame = 0
+            Enum.AddOnProfilerMetric = { LastTime = 6 }
+            _G.C_AddOnProfiler = {
+                IsEnabled = function() return true end,
+                GetAddOnMetric = function(name, m)
+                    if m ~= 6 then return 0 end
+                    if name == "OpenMap" then return frame == 1 and 900 or 2 end
+                    if name == "Questie" then return 30 end
+                    if name == "Tiny" then return 0.1 end
+                    return 0
+                end,
+                GetOverallMetric = function() return 40 end,
+                GetApplicationMetric = function() return 200 end,
+            }
+            C_AddOns.GetNumAddOns = function() return #names end
+            C_AddOns.GetAddOnInfo = function(i) return names[i] end
+            C_AddOns.IsAddOnLoaded = function(n) return n == "OpenMap" or n == "Questie" or n == "Tiny" end
+
+            local function step(n) for _ = 1, n do frame = frame + 1; Mock.StepTime(0.1, 1) end end
+            local ok, err = pcall(function()
+                kkowoUIRecordDB.mapPerf = nil
+                WorldMapFrame:Hide()
+                SlashCmdList["KKOWOUI"]("mapperf on")
+                assert(kkowoUIRecordDB.mapPerf.armed == true, "开启后 armed 未持久化")
+                step(3)
+                assert(#kkowoUIRecordDB.mapPerf.runs == 0, "地图未打开不应产生记录")
+                WorldMapFrame:Show(); frame = 0; step(25)
+                local r1 = kkowoUIRecordDB.mapPerf.runs[1]
+                assert(r1 and r1.first == true and r1.open == 1, "首次开图记录缺失")
+                assert(r1.top[1].name == "OpenMap" and r1.top[2].name == "Questie", "插件耗时排序错误")
+                assert(r1.top[1].peak == 900, "峰值未记录: " .. tostring(r1.top[1].peak))
+                assert(r1.frameMaxMs == 100 and r1.hitches >= 20, "整帧时长/卡顿帧统计错误")
+                assert(r1.maxAt == 1 and #r1.head == 6 and r1.head[1] == 100 and #r1.headAddon == 6,
+                    "开图前几帧逐帧记录错误")
+                assert(r1.warm == nil, "没有 OpenMap 时不应标保温状态")
+                WorldMapFrame:Hide(); step(12)
+                assert(r1.closeMaxMs == 100, "关图后最长帧未记录: " .. tostring(r1.closeMaxMs))
+                _G.OpenMapDB = { worldmap = { keepWarm = false } }
+                WorldMapFrame:Show(); frame = 0; step(25)
+                local r2 = kkowoUIRecordDB.mapPerf.runs[2]
+                assert(r2 and r2.first == false and r2.open == 2, "第二次开图记录缺失")
+                assert(r2.warm == false, "OpenMap 保温关闭状态未记录")
+                WorldMapFrame:Hide(); step(3); WorldMapFrame:Show(); frame = 0; step(5)
+                WorldMapFrame:Hide(); step(20)
+                local r3 = kkowoUIRecordDB.mapPerf.runs[3]
+                assert(r2.closeMaxMs == 100, "关图统计跨到下一次开图时未落到上一次记录")
+                assert(r3 and r3.closeMaxMs == 100, "开图窗口内关图，关图统计未落到该次记录")
+                SlashCmdList["KKOWOUI"]("mapperf report")
+                SlashCmdList["KKOWOUI"]("mapperf off")
+                assert(kkowoUIRecordDB.mapPerf.armed == false, "关闭后 armed 未清除")
+                WorldMapFrame:Hide(); step(2); WorldMapFrame:Show(); step(25)
+                assert(#kkowoUIRecordDB.mapPerf.runs == 3, "关闭后仍在记录")
+                WorldMapFrame:Hide()
+            end)
+            _G.OpenMapDB = nil
+            _G.C_AddOnProfiler, Enum.AddOnProfilerMetric = saved.prof, saved.enum
+            C_AddOns.GetNumAddOns, C_AddOns.GetAddOnInfo, C_AddOns.IsAddOnLoaded = saved.num, saved.info, saved.loaded
+            if not ok then return tostring(err) end
+            return true
+        end''')(mock)
+        assert res is True, f'/kk mapperf 探针异常: {res}'
+        return '开图记录/排序/峰值/卡顿帧/关闭零记录全部通过'
+
+    check('/kk mapperf 开图卡顿探针', t_mapperf)
+
     # 6. Module lifecycle toggle (On -> Off -> On)
     def t_lifecycle():
         F = lua.globals().kkowoUI

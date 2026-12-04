@@ -739,8 +739,14 @@ DaylightUIAuctionDB = { [1] = 2 }
                 assert 'OpenMap-kkowo' not in om_toc, 'OpenMap.toc 仍含 OpenMap-kkowo 路径'
                 assert 'SavedVariables: OpenMapDB' in om_toc, 'OpenMap.toc SavedVariables 异常'
                 stitch_lua = (om_dir / 'Map' / 'Stitch.lua').read_text(encoding='utf-8')
-                assert '[kkowo-openmap-perf v3]' in stitch_lua, 'OpenMap 暂存副本未应用 v3 性能补丁'
-                assert '_G.OPENMAP_KKOWO_PERF_VER = 3' in stitch_lua, 'OpenMap 暂存副本缺少 PatchGuard 全局签名'
+                assert '[kkowo-openmap-perf v4]' in stitch_lua, 'OpenMap 暂存副本未应用 v4 性能补丁'
+                assert '_G.OPENMAP_KKOWO_PERF_VER = 4' in stitch_lua, 'OpenMap 暂存副本缺少 PatchGuard 全局签名'
+                # v4：贴图保温回到原版（上限 1200、关图当帧同步保温），v3 的 320/0.06s 会让每次开图整批重读贴图
+                extras_lua = (om_dir / 'Map' / 'Extras.lua').read_text(encoding='utf-8')
+                assert 'local WARM_MOST = 1200' in extras_lua, 'OpenMap 暂存副本贴图保温上限未回到 1200'
+                assert 'C_Timer.After(0.06' not in extras_lua, 'OpenMap 暂存副本仍延后关图保温'
+                assert 'mod.TimeClose("warm art held", WarmHold)' in extras_lua, 'OpenMap 暂存副本关图保温不是同步执行'
+                assert '[kkowo-openmap-perf v3]' not in extras_lua, 'OpenMap 暂存副本残留 v3 标记'
 
                 # 2.5) BigWigs_Classic Forever 16001 / camelot TOC patch verified on staged copy + original zip untouched
                 bwc_dir = pathlib.Path(overlays['BigWigs_Classic']['dir'])

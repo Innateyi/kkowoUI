@@ -17,7 +17,7 @@ python Tools/apply_patches.py --apply   # 退出游戏后一键应用（自动�
 ```
 
 外置补丁清单（均幂等、带版本标记与原版备份，绝不修改上游源码池）：
-- `Patches/openmap_perf_optimize.py`：`OpenMap` 开图/缩放/关图卡顿优化（v3，含 `OPENMAP_KKOWO_PERF_VER` 巡检签名）；
+- `Patches/openmap_perf_optimize.py`：`OpenMap` 开图/缩放/关图卡顿优化（v4，含 `OPENMAP_KKOWO_PERF_VER` 巡检签名）；
 - `Patches/plugin_zhcn_patch.py`：`DaylightFieldKit`、`DaylightJunkDrop` 与 `DaylightUI_HALO` 加载期及运行时简体中文补齐；
 - `Patches/halo_auction_tooltip.py`：`DaylightUI_HALO` 1.0.2 不再吞掉 DaylightUI 拍卖行物品提示里的价格行（HALO 自身不画该行）；
 - `Patches/bigwigs_classic_forever_toc.py`：`BigWigs_Classic` v12.1.3+ WoW Forever（`16001` / `camelot`）TOC 兼容补丁；

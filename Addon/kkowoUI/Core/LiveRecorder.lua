@@ -1518,6 +1518,316 @@ function REC.HandleSlash(rest)
 end
 
 ----------------------------------------------------------------------
+--  开图卡顿探针（/kk mapperf）：只读 C_AddOnProfiler，每次打开世界地图后
+--  约 2 秒内逐帧累计每个插件的耗时（LastTime，毫秒）与整帧时长，找出开图卡顿的插件。
+--  关闭时零开销（不建 OnUpdate）；开启后待机每帧只读一次 WorldMapFrame:IsShown()。
+--  开启状态跨 /reload 保留（登录后第一次开图通常最卡，也要测到）；
+--  结果写入 kkowoUIRecordDB.mapPerf（/reload 或下线后落盘），不含角色名/服务器/坐标。
+----------------------------------------------------------------------
+do
+    local MP = {}
+    F.MapPerf = MP
+
+    local WINDOW_SEC = 2.0
+    local MAX_FRAMES = 600
+    local MAX_RUNS = 12
+    local TOP_N = 12
+    local HITCH_MS = 50
+    local HEAD_FRAMES = 6       -- 开图后前几帧逐帧记下（看卡在开图当帧还是之后）
+    local CLOSE_SEC = 1.0       -- 关图后统计多久（关图保温等收尾工作）
+
+    local probe, win, closeWin
+    local wasShown = false
+    local opensSinceLogin = 0
+
+    local function Profiler()
+        local P = _G.C_AddOnProfiler
+        local M = _G.Enum and _G.Enum.AddOnProfilerMetric
+        if not (P and M and M.LastTime and P.GetAddOnMetric) then return nil end
+        if P.IsEnabled then
+            local ok, en = pcall(P.IsEnabled)
+            if ok and en == false then return nil end
+        end
+        return P, M.LastTime
+    end
+
+    local function MetricOf(fn, ...)
+        if type(fn) ~= "function" then return nil end
+        local ok, v = pcall(fn, ...)
+        if not ok then return nil end
+        return F.PlainNumber(v, nil)
+    end
+
+    local function PerfDB()
+        local db = EnsureDB()
+        if type(db.mapPerf) ~= "table" then db.mapPerf = {} end
+        local mp = db.mapPerf
+        if type(mp.runs) ~= "table" then mp.runs = {} end
+        return mp
+    end
+
+    local function LoadedAddOns()
+        local list = {}
+        local CA = _G.C_AddOns
+        if not (CA and CA.GetNumAddOns and CA.GetAddOnInfo and CA.IsAddOnLoaded) then return list end
+        local okN, n = pcall(CA.GetNumAddOns)
+        n = okN and F.PlainNumber(n, 0) or 0
+        for i = 1, n do
+            local okI, name = pcall(CA.GetAddOnInfo, i)
+            name = okI and F.PlainString(name, nil) or nil
+            if name then
+                local okL, loaded = pcall(CA.IsAddOnLoaded, name)
+                if okL and loaded == true then list[#list + 1] = name end
+            end
+        end
+        return list
+    end
+
+    local function GarbageKB()
+        local cg = _G.collectgarbage
+        if type(cg) ~= "function" then return nil end
+        local ok, kb = pcall(cg, "count")
+        return ok and F.PlainNumber(kb, nil) or nil
+    end
+
+    local function Round1(v)
+        return math_floor((v or 0) * 10 + 0.5) / 10
+    end
+
+    local function MapID()
+        local wm = _G.WorldMapFrame
+        if wm and wm.GetMapID then
+            local ok, id = pcall(wm.GetMapID, wm)
+            if ok then return F.PlainNumber(id, nil) end
+        end
+        return nil
+    end
+
+    -- OpenMap 的只读状态：贴图保温开关（/openmap warm）、kkowo 性能补丁版本、是否拼接大地图
+    local function OpenMapState()
+        local db = _G.OpenMapDB
+        local wmdb = (type(db) == "table" and type(db.worldmap) == "table") and db.worldmap or nil
+        local warm
+        if wmdb then warm = (wmdb.keepWarm ~= false) end
+        local stitched
+        local api = _G.OpenMapAPI
+        if type(api) == "table" and type(api.IsStitched) == "function" then
+            local ok, s = pcall(api.IsStitched)
+            if ok then stitched = (s == true) end
+        end
+        return warm, F.PlainNumber(_G.OPENMAP_KKOWO_PERF_VER, nil), stitched
+    end
+
+    local function Sample(elapsed)
+        local w = win
+        local P, LAST = Profiler()
+        if not (w and P) then return end
+        local frameMs = (F.PlainNumber(elapsed, 0) or 0) * 1000
+        w.frames = w.frames + 1
+        w.frameSum = w.frameSum + frameMs
+        if frameMs > w.frameMax then w.frameMax, w.maxAt = frameMs, w.frames end
+        if frameMs >= HITCH_MS then w.hitches = w.hitches + 1 end
+        if w.frames <= HEAD_FRAMES then w.head[w.frames] = Round1(frameMs) end
+        local sum, peak = w.sum, w.peak
+        for i = 1, #w.names do
+            local name = w.names[i]
+            local v = MetricOf(P.GetAddOnMetric, name, LAST)
+            if v and v > 0 then
+                sum[name] = (sum[name] or 0) + v
+                if v > (peak[name] or 0) then peak[name] = v end
+            end
+        end
+        local all = MetricOf(P.GetOverallMetric, LAST)
+        if all then
+            w.addonSum = w.addonSum + all
+            if all > w.addonPeak then w.addonPeak = all end
+        end
+        if w.frames <= HEAD_FRAMES then w.headAddon[w.frames] = Round1(all or 0) end
+        local app = MetricOf(P.GetApplicationMetric, LAST)
+        if app and app > w.appPeak then w.appPeak = app end
+    end
+
+    local function StartWindow()
+        if not Profiler() then return end
+        opensSinceLogin = opensSinceLogin + 1
+        local warm, omVer, stitched = OpenMapState()
+        win = {
+            t0 = GetTime(), frames = 0, frameSum = 0, frameMax = 0, maxAt = 0, hitches = 0,
+            addonSum = 0, addonPeak = 0, appPeak = 0, head = {}, headAddon = {},
+            sum = {}, peak = {}, names = LoadedAddOns(),
+            open = opensSinceLogin, kb0 = GarbageKB(), combat = InCombatLockdown() and true or false,
+            warm = warm, omVer = omVer, stitched = stitched,
+        }
+    end
+
+    local function WarmText(warm)
+        if warm == nil then return "" end
+        return warm and "，保温开" or "，保温关"
+    end
+
+    local function Finish()
+        local w = win
+        win = nil
+        if not w then return end
+        local top = {}
+        for name, total in pairs(w.sum) do
+            top[#top + 1] = { name = name, ms = Round1(total), peak = Round1(w.peak[name]) }
+        end
+        table.sort(top, function(a, b) return a.ms > b.ms end)
+        for i = #top, TOP_N + 1, -1 do top[i] = nil end
+        local kb1 = GarbageKB()
+        local run = {
+            at = NowStamp(),
+            open = w.open,
+            first = (w.open == 1),
+            combat = w.combat,
+            mapID = MapID(),
+            frames = w.frames,
+            sec = Round1(GetTime() - w.t0),
+            frameMaxMs = Round1(w.frameMax),
+            frameSumMs = Round1(w.frameSum),
+            hitches = w.hitches,
+            addonSumMs = Round1(w.addonSum),
+            addonPeakMs = Round1(w.addonPeak),
+            appPeakMs = Round1(w.appPeak),
+            luaKB = (w.kb0 and kb1) and math_floor(kb1 - w.kb0 + 0.5) or nil,
+            top = top,
+            maxAt = w.maxAt,
+            head = w.head,
+            headAddon = w.headAddon,
+            warm = w.warm,
+            omVer = w.omVer,
+            stitched = w.stitched,
+            closeMaxMs = w.closeMax and Round1(w.closeMax) or nil,
+        }
+        w.run = run   -- （关图统计若在本窗口结束后才收尾，直接写到这条记录上）
+        local runs = PerfDB().runs
+        runs[#runs + 1] = run
+        while #runs > MAX_RUNS do table.remove(runs, 1) end
+        local parts = {}
+        for i = 1, math_min(3, #top) do
+            parts[#parts + 1] = string.format("%s %.0f", top[i].name, top[i].ms)
+        end
+        F.Print(string.format("开图测量 #%d%s%s：最长一帧 %.0f ms（第 %d 帧），卡顿帧 %d，2 秒内插件合计 %.0f ms；最多：%s",
+            run.open, run.first and "（登录后首次）" or "", WarmText(run.warm), run.frameMaxMs, run.maxAt or 0,
+            run.hitches, run.addonSumMs, #parts > 0 and table.concat(parts, " / ") or "无"))
+    end
+
+    -- 关图后 CLOSE_SEC 秒内的最长一帧，记到这次开图的记录上
+    local function CloseFinish(c)
+        if closeWin == c then closeWin = nil end
+        local t = c.target
+        if not t then return end
+        if t.run then
+            t.run.closeMaxMs = Round1(c.max)
+        elseif t == win then
+            t.closeMax = c.max
+        elseif t.open then
+            t.closeMaxMs = Round1(c.max)
+        end
+        F.Print(string.format("关图测量：关图后最长一帧 %.0f ms", c.max))
+    end
+
+    local function CloseSample(elapsed)
+        local c = closeWin
+        if not c then return end
+        local ms = (F.PlainNumber(elapsed, 0) or 0) * 1000
+        if ms > c.max then c.max = ms end
+        if (GetTime() - c.t0) >= CLOSE_SEC then CloseFinish(c) end
+    end
+
+    local function OnUpdate(_, elapsed)
+        local wm = _G.WorldMapFrame
+        local shown = false
+        if wm and wm.IsShown then
+            local ok, s = pcall(wm.IsShown, wm)
+            shown = ok and s == true
+        end
+        if win then
+            Sample(elapsed)
+            if (GetTime() - win.t0) >= WINDOW_SEC or win.frames >= MAX_FRAMES then Finish() end
+        elseif shown and not wasShown then
+            StartWindow()
+            if win then Sample(elapsed) end
+        end
+        if wasShown and not shown then
+            if closeWin then CloseFinish(closeWin) end   -- （1 秒内又关了一次：上一次先按已测到的收尾）
+            local runs = PerfDB().runs
+            closeWin = { t0 = GetTime(), max = 0, target = win or runs[#runs] }
+        end
+        if closeWin then CloseSample(elapsed) end
+        wasShown = shown
+    end
+
+    local function Start()
+        if not Profiler() then
+            F.Print("此客户端没有可用的插件性能计时（C_AddOnProfiler），无法测量。")
+            return false
+        end
+        probe = probe or CreateFrame("Frame")
+        local wm = _G.WorldMapFrame
+        wasShown = (wm and wm.IsShown and wm:IsShown()) and true or false
+        probe:SetScript("OnUpdate", OnUpdate)
+        return true
+    end
+
+    local function Stop()
+        if probe then probe:SetScript("OnUpdate", nil) end
+        win, closeWin = nil, nil
+    end
+
+    function MP.OnLogin()
+        if PerfDB().armed == true then Start() end
+    end
+
+    function MP.Report()
+        local runs = PerfDB().runs
+        if #runs == 0 then
+            F.Print("还没有开图测量数据：/kk mapperf on 后打开地图（M）几次。")
+            return
+        end
+        F.Print("—— 最近 " .. #runs .. " 次开图测量（每次统计开图后约 2 秒）——")
+        for _, r in ipairs(runs) do
+            local parts = {}
+            for i = 1, math_min(5, #(r.top or {})) do
+                local t = r.top[i]
+                parts[#parts + 1] = string.format("%s %.0f(峰%.0f)", t.name, t.ms, t.peak or 0)
+            end
+            local head = {}
+            for i = 1, #(r.head or {}) do head[i] = string.format("%.0f", r.head[i]) end
+            _G.print(string.format("  #%d%s%s 最长帧 %.0fms(第%d帧) 前几帧 %s 关图后 %sms 卡顿帧 %d 插件合计 %.0fms Lua +%sKB | %s",
+                r.open or 0, r.first and "首" or "", WarmText(r.warm), r.frameMaxMs or 0, r.maxAt or 0,
+                #head > 0 and table.concat(head, "/") or "?",
+                r.closeMaxMs and string.format("%.0f", r.closeMaxMs) or "?",
+                r.hitches or 0, r.addonSumMs or 0, tostring(r.luaKB or "?"), table.concat(parts, " / ")))
+        end
+    end
+
+    function MP.HandleSlash(rest)
+        local sub = ((F.PlainString(rest, "") or ""):gsub("^%s+", ""):gsub("%s+$", "")):lower()
+        local mp = PerfDB()
+        if sub == "on" or sub == "start" then
+            mp.armed = true
+            if Start() then
+                F.Print("开图测量已开启（/reload 后仍保持）。先 /reload，再按 M 开关地图 4~5 次，每次停 2 秒；"
+                    .. "然后 /kk mapperf report 查看，/kk mapperf off 关闭。")
+            end
+        elseif sub == "off" or sub == "stop" then
+            mp.armed = false
+            Stop()
+            F.Print("开图测量已关闭（数据保留，/reload 后写入存档）。")
+        elseif sub == "clear" or sub == "reset" then
+            mp.runs = {}
+            F.Print("已清空开图测量数据。")
+        elseif sub == "report" or sub == "" then
+            MP.Report()
+        else
+            F.Print("用法：/kk mapperf [on|off|report|clear]")
+        end
+    end
+end
+
+----------------------------------------------------------------------
 --  常驻守望事件：仅 3 个低频生命周期事件，未录制时 0 额外负载
 ----------------------------------------------------------------------
 watchFrame:RegisterEvent("PLAYER_LOGIN")
@@ -1551,6 +1861,7 @@ watchFrame:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
             SyncRecordEventRegistration(true)
         end
         if REC.UpdateMarkButton then REC.UpdateMarkButton() end
+        if F.MapPerf and F.MapPerf.OnLogin then F.MapPerf.OnLogin() end
     elseif event == "PLAYER_ENTERING_WORLD" then
         local zone, instType = FieldContext()
         FieldLog.Note("scene", "enter", { zone = zone, instanceType = instType })
