@@ -2,6 +2,7 @@
 --  kkowoUI_Integrations — ScalesBridge.lua
 --  Scales-kkowo 装备评分 × DaylightUI 背包/银行桥接（接入 PR-5 _G.ScalesAPI）：
 --    • 通过 F.me.Paint("bagslot", ...) 在 DaylightUI 背包与银行格上绘制升级/降级/副天赋箭标
+--    • 当 DaylightUI_Bags 的 Baganator.API 兼容层已激活 Scales 原生 "scales_arrow" 角标时自动让路，避免左上角重影双箭头
 --    • 直接调用 _G.ScalesAPI.ArrowFor(link) 并安全挂接 _G.ScalesAPI.Refresh 同步重绘
 --    • 贴图挂在 API.Attach(slot) 图层且状态保存在弱表，绝不污染受保护物品按钮
 --    • 通过 F.me.RegisterSkin("Scales-kkowo", ...) 统一 ScalesFrame / ScalesOptionsFrame 风格
@@ -46,9 +47,31 @@ local function GetArrowTexturePath(verdict)
     return FALLBACK_ARROW
 end
 
+local function IsNativeBaganatorArrowActive()
+    local B = _G.Baganator
+    local api = type(B) == "table" and B.API
+    if type(api) == "table" and type(api.IsCornerWidgetActive) == "function" then
+        local ok, active = pcall(api.IsCornerWidgetActive, "scales_arrow")
+        if ok and active == true then
+            return true
+        end
+    end
+    return false
+end
+
+local function HideAllArrows()
+    for _, tex in pairs(arrowTexBySlot) do
+        if tex and tex.Hide then pcall(tex.Hide, tex) end
+    end
+end
+
 -- 允许外部或测试注入自定义评分函数（返回 "up" | "down" | "other" | nil）
 function mod:SetVerdictProvider(fn)
     customVerdictProvider = type(fn) == "function" and fn or nil
+end
+
+function mod:IsYieldingToNativeCornerWidget()
+    return (not customVerdictProvider) and IsNativeBaganatorArrowActive()
 end
 
 local function ResolveScalesVerdict(link)
@@ -99,7 +122,8 @@ local function PaintBagSlot(slot, _, item)
     rec.slot = slotIdx
     rec.link = link
 
-    if not (mod._active and db.showBagArrows ~= false) then
+    if not (mod._active and db.showBagArrows ~= false)
+        or (not customVerdictProvider and IsNativeBaganatorArrowActive()) then
         local old = arrowTexBySlot[slot]
         if old then old:Hide() end
         return
@@ -123,6 +147,10 @@ end
 
 local function RepaintTrackedSlots()
     if not mod._active then return 0 end
+    if not customVerdictProvider and IsNativeBaganatorArrowActive() then
+        HideAllArrows()
+        return 0
+    end
     local C = _G.C_Container
     local getLink = C and C.GetContainerItemLink
     local updated = 0
@@ -205,8 +233,13 @@ function mod:OnEnable()
     self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", function()
         RepaintTrackedSlots()
     end)
+    self:RegisterEvent("PLAYER_LOGIN", function()
+        HookScalesRefreshOnce()
+        RepaintTrackedSlots()
+    end)
     self:RegisterEvent("PLAYER_ENTERING_WORLD", function()
         HookScalesRefreshOnce()
+        RepaintTrackedSlots()
     end)
 end
 
@@ -218,7 +251,5 @@ function mod:OnDisable()
         end
         paintHandle = nil
     end
-    for _, tex in pairs(arrowTexBySlot) do
-        if tex and tex.Hide then pcall(tex.Hide, tex) end
-    end
+    HideAllArrows()
 end

@@ -296,6 +296,27 @@ def run_all():
             _G.ScalesAPI._SetVerdict("item:999", "other")
             _G.ScalesAPI._NotifyInternalFullRefresh()
             assert(tex:IsShown(), "ScalesBridge arrow should reappear on internal Scales-kkowo full refresh via OnRefresh")
+            -- When DaylightUI_Bags Baganator.API shim already activates Scales' native "scales_arrow" widget,
+            -- ScalesBridge must yield and hide its own arrow instead of double-drawing a ghosted arrow.
+            local prevBaganator = _G.Baganator
+            _G.Baganator = {
+                DaylightUI = true,
+                API = {
+                    IsCornerWidgetActive = function(id) return id == "scales_arrow" end,
+                },
+            }
+            assert(sb:IsYieldingToNativeCornerWidget() == true, "ScalesBridge must detect native scales_arrow corner widget")
+            sb:RefreshNow()
+            assert(not tex:IsShown(), "ScalesBridge arrow must hide on RefreshNow when native scales_arrow is active")
+            sb:PaintSlot(slot, { link = "item:999" })
+            assert(not tex:IsShown(), "ScalesBridge must not paint duplicate arrow when native scales_arrow is active")
+            local slot2 = CreateFrame("Button", "MockBagSlot2", UIParent)
+            local tex2 = sb:PaintSlot(slot2, { link = "item:999" })
+            assert(tex2 == nil, "ScalesBridge must not create duplicate texture on fresh slot when yielding")
+            _G.Baganator = prevBaganator
+            assert(sb:IsYieldingToNativeCornerWidget() == false, "ScalesBridge should resume fallback when native widget is absent")
+            sb:PaintSlot(slot, { link = "item:999" })
+            assert(tex:IsShown(), "ScalesBridge fallback arrow should paint again after Baganator shim removed")
 
             -- 5) ThirdPartySkins skips WorldMapFrame
             local tps = F.Modules.Get("thirdPartySkins")
